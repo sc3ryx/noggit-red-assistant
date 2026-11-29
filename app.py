@@ -112,13 +112,14 @@ PAGE = r"""<!DOCTYPE html>
   .msg b { color: #fff; font-weight: 700; }
   .reply-body { animation: fadeIn .35s ease both; }
   .user {
-    align-self: flex-end;
+    align-self: center;
+    margin-left: 48px;
     background: var(--bg-panel-2);
     border: none;
     border-radius: 18px;
   }
   .bot {
-    align-self: flex-start;
+    align-self: center;
     background: transparent;
     border: none;
     padding: 2px 0;
