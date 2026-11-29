@@ -567,7 +567,7 @@ PAGE = r"""<!DOCTYPE html>
     <h2>Чаты</h2>
     <div id="chatitems"></div>
     <span id="model-status"></span>
-    <span id="status">Noggit Ассистент ожидает запроса</span>
+    <span id="status">🐵 Noggit Ассистент ожидает запроса</span>
   </aside>
   <section id="chat">
     <div id="messages"></div>
@@ -863,7 +863,7 @@ async function uploadFiles(fileList) {
     else { c.textContent = iconFor(n) + ' ' + n; }
     chips.appendChild(c);
   });
-  status.textContent = 'Noggit Ассистент ожидает запроса';
+  status.textContent = '🐵 Noggit Ассистент ожидает запроса';
   refreshFiles();
 }
 
@@ -1058,7 +1058,7 @@ async function doSend() {
   send.title = 'Отправить';
   activeAbort = null;
   busy = false;
-  status.textContent = 'Noggit Ассистент ожидает запроса';
+  status.textContent = '🐵 Noggit Ассистент ожидает запроса';
   refreshFiles();
 }
 
