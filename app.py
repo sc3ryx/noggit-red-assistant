@@ -2370,7 +2370,11 @@ def _groq_translate_sync(text: str, model: str, key: str) -> str:
     req = urllib.request.Request(
         main.GROQ_BASE_URL + "/chat/completions",
         data=payload,
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + key,
+            "User-Agent": GROQ_USER_AGENT,
+        },
     )
     with urllib.request.urlopen(req, timeout=60) as r:
         data = json.load(r)
@@ -2991,6 +2995,12 @@ def _model_present(models: list[str], name: str) -> bool:
     return any(m == name or m.startswith(name) for m in models)
 
 
+GROQ_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
 async def _groq_models() -> tuple[list[str], str | None]:
     """Live Groq model list (curated first) + an error marker for health."""
     key = main.groq_api_key()
@@ -3000,7 +3010,7 @@ async def _groq_models() -> tuple[list[str], str | None]:
     def fetch():
         req = urllib.request.Request(
             main.GROQ_BASE_URL + "/models",
-            headers={"Authorization": "Bearer " + key},
+            headers={"Authorization": "Bearer " + key, "User-Agent": GROQ_USER_AGENT},
         )
         with urllib.request.urlopen(req, timeout=8) as r:
             return json.load(r)
@@ -3008,10 +3018,13 @@ async def _groq_models() -> tuple[list[str], str | None]:
     try:
         data = await asyncio.to_thread(fetch)
     except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")[:200]
+        _diag("GROQ", f"список моделей: ошибка HTTP {exc.code}: {body}")
         if exc.code in (401, 403):
             return list(main._GROQ_MODELS), "bad_key"
         return list(main._GROQ_MODELS), f"net_{exc.code}"
-    except Exception:
+    except Exception as exc:
+        _diag("GROQ", f"список моделей: нет связи ({exc})")
         return list(main._GROQ_MODELS), None
     ids = [m.get("id") for m in data.get("data", []) if isinstance(m.get("id"), str)]
     if not ids:
