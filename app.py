@@ -2601,6 +2601,22 @@ async def _auto_check_changed(changed: list[str]) -> str:
     return "\n\n🔍 **Автопроверка изменённых карт:**\n" + "\n".join(lines)
 
 
+def _harness_reject_details(exc: BaseException) -> tuple[str, str]:
+    rej = getattr(exc, "rejection", None)
+    code = getattr(rej, "code", None)
+    msg = ""
+    if rej is not None:
+        err = getattr(rej, "error", None)
+        msg = (getattr(err, "message", "") or "") if err is not None else ""
+    if code is None:
+        text = str(exc)
+        if "Harness command rejected" in text:
+            code = text.split("Harness command rejected:")[-1].strip()[:60] or "invalid_command"
+    if code is None:
+        return "", ""
+    return str(code), str(msg)[:400]
+
+
 async def chat(request: Request) -> StreamingResponse:
     body = await request.json()
     message = (body.get("message") or "").strip()
@@ -2795,6 +2811,19 @@ async def chat(request: Request) -> StreamingResponse:
                         state = await task
                     except asyncio.CancelledError:
                         pass
+                    except Exception as exc:
+                        h_code, h_msg = _harness_reject_details(exc)
+                        if h_code is None:
+                            raise
+                        _agent_sessions.pop(cid, None)
+                        _diag("HARNESS", f"внутренний сбой сессии агента: код={h_code}; сообщение={h_msg}; сессия пересоздана")
+                        yield json.dumps({
+                            "error": (
+                                "Внутренний сбой сессии агента (" + h_code + "). Я уже пересоздал сессию — "
+                                "отправь тот же запрос ещё раз, и я продолжу с того места, где остановился."
+                            )
+                        }, ensure_ascii=False) + "\n"
+                        return
                     timed_out = state is None
                     if timed_out:
                         _agent_sessions.pop(cid, None)
@@ -2944,6 +2973,9 @@ async def chat(request: Request) -> StreamingResponse:
                                 low = err_msg.lower()
                                 if "413" in err_msg or "too large" in low:
                                     hint = " — запрос не влез в бесплатный лимит Groq, попробуй ещё раз или вернись к Ollama."
+                                elif err_code == "invalid_command" or "invalid_command" in low:
+                                    _agent_sessions.pop(cid, None)
+                                    hint = " — внутренний сбой сессии агента, я её пересоздал. Отправь тот же запрос ещё раз, я продолжу."
                                 elif err_code == "completion_rate_limited" or "429" in err_msg or "rate limit" in low:
                                     hint = " — лимит запросов Groq, подожди минуту и повтори."
                                 yield json.dumps(
@@ -2962,6 +2994,8 @@ async def chat(request: Request) -> StreamingResponse:
                         _agent_sessions.pop(cid, None)
                         _diag("ABORT", "запрос прерван, сессия пересоздаётся")
         except Exception as exc:
+            if "Harness command rejected" in str(exc) or "invalid_command" in str(exc):
+                _agent_sessions.pop(cid, None)
             _diag(
                 "ERROR",
                 f"запрос={message[:200]!r} режим={'вдумчивый' if thoughtful else 'быстрый'} "
