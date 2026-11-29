@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import threading
 import time
 import urllib.request
@@ -1262,14 +1263,7 @@ document.querySelectorAll('#quick button').forEach(b => {
   };
 });
 function updateQuickButtons() {
-  const names = Object.keys(fileSizes);
-  const hasAdt = names.some(n => ADT_EXTS.includes(extOf(n)));
-  const hasArch = names.some(n => ARCH_EXTS.includes(extOf(n)));
-  document.querySelectorAll('#quick button').forEach(b => {
-    if (b.dataset.qa === 'unpack') b.disabled = !hasArch;
-    else if (b.dataset.qa === 'changes') b.disabled = !names.length;
-    else b.disabled = !hasAdt;
-  });
+  document.querySelectorAll('#quick button').forEach(b => { b.disabled = false; });
 }
 
 async function deleteChat(id) {
@@ -1296,9 +1290,10 @@ function fillModelSelect(models, current) {
     const o = document.createElement('option');
     o.value = m;
     o.textContent = modelLabel(m);
-    if (m === current || (m.split(':')[0] === (current || '').split(':')[0])) o.selected = true;
+    if (m === current) o.selected = true;
     modelsel.appendChild(o);
   }
+  if (current && models.includes(current)) modelsel.value = current;
 }
 modelsel.onchange = async () => {
   if (busy) { checkHealth(); return; }
@@ -1309,7 +1304,8 @@ modelsel.onchange = async () => {
       body: JSON.stringify({ model: modelsel.value })
     });
     const d = await r.json();
-    modelStatus.textContent = d.model ? 'Модель подключена: ' + modelLabel(d.model) : (d.error || 'Не удалось переключить модель');
+    if (d.model) { modelsel.value = d.model; modelStatus.textContent = 'Выбрано: модель ' + modelLabel(d.model); }
+    else { modelStatus.textContent = d.error || 'Не удалось переключить модель'; }
   } catch (e) { modelStatus.textContent = 'Ошибка переключения модели'; }
   setTimeout(checkHealth, 400);
 };
@@ -1521,7 +1517,7 @@ if (chatId) { openChat(chatId); } else { startEmptyChat(); }
 
 
 async def index(request: Request) -> HTMLResponse:
-    return HTMLResponse(PAGE)
+    return HTMLResponse(PAGE, headers={"Cache-Control": "no-store"})
 
 
 async def upload(request: Request) -> JSONResponse:
@@ -1604,6 +1600,67 @@ def _args_brief(arguments: object) -> str:
             text = str(arguments)
         parts = [text[:60] + ("…" if len(text) > 60 else "")]
     return ", ".join(parts)
+
+
+_TOOL_OBJECTS: dict = {}
+
+
+def _tool_registry() -> dict:
+    if not _TOOL_OBJECTS:
+        try:
+            objs = main.agent._tool_objects
+            if callable(objs):
+                objs = objs()
+            for t in objs:
+                _TOOL_OBJECTS[t.name] = t
+        except Exception:
+            pass
+    return _TOOL_OBJECTS
+
+
+def _parse_leaked_tool_call(text: str):
+    """Detect a tool call leaked as plain text (qwen/Ollama bug): {"name": ..., "arguments": {...}}."""
+    if not text:
+        return None
+    s = text.strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```[A-Za-z]*\s*", "", s)
+        s = re.sub(r"\s*```\s*$", "", s).strip()
+    brace = s.find("{")
+    if brace < 0 or brace > 80:
+        return None
+    try:
+        obj, _end = json.JSONDecoder().raw_decode(s[brace:])
+    except Exception:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    name = obj.get("name")
+    args = obj.get("arguments", obj.get("parameters", obj.get("args")))
+    if not isinstance(name, str) or not isinstance(args, dict):
+        return None
+    name = name.strip().split(".")[-1]
+    if name not in _tool_registry():
+        return None
+    return name, args
+
+
+async def _run_leaked_tool(name: str, args: dict) -> str:
+    tool = _tool_registry().get(name)
+    if tool is None:
+        return f"error: tool '{name}' does not exist"
+    try:
+        result = await tool.invoke(**args)
+        return str(result)[:4000]
+    except Exception as exc:
+        note = f"error: {exc}"
+        try:
+            schema = str(tool.input_schema)[:1200]
+            if schema:
+                note += f"\nCorrect arguments schema: {schema}"
+        except Exception:
+            pass
+        return note
 
 
 THOUGHTFUL_SUFFIX = (
@@ -1744,9 +1801,34 @@ async def chat(request: Request) -> StreamingResponse:
                         yield json.dumps(item, ensure_ascii=False) + "\n"
                     state = await task
                     if state.__class__.__name__ == "Completed":
+                        reply_text = state.text or ""
+                        for _attempt in range(2):
+                            leak = _parse_leaked_tool_call(reply_text)
+                            if not leak:
+                                break
+                            leak_name, leak_args = leak
+                            queue.put_nowait({
+                                "stage": _stage_for_tool(leak_name),
+                                "detail": _args_brief(leak_args),
+                            })
+                            result_note = await _run_leaked_tool(leak_name, leak_args)
+                            follow = await session.run(
+                                "(System note: your previous reply was accidentally sent as raw JSON "
+                                f'tool-call text {{"name": "{leak_name}", ...}} and never executed. '
+                                "The app executed the tool for you. Tool result:\n"
+                                + result_note
+                                + "\n\nContinue the task from this result. Reply in Russian, in first "
+                                "person, address the user as \u0442\u044b. NEVER output tool calls as JSON "
+                                "text - call tools normally or write the final answer.)",
+                                on_event=on_event,
+                            )
+                            if follow.__class__.__name__ == "Completed":
+                                reply_text = follow.text or ""
+                            else:
+                                break
                         after = _snapshot()
                         changed = [n for n in after if before.get(n) != after[n]]
-                        reply_text = state.text + await _auto_check_changed(changed)
+                        reply_text = reply_text + await _auto_check_changed(changed)
                         chat_store.append_and_save(chat, "assistant", reply_text, changed)
                         yield json.dumps(
                             {
