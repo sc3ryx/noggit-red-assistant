@@ -430,7 +430,8 @@ PAGE = r"""<!DOCTYPE html>
     width: 260px;
     border-left: 1px solid var(--border-soft);
     background: var(--bg-panel);
-    overflow-y: auto;
+    display: flex; flex-direction: column;
+    overflow: hidden;
     padding: 18px 16px;
     animation: fadeRight .4s ease both;
   }
@@ -443,7 +444,7 @@ PAGE = r"""<!DOCTYPE html>
     letter-spacing: .08em;
     font-weight: 600;
   }
-  #files { display: flex; flex-direction: column; gap: 8px; padding: 0 8px; }
+  #files { display: flex; flex-direction: column; gap: 8px; padding: 0 8px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .file {
     display: flex; align-items: center; gap: 8px;
     background: var(--bg-panel-2);
@@ -612,11 +613,7 @@ PAGE = r"""<!DOCTYPE html>
   .msg.user:hover .msg-edit { opacity: .9; }
   .msg-edit:hover { color: var(--accent); }
   .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  #sidebar .side-head {
-    position: sticky; top: 0; z-index: 2;
-    margin: -18px -16px 12px; padding: 18px 16px 10px;
-    background: var(--bg-panel);
-  }
+  #sidebar .side-head { flex: none; }
   #exportbtn {
     background: transparent; color: var(--accent-soft);
     border: 2px solid rgba(224, 82, 77, .55); border-radius: 10px;
@@ -1109,7 +1106,7 @@ async function uploadFiles(fileList) {
       const r = await fetch('/api/upload', { method: 'POST', body: fd });
       if (r.ok) {
         const d = await r.json().catch(() => ({}));
-        if (d.unpacked) addMsg('📦 ' + f.name + ' распакован в папку ' + d.unpacked + ' (' + d.unpacked_files + ' файлов). Скажи агенту, что с ними делать.', 'bot');
+        if (d.unpacked) addMsg('📦 ' + f.name + ' распакован в папку ' + d.unpacked + ' (' + d.unpacked_files + ' файлов). Файлы готовы — агент увидит их сам.', 'bot');
         else if (d.unpacked_error) addMsg('⚠️ Не удалось распаковать ' + f.name + ': ' + d.unpacked_error, 'bot');
       }
       else { const e = await r.json().catch(() => ({})); addMsg('Ошибка загрузки: ' + (e.error || f.name), 'bot error'); }
@@ -1773,6 +1770,17 @@ async def upload(request: Request) -> JSONResponse:
     })
 
 
+def _unpacked_summary() -> str:
+    base = WORKSPACE_DIR / "unpacked"
+    if not base.is_dir():
+        return ""
+    parts = []
+    for d in sorted(p for p in base.iterdir() if p.is_dir()):
+        n = sum(1 for x in d.rglob("*") if x.is_file())
+        parts.append(f"unpacked/{d.name} ({n} files)")
+    return "; ".join(parts)
+
+
 def _snapshot() -> dict[str, float]:
     return {f["name"]: f["size_bytes"] for f in list_files()}
 
@@ -2069,6 +2077,15 @@ async def chat(request: Request) -> StreamingResponse:
                 if files_now:
                     full_message += (
                         f"\n\n(Workspace files currently present: {', '.join(files_now)})"
+                    )
+                unpacked_now = _unpacked_summary()
+                if unpacked_now:
+                    full_message += (
+                        "\n\n(The archives the user attached are ALREADY unpacked and ready: "
+                        + unpacked_now
+                        + ". These files are visible to your workspace tools - work with them "
+                        "directly according to the request. NEVER ask what to do with them and "
+                        "NEVER ask the user to unpack anything.)"
                     )
                 if thoughtful:
                     full_message += THOUGHTFUL_SUFFIX
