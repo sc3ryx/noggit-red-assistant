@@ -848,7 +848,23 @@ async def download(request: Request) -> FileResponse | JSONResponse:
 
 
 def open_browser() -> None:
-    webbrowser.open("http://127.0.0.1:8000")
+    url = "http://127.0.0.1:8000"
+    import os
+    import subprocess
+
+    chrome_candidates = [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+    ]
+    for chrome in chrome_candidates:
+        if os.path.isfile(chrome):
+            try:
+                subprocess.Popen([chrome, "--new-window", url])
+                return
+            except OSError:
+                break
+    webbrowser.open(url)
 
 
 app = Starlette(
