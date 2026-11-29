@@ -86,6 +86,7 @@ PAGE = r"""<!DOCTYPE html>
     flex: none;
   }
   #status { font-size: 12.5px; color: var(--text-dim); display: block; padding: 8px 6px 2px; min-height: 18px; }
+  #model-status { font-size: 12.5px; color: var(--accent-soft); display: block; padding: 6px 6px 0; min-height: 0; }
 
   main { flex: 1; display: flex; min-height: 0; }
   #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -565,7 +566,8 @@ PAGE = r"""<!DOCTYPE html>
     <span id="health" title=""><span class="dot"></span><span id="health-txt">Проверяю Ollama...</span></span>
     <h2>Чаты</h2>
     <div id="chatitems"></div>
-    <span id="status"></span>
+    <span id="model-status"></span>
+    <span id="status">Noggit Ассистент ожидает запроса</span>
   </aside>
   <section id="chat">
     <div id="messages"></div>
@@ -656,6 +658,7 @@ const chatitems = document.getElementById('chatitems');
 const newchat = document.getElementById('newchat');
 const filesEl = document.getElementById('files');
 const status = document.getElementById('status');
+const modelStatus = document.getElementById('model-status');
 const dropzone = document.getElementById('dropzone');
 let pending = [];
 let busy = false;
@@ -860,7 +863,7 @@ async function uploadFiles(fileList) {
     else { c.textContent = iconFor(n) + ' ' + n; }
     chips.appendChild(c);
   });
-  status.textContent = '';
+  status.textContent = 'Noggit Ассистент ожидает запроса';
   refreshFiles();
 }
 
@@ -1055,7 +1058,7 @@ async function doSend() {
   send.title = 'Отправить';
   activeAbort = null;
   busy = false;
-  status.textContent = '';
+  status.textContent = 'Noggit Ассистент ожидает запроса';
   refreshFiles();
 }
 
@@ -1164,15 +1167,15 @@ function fillModelSelect(models, current) {
 }
 modelsel.onchange = async () => {
   if (busy) { checkHealth(); return; }
-  status.textContent = 'Переключаю модель...';
+  modelStatus.textContent = 'Переключаю модель...';
   try {
     const r = await fetch('/api/model', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: modelsel.value })
     });
     const d = await r.json();
-    status.textContent = d.model ? 'Модель переключена: ' + d.model : (d.error || 'Не удалось переключить модель');
-  } catch (e) { status.textContent = 'Ошибка переключения модели'; }
+    modelStatus.textContent = d.model ? 'Модель подключена: ' + d.model : (d.error || 'Не удалось переключить модель');
+  } catch (e) { modelStatus.textContent = 'Ошибка переключения модели'; }
   setTimeout(checkHealth, 400);
 };
 
