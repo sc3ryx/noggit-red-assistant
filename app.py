@@ -681,12 +681,11 @@ PAGE = r"""<!DOCTYPE html>
   }
   .msg-copy {
     background: transparent; cursor: pointer;
-    border: 2px solid rgba(224, 82, 77, .55);
+    border: none;
     border-radius: 8px; padding: 1px 5px;
     font-size: 11px; line-height: 1.3;
     color: rgba(172, 56, 52, .9);
-    animation: redPulse 2.8s ease-in-out infinite;
-    pointer-events: auto; transition: all .15s ease;
+    pointer-events: auto; transition: color .15s ease, background .15s ease;
   }
   .msg-copy:hover { background: var(--bg-hover); }
   .msg-copy.ok { color: var(--accent-soft); }
@@ -1417,6 +1416,7 @@ async function doSend(opts) {
   let gotText = false, errorText = '', reply = '', atts = [];
   const stageLog = [];
   try {
+    try {
     const r = await fetch('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: text, regenerate: !!opts.regenerate, thoughtful: thoughtfulMode, chat_id: chatId, attachments: sendAtts }),
@@ -1468,26 +1468,28 @@ async function doSend(opts) {
       }
       addAttachments(bot, atts);
     }
-  } catch (e) {
-    if (e && e.name === 'AbortError') {
-      if (gotText) { showReply(bot, reply + '\n\n\u270b _Ответ остановлен._', stageLog); }
-      else { bot.className = 'msg bot'; bot.textContent = '\u270b Остановлено.'; }
-    } else {
-      bot.className = 'msg bot error';
-      bot.textContent = 'Ошибка соединения: ' + e;
+    } catch (e) {
+      if (e && e.name === 'AbortError') {
+        if (gotText) { showReply(bot, reply + '\n\n\u270b _Ответ остановлен._', stageLog); }
+        else { bot.className = 'msg bot'; bot.textContent = '\u270b Остановлено.'; }
+      } else {
+        bot.className = 'msg bot error';
+        bot.textContent = 'Ошибка соединения: ' + e;
+      }
     }
+  } finally {
+    clearInterval(phraseTimer);
+    clearInterval(tickTimer);
+    const w = bot.querySelector('.working');
+    if (w) w.remove();
+    send.classList.remove('stop');
+    send.textContent = '\u2191';
+    send.title = 'Отправить';
+    activeAbort = null;
+    busy = false;
+    status.textContent = '🐵 Noggit Ассистент ожидает запроса';
+    refreshFiles();
   }
-  clearInterval(phraseTimer);
-  clearInterval(tickTimer);
-  const w = bot.querySelector('.working');
-  if (w) w.remove();
-  send.classList.remove('stop');
-  send.textContent = '\u2191';
-  send.title = 'Отправить';
-  activeAbort = null;
-  busy = false;
-  status.textContent = '🐵 Noggit Ассистент ожидает запроса';
-  refreshFiles();
 }
 
 const WELCOME = 'Привет! Я ассистент по редактору карт Noggit Red. Прикрепите файлы кнопкой "+ Файлы" (zip/rar до 1 ГБ), а затем попросите их распаковать, прочитать или изменить — я могу менять рельеф и объекты в файлах карт (ADT). Изменённые файлы вернутся кнопками прямо в чате.';
@@ -1682,7 +1684,7 @@ const exportModal = document.getElementById('export');
 document.getElementById('export-close').onclick = () => { exportModal.hidden = true; };
 exportModal.onclick = e => { if (e.target === exportModal) exportModal.hidden = true; };
 let exportDir = null;
-document.getElementById('exportbtn').onclick = () => { if (!busy) openExport(); };
+document.getElementById('exportbtn').onclick = () => { if (busy) { status.textContent = '🖐 Дождись ответа агента — потом открой экспорт.'; return; } openExport(); };
 
 async function openExport() {
   const list = document.getElementById('export-list');
@@ -1774,7 +1776,7 @@ document.getElementById('export-go').onclick = async () => {
 const bkModal = document.getElementById('bkmodal');
 document.getElementById('bk-close').onclick = () => { bkModal.hidden = true; };
 bkModal.onclick = e => { if (e.target === bkModal) bkModal.hidden = true; };
-document.getElementById('backupsbtn').onclick = () => { if (!busy) openBackups(); };
+document.getElementById('backupsbtn').onclick = () => { if (busy) { status.textContent = '🖐 Дождись ответа агента — потом открой бэкапы.'; return; } openBackups(); };
 
 function bkDate(ts) {
   return new Date(ts * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
