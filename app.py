@@ -279,10 +279,10 @@ PAGE = r"""<!DOCTYPE html>
   #model-menu {
     position: absolute; top: calc(100% + 6px); left: 0; right: 0;
     background: var(--bg-panel-2); border: 2px solid rgba(224, 82, 77, .55);
-    border-radius: 12px;
+    border-radius: 12px; box-shadow: 0 12px 34px rgba(0, 0, 0, .45);
     padding: 6px; display: flex; flex-direction: column; gap: 3px;
     z-index: 55; max-height: 260px; overflow-y: auto;
-    animation: fadeUp .18s ease both, redPulse 2.8s ease-in-out infinite;
+    animation: fadeUp .18s ease both;
   }
   #model-menu[hidden] { display: none; }
   #model-menu button {
@@ -754,10 +754,10 @@ PAGE = r"""<!DOCTYPE html>
   #mode-menu {
     position: absolute; top: calc(100% + 6px); left: 0; right: 0;
     background: var(--bg-panel-2); border: 2px solid rgba(224, 82, 77, .55);
-    border-radius: 12px;
+    border-radius: 12px; box-shadow: 0 12px 34px rgba(0, 0, 0, .45);
     padding: 6px; display: flex; flex-direction: column; gap: 3px;
     min-width: 260px; z-index: 40;
-    animation: fadeUp .18s ease both, redPulse 2.8s ease-in-out infinite;
+    animation: fadeUp .18s ease both;
   }
   #mode-menu[hidden] { display: none; }
   #mode-menu button {
