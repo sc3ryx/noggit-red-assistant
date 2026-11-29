@@ -292,7 +292,7 @@ PAGE = r"""<!DOCTYPE html>
   }
   #model-menu button:hover { background: var(--bg-hover); }
   #model-menu button.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
-  #health { display: flex; align-items: center; gap: 8px; padding: 6px 11px 0; font-size: 12.5px; color: var(--text-dim); }
+  #health { display: flex; align-items: center; gap: 8px; padding: 4px 6px 2px; font-size: 12.5px; color: var(--text-dim); }
   #health .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #7a7a83; transition: all .3s ease; }
   @keyframes pulseGreen {
     0%, 100% { box-shadow: 0 0 4px rgba(62, 207, 111, .4); }
@@ -784,7 +784,6 @@ PAGE = r"""<!DOCTYPE html>
       </button>
       <div id="model-menu" hidden></div>
     </div>
-    <span id="health" title=""><span class="dot"></span><span id="health-txt">Проверяю Ollama...</span></span>
     <div id="mode">
       <button id="mode-btn" title="Выбрать режим ответов">🧠 Вдумчивый ▾</button>
       <div id="mode-menu" hidden>
@@ -795,6 +794,7 @@ PAGE = r"""<!DOCTYPE html>
     <h2>Чаты</h2>
     <div id="chatitems"></div>
     <span id="status">🐵 Noggit Ассистент ожидает запроса</span>
+    <span id="health" title=""><span class="dot"></span><span id="health-txt">Проверяю Ollama...</span></span>
   </aside>
   <section id="chat">
     <div id="messages"></div>
