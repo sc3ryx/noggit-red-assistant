@@ -9,8 +9,10 @@ Run:  uv run --env-file .env python app.py   (or double-click start_assistant.ba
 
 import asyncio
 import json
+import os
 import threading
 import webbrowser
+from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -33,12 +35,12 @@ PAGE = r"""<!DOCTYPE html>
 <title>Noggit Red Assistant</title>
 <style>
   :root {
-    --bg: #1b1b1f;
-    --bg-panel: #202024;
-    --bg-panel-2: #26262b;
-    --bg-hover: #2c2c32;
-    --border: #303036;
-    --border-soft: #2a2a30;
+    --bg: #1a1a1e;
+    --bg-panel: #17171b;
+    --bg-panel-2: #27272b;
+    --bg-hover: #2c2c31;
+    --border: #26262b;
+    --border-soft: #222226;
     --text: #f2f1ef;
     --text-dim: #9a99a2;
     --text-faint: #6d6c75;
@@ -64,25 +66,24 @@ PAGE = r"""<!DOCTYPE html>
   ::-webkit-scrollbar-thumb:hover { background: #45454d; }
   ::-webkit-scrollbar-track { background: transparent; }
 
-  header {
-    padding: 14px 22px;
-    background: var(--bg-panel);
-    border-bottom: 1px solid var(--border-soft);
+  .brand {
     display: flex;
     align-items: center;
-    gap: 12px;
-    animation: fadeDown .4s ease both;
+    gap: 10px;
+    padding: 2px 4px 12px;
+    border-bottom: 1px solid var(--border-soft);
   }
+  .brand-name { font-size: 14px; font-weight: 600; letter-spacing: .01em; }
   .logo {
-    width: 34px; height: 34px;
-    border-radius: 11px;
+    width: 30px; height: 30px;
+    border-radius: 9px;
     background: linear-gradient(135deg, var(--accent) 0%, var(--accent-soft) 100%);
     display: flex; align-items: center; justify-content: center;
-    font-weight: 700; font-size: 15px; color: #fff;
+    font-weight: 700; font-size: 14px; color: #fff;
     box-shadow: 0 4px 14px rgba(224, 82, 77, .35);
+    flex: none;
   }
-  header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .01em; }
-  header .status { font-size: 12.5px; color: var(--text-dim); margin-left: auto; transition: opacity .3s; }
+  #status { font-size: 12px; color: var(--text-dim); display: block; padding: 8px 6px 2px; min-height: 18px; }
 
   main { flex: 1; display: flex; min-height: 0; }
   #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -113,14 +114,14 @@ PAGE = r"""<!DOCTYPE html>
   .user {
     align-self: flex-end;
     background: var(--bg-panel-2);
-    border: 1px solid var(--border);
-    border-bottom-right-radius: 6px;
+    border: none;
+    border-radius: 18px;
   }
   .bot {
     align-self: flex-start;
-    background: var(--bg-panel);
+    background: transparent;
     border: none;
-    border-bottom-left-radius: 6px;
+    padding: 2px 0;
   }
   .bot.error { border: 1px solid #5a2620; color: var(--error); }
   .atts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
@@ -139,7 +140,9 @@ PAGE = r"""<!DOCTYPE html>
   .att::before { content: "\u2193"; color: var(--accent-soft); font-weight: 700; }
   .att:hover { border-color: var(--accent); background: var(--bg-hover); transform: translateY(-1px); }
   .att .sz { color: var(--accent-soft); font-size: 11.5px; }
-  .att .ico { font-size: 14px; line-height: 1; }
+  .att .ico { font-size: 14px; line-height: 1; display: inline-flex; }
+  .ico-svg { flex: none; display: block; }
+  .chip .ico-svg { vertical-align: -4px; margin-right: 2px; }
   .att.has-thumb::before { display: none; }
   .att img.thumb {
     width: 22px; height: 22px;
@@ -168,11 +171,20 @@ PAGE = r"""<!DOCTYPE html>
   }
   .typing span:nth-child(2) { animation-delay: .2s; }
   .typing span:nth-child(3) { animation-delay: .4s; }
-  .working { display: inline-flex; align-items: center; gap: 10px; padding: 2px 0 4px; }
+  .working { display: inline-flex; align-items: center; gap: 12px; padding: 2px 0 4px; }
+  .working .spin {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    border-radius: 5px;
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-soft) 100%);
+    box-shadow: 0 0 12px rgba(224, 82, 77, .45);
+    animation: spinbox 1.4s cubic-bezier(.65, .05, .35, .95) infinite;
+  }
   .working .txt {
     font-size: 14px;
     font-weight: 600;
-    background: linear-gradient(90deg, var(--text-faint) 25%, var(--text) 50%, var(--text-faint) 75%);
+    background: linear-gradient(90deg, var(--text-faint) 25%, var(--accent-soft) 50%, var(--text-faint) 75%);
     background-size: 200% 100%;
     -webkit-background-clip: text;
     background-clip: text;
@@ -181,9 +193,8 @@ PAGE = r"""<!DOCTYPE html>
   }
 
   #bar {
-    border-top: 1px solid var(--border-soft);
-    padding: 14px 22px 18px;
-    background: var(--bg-panel);
+    padding: 10px 22px 18px;
+    background: var(--bg);
     animation: fadeUp .4s ease both;
   }
   #bar-inner { max-width: 820px; margin: 0 auto; }
@@ -200,12 +211,21 @@ PAGE = r"""<!DOCTYPE html>
     animation: fadeRight .4s ease both;
   }
   #newchat {
-    background: var(--bg-panel-2);
-    color: var(--text);
-    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    color: var(--text-dim);
+    border: none;
+    border-radius: 10px;
+    padding: 9px 11px;
     font-weight: 500;
+    font-size: 13.5px;
+    box-shadow: none;
   }
-  #newchat:hover { background: var(--bg-hover); border-color: rgba(224, 82, 77, .6); }
+  #newchat:hover { background: var(--bg-panel-2); color: var(--text); transform: none; box-shadow: none; }
   #chatitems { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
   .chat-item {
     padding: 9px 11px;
@@ -245,21 +265,31 @@ PAGE = r"""<!DOCTYPE html>
     animation: fadeUp .25s ease both;
   }
   #row { display: flex; gap: 10px; align-items: flex-end; }
-  #attach, #send { flex: none; }
+  #attach, #send {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+  }
   #input {
     flex: 1;
     resize: none;
     background: var(--bg-panel-2);
     color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 14px;
+    border: 1px solid transparent;
+    border-radius: 16px;
     padding: 12px 16px;
     font: inherit;
     font-size: 15px;
     max-height: 140px;
     transition: border-color .2s ease, box-shadow .2s ease;
   }
-  #input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(224, 82, 77, .18); }
+  #input:focus { outline: none; border-color: rgba(224, 82, 77, .55); box-shadow: 0 0 0 3px rgba(224, 82, 77, .14); }
   #input::placeholder { color: var(--text-faint); }
   #input::-webkit-scrollbar { width: 5px; }
   #input::-webkit-scrollbar-thumb { background: #38383f; border-radius: 5px; }
@@ -282,8 +312,8 @@ PAGE = r"""<!DOCTYPE html>
   }
   #send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 5px 16px rgba(224, 82, 77, .4); }
   #send:active:not(:disabled) { transform: translateY(0); }
-  #attach { background: var(--bg-panel-2); color: var(--text); border: 1px solid var(--border); font-weight: 500; }
-  #attach:hover { background: var(--bg-hover); border-color: #3d3d44; }
+  #attach { background: var(--bg-panel-2); color: var(--text); border: 1px solid transparent; font-weight: 500; }
+  #attach:hover { background: var(--bg-hover); }
 
   #sidebar {
     width: 260px;
@@ -293,7 +323,8 @@ PAGE = r"""<!DOCTYPE html>
     padding: 18px 16px;
     animation: fadeRight .4s ease both;
   }
-  #sidebar h2 {
+  #sidebar h2,
+  #chatlist h2 {
     font-size: 12px;
     margin: 0 0 12px;
     color: var(--text-faint);
@@ -325,7 +356,8 @@ PAGE = r"""<!DOCTYPE html>
   .file .size { color: var(--accent-soft); font-size: 11px; }
   .empty { color: var(--text-faint); font-size: 12.5px; }
 
-  #modal {
+  #modal,
+  #export {
     position: fixed; inset: 0;
     background: rgba(10, 10, 12, .65);
     backdrop-filter: blur(3px);
@@ -333,8 +365,10 @@ PAGE = r"""<!DOCTYPE html>
     z-index: 50;
     animation: fadeIn .2s ease both;
   }
-  #modal[hidden] { display: none; }
-  #modal-card {
+  #modal[hidden],
+  #export[hidden] { display: none; }
+  #modal-card,
+  #export-card {
     width: min(720px, 92vw);
     max-height: 82vh;
     background: var(--bg-panel);
@@ -345,24 +379,30 @@ PAGE = r"""<!DOCTYPE html>
     overflow: hidden;
     animation: fadeUp .25s ease both;
   }
-  #modal-head {
+  #modal-head,
+  #export-head {
     display: flex; align-items: center; gap: 10px;
     padding: 14px 18px;
     border-bottom: 1px solid var(--border-soft);
   }
-  #modal-title {
+  #modal-title,
+  #export-title {
     flex: 1; font-size: 14px; font-weight: 600;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  #modal-close {
+  #modal-close,
+  #export-close {
     background: var(--bg-panel-2); color: var(--text-dim);
     border: 1px solid var(--border);
     padding: 6px 12px; font-size: 15px; line-height: 1;
   }
-  #modal-close:hover { background: var(--bg-hover); color: var(--text); }
-  #modal-body { overflow: auto; padding: 18px; }
+  #modal-close:hover,
+  #export-close:hover { background: var(--bg-hover); color: var(--text); }
+  #modal-body,
+  #export-body { overflow: auto; padding: 18px; }
   #modal-body img { max-width: 100%; border-radius: 12px; display: block; }
-  #modal-body pre {
+  #modal-body pre,
+  #export-body pre {
     margin: 0; white-space: pre-wrap; word-break: break-word;
     font-size: 12.5px; line-height: 1.55; color: var(--text);
     background: #141417; border: 1px solid var(--border-soft);
@@ -377,28 +417,76 @@ PAGE = r"""<!DOCTYPE html>
   .arch-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .arch-row .s { color: var(--accent-soft); flex: none; }
 
-  #mode {
-    display: inline-flex;
-    gap: 4px;
-    width: max-content;
-    margin-bottom: 9px;
+  #export-list { display: flex; flex-direction: column; gap: 6px; }
+  .exp-row {
+    display: flex; align-items: center; gap: 10px;
     background: var(--bg-panel-2);
     border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 3px;
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color .18s ease;
+  }
+  .exp-row:hover { border-color: rgba(224, 82, 77, .55); }
+  .exp-row input { accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
+  .exp-row .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .exp-row .s { color: var(--accent-soft); font-size: 11px; flex: none; }
+  .exp-foot { display: flex; gap: 10px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+  #export-path {
+    flex: 1; min-width: 220px;
+    background: var(--bg-panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 9px 12px; font: inherit; font-size: 13px;
+    transition: border-color .2s ease;
+  }
+  #export-path:focus { outline: none; border-color: rgba(224, 82, 77, .55); }
+  .exp-btn { padding: 9px 16px; font-size: 13px; }
+  .exp-btn.primary { background: linear-gradient(135deg, var(--accent) 0%, var(--accent-soft) 100%); color: #fff; }
+  .exp-btn.ghost { background: var(--bg-panel-2); color: var(--text-dim); }
+  .exp-btn.ghost:hover { background: var(--bg-hover); color: var(--text); }
+  #export-status { display: block; margin-top: 10px; font-size: 12.5px; min-height: 16px; }
+  .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  #exportbtn {
+    background: transparent; color: var(--accent-soft);
+    border: 1px solid rgba(224, 82, 77, .4); border-radius: 10px;
+    padding: 5px 10px; font-size: 12px; font-weight: 600;
+    box-shadow: none; flex: none;
+  }
+  #exportbtn:hover { background: rgba(224, 82, 77, .12); transform: none; box-shadow: none; }
+
+  #quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  #quick button {
+    background: var(--bg-panel-2);
+    color: var(--text-dim);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 6px 13px;
+    font-size: 12.5px;
+    font-weight: 500;
+    box-shadow: none;
+  }
+  #quick button:hover:not(:disabled) { color: var(--accent-soft); border-color: rgba(224, 82, 77, .55); }
+  #quick button:disabled { opacity: .35; }
+
+  #mode {
+    display: inline-flex;
+    gap: 6px;
+    width: max-content;
+    margin-bottom: 9px;
   }
   #mode button {
-    background: transparent;
+    background: var(--bg-panel-2);
     color: var(--text-dim);
     border: none;
-    border-radius: 9px;
-    padding: 6px 12px;
+    border-radius: 20px;
+    padding: 7px 14px;
     font-size: 12.5px;
     font-weight: 500;
     box-shadow: none;
   }
   #mode button:hover { color: var(--text); transform: none; box-shadow: none; }
-  #mode button.sel { background: var(--bg-hover); color: var(--accent-soft); }
+  #mode button.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
   @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -406,42 +494,57 @@ PAGE = r"""<!DOCTYPE html>
   @keyframes fadeRight { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: none; } }
   @keyframes blink { 0%, 70%, 100% { opacity: .25; } 35% { opacity: 1; } }
   @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @keyframes spinbox {
+    0% { transform: rotate(0deg) scale(1); border-radius: 5px; }
+    50% { transform: rotate(180deg) scale(.72); border-radius: 8px; }
+    100% { transform: rotate(360deg) scale(1); border-radius: 5px; }
+  }
 
   @media (max-width: 1080px) { #chatlist { display: none; } }
   @media (max-width: 860px) { #sidebar { display: none; } }
 </style>
 </head>
 <body>
-<header>
-  <div class="logo">N</div>
-  <h1>Noggit Red Ассистент</h1>
-  <span class="status" id="status"></span>
-</header>
 <main>
   <aside id="chatlist">
+    <div class="brand">
+      <div class="logo">N</div>
+      <div class="brand-name">Noggit Ассистент</div>
+    </div>
     <button id="newchat" title="Начать новый чат">+ Новый чат</button>
+    <h2>Чаты</h2>
     <div id="chatitems"></div>
+    <span id="status"></span>
   </aside>
   <section id="chat">
     <div id="messages"></div>
     <div id="bar">
       <div id="bar-inner">
+        <div id="quick">
+          <button data-qa="check" title="adt_check по каждому .adt в рабочей папке">🔍 Проверить карту</button>
+          <button data-qa="audit" title="Полный аудит карты по WDT">🧭 Аудит карты</button>
+          <button data-qa="changes" title="Что появилось или изменилось в рабочей папке">📋 Что изменилось?</button>
+          <button data-qa="unpack" title="Распаковать приложенный архив">📦 Распаковать архив</button>
+        </div>
         <div id="mode" title="Вдумчивый: точнее понимает задачу и проверяет результат, но отвечает дольше. Быстрый: отвечает быстрее.">
           <button id="mode-think" class="sel">🧠 Вдумчивый</button>
           <button id="mode-fast">⚡ Быстрый</button>
         </div>
         <div id="chips"></div>
         <div id="row">
-          <button id="attach" title="Прикрепить файлы">+ Файлы</button>
+          <button id="attach" title="Прикрепить файлы">+</button>
           <input type="file" id="fileinput" multiple hidden>
-          <textarea id="input" rows="1" placeholder="Спросите о Noggit Red... (Enter — отправить, Shift+Enter — новая строка)"></textarea>
-          <button id="send">Отправить</button>
+          <textarea id="input" rows="1" placeholder="Введите сообщение... (Enter — отправить)"></textarea>
+          <button id="send" title="Отправить">↑</button>
         </div>
       </div>
     </div>
   </section>
   <aside id="sidebar">
-    <h2>Файлы рабочей папки</h2>
+    <div class="side-head">
+      <h2>Файлы рабочей папки</h2>
+      <button id="exportbtn" title="Скопировать файлы в папку с картой Noggit">📤 Экспорт</button>
+    </div>
     <div id="files"></div>
   </aside>
 </main>
@@ -454,6 +557,24 @@ PAGE = r"""<!DOCTYPE html>
       <button id="modal-close">✕</button>
     </div>
     <div id="modal-body"></div>
+  </div>
+</div>
+
+<div id="export" hidden>
+  <div id="export-card">
+    <div id="export-head">
+      <span id="export-title">Экспорт файлов в папку карты</span>
+      <button id="export-close">✕</button>
+    </div>
+    <div id="export-body">
+      <div id="export-list"></div>
+      <div class="exp-foot">
+        <button id="export-pick" class="exp-btn ghost">📂 Выбрать папку</button>
+        <input id="export-path" placeholder="или введите путь вручную, например D:\Games\maps\my_map">
+        <button id="export-go" class="exp-btn primary">✅ Экспортировать</button>
+      </div>
+      <span id="export-status" class="empty"></span>
+    </div>
   </div>
 </div>
 
@@ -483,7 +604,7 @@ let busy = false;
 let chatId = localStorage.getItem('noggit_chat_id') || null;
 
 const IMG_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'];
-const ARCH_EXTS = ['.zip', '.rar'];
+const ARCH_EXTS = ['.zip', '.rar', '.7z', '.tar', '.gz'];
 const ADT_EXTS = ['.adt', '.wdt', '.wdl'];
 const SVG_EXTS = ['.svg'];
 const TEXT_EXTS = ['.txt', '.md', '.sql', '.json', '.csv', '.lua', '.toc', '.xml', '.html', '.css', '.js', '.py', '.ini', '.cfg', '.conf', '.log', '.yaml', '.yml'];
@@ -496,6 +617,15 @@ function iconFor(n) {
   if (TEXT_EXTS.includes(e)) return '\ud83d\udcc4';
   return '\ud83d\udce6';
 }
+
+function archIconSvg() {
+  return '<svg class="ico-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">'
+    + '<rect x="3" y="3" width="18" height="18" rx="4.5" fill="rgba(224,82,77,.16)" stroke="#e0524d" stroke-width="1.6"/>'
+    + '<path d="M12 4.5v3.5m0 2v3.5m0 2v3.5" stroke="#e0524d" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="2.6 2.4"/>'
+    + '<rect x="8.6" y="10.2" width="6.8" height="4.4" rx="1.4" fill="#e0524d"/>'
+    + '</svg>';
+}
+function archIco(n) { return ARCH_EXTS.includes(extOf(n)); }
 
 function addMsg(text, cls) {
   const div = document.createElement('div');
@@ -526,7 +656,8 @@ function addAttachments(div, names) {
     } else {
       const ico = document.createElement('span');
       ico.className = 'ico';
-      ico.textContent = iconFor(n);
+      if (archIco(n)) { ico.innerHTML = archIconSvg(); }
+      else { ico.textContent = iconFor(n); }
       a.appendChild(ico);
     }
     const label = document.createElement('span');
@@ -618,8 +749,10 @@ async function refreshFiles() {
   filesEl.innerHTML = '';
   fileSizes = {};
   for (const f of files) fileSizes[f.name] = f.size_bytes;
+  updateQuickButtons();
   if (!files.length) {
     filesEl.innerHTML = '<span class="empty">Файлов пока нет.</span>';
+    updateQuickButtons();
     return;
   }
   for (const f of files) {
@@ -634,7 +767,8 @@ async function refreshFiles() {
     } else {
       const ico = document.createElement('span');
       ico.className = 'ico';
-      ico.textContent = iconFor(f.name);
+      if (archIco(f.name)) { ico.innerHTML = archIconSvg(); }
+      else { ico.textContent = iconFor(f.name); }
       d.appendChild(ico);
     }
     const a = document.createElement('a');
@@ -647,6 +781,7 @@ async function refreshFiles() {
     d.appendChild(s);
     filesEl.appendChild(d);
   }
+  updateQuickButtons();
 }
 
 attach.onclick = () => fileinput.click();
@@ -661,7 +796,12 @@ fileinput.onchange = async () => {
   }
   fileinput.value = '';
   chips.innerHTML = '';
-  pending.forEach(n => { const c = document.createElement('span'); c.className = 'chip'; c.textContent = iconFor(n) + ' ' + n; chips.appendChild(c); });
+  pending.forEach(n => {
+    const c = document.createElement('span'); c.className = 'chip';
+    if (archIco(n)) { c.innerHTML = archIconSvg() + ' ' + esc(n); }
+    else { c.textContent = iconFor(n) + ' ' + n; }
+    chips.appendChild(c);
+  });
   status.textContent = '';
   refreshFiles();
 };
@@ -723,7 +863,7 @@ async function doSend() {
   let phraseIx = 0;
   const work = document.createElement('span');
   work.className = 'working';
-  work.innerHTML = '<span class="typing"><span></span><span></span><span></span></span><span class="txt">' + phrases[0] + '</span>';
+  work.innerHTML = '<span class="spin"></span><span class="txt">' + phrases[0] + '</span>';
   bot.appendChild(work);
   const phraseTimer = setInterval(() => {
     phraseIx = (phraseIx + 1) % phrases.length;
@@ -836,6 +976,31 @@ function startEmptyChat() {
 
 newchat.onclick = () => { if (!busy) startEmptyChat(); };
 
+const QA_PROMPTS = {
+  check: 'Проверь все файлы .adt в рабочей папке инструментом adt_check по очереди и кратко сообщи: в каких файлах есть проблемы и как их исправить. Алгоритм: 1) список файлов .adt; 2) adt_check для каждого; 3) сводка проблем + что делать. Если файлов нет — скажи об этом.',
+  audit: 'Сделай полный аудит карты: найди .wdt в рабочей папке, запусти adt_audit_map и расскажи, какие тайлы есть на диске, чего не хватает по WDT, какие проблемы нашлись в тайлах и что исправить в первую очередь.',
+  changes: 'Посмотри файлы в рабочей папке, найди недавно изменённые и *_edited.adt, для них запусти adt_info и сравни с оригиналами. Расскажи по-простому, что именно менялось и чем изменённые файлы отличаются.',
+  unpack: 'Посмотри содержимое приложенного архива (list_archive_contents) и распакуй его в рабочую папку (extract_archive), затем покажи список распакованных файлов.'
+};
+document.querySelectorAll('#quick button').forEach(b => {
+  b.onclick = () => {
+    if (busy) return;
+    input.value = QA_PROMPTS[b.dataset.qa];
+    fitInput();
+    doSend();
+  };
+});
+function updateQuickButtons() {
+  const names = Object.keys(fileSizes);
+  const hasAdt = names.some(n => ADT_EXTS.includes(extOf(n)));
+  const hasArch = names.some(n => ARCH_EXTS.includes(extOf(n)));
+  document.querySelectorAll('#quick button').forEach(b => {
+    if (b.dataset.qa === 'unpack') b.disabled = !hasArch;
+    else if (b.dataset.qa === 'changes') b.disabled = !names.length;
+    else b.disabled = !hasAdt;
+  });
+}
+
 async function deleteChat(id) {
   if (busy) return;
   try { await fetch('/api/chats/' + encodeURIComponent(id), { method: 'DELETE' }); } catch (e) { }
@@ -852,6 +1017,91 @@ function fitInput() {
   input.style.overflowY = input.scrollHeight > 140 ? 'auto' : 'hidden';
 }
 input.addEventListener('input', fitInput);
+
+const exportModal = document.getElementById('export');
+document.getElementById('export-close').onclick = () => { exportModal.hidden = true; };
+exportModal.onclick = e => { if (e.target === exportModal) exportModal.hidden = true; };
+let exportDir = null;
+document.getElementById('exportbtn').onclick = () => { if (!busy) openExport(); };
+
+async function openExport() {
+  const list = document.getElementById('export-list');
+  list.innerHTML = '';
+  const names = Object.keys(fileSizes);
+  if (!names.length) list.innerHTML = '<span class="empty">В рабочей папке пока нет файлов.</span>';
+  for (const n of names) {
+    const row = document.createElement('label');
+    row.className = 'exp-row';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = n;
+    cb.checked = /_edited/i.test(n) || ADT_EXTS.includes(extOf(n));
+    const nm = document.createElement('span');
+    nm.className = 'n';
+    if (archIco(n)) { nm.innerHTML = archIconSvg() + ' ' + esc(n); }
+    else { nm.textContent = iconFor(n) + ' ' + n; }
+    const sz = document.createElement('span');
+    sz.className = 's';
+    sz.textContent = fmtSize(fileSizes[n]);
+    row.appendChild(cb); row.appendChild(nm); row.appendChild(sz);
+    list.appendChild(row);
+  }
+  document.getElementById('export-status').textContent = '';
+  exportModal.hidden = false;
+}
+
+document.getElementById('export-pick').onclick = async () => {
+  const statusEl = document.getElementById('export-status');
+  if (!window.showDirectoryPicker) {
+    statusEl.textContent = 'Выбор папки кнопкой работает в Chrome — вы сейчас в Chrome, обновите страницу (Ctrl+F5) или введите путь вручную.';
+    return;
+  }
+  try {
+    exportDir = await window.showDirectoryPicker({ mode: 'readwrite' });
+    document.getElementById('export-path').value = '';
+    statusEl.textContent = 'Папка выбрана: ' + exportDir.name;
+  } catch (e) { /* пользователь отменил выбор */ }
+};
+
+document.getElementById('export-go').onclick = async () => {
+  const statusEl = document.getElementById('export-status');
+  const files = [...document.querySelectorAll('#export-list input:checked')].map(cb => cb.value);
+  if (!files.length) { statusEl.textContent = 'Отметьте хотя бы один файл.'; return; }
+  const manualPath = document.getElementById('export-path').value.trim();
+  if (manualPath) {
+    statusEl.textContent = 'Копирую...';
+    try {
+      const r = await fetch('/api/export', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dest: manualPath, files })
+      });
+      const data = await r.json();
+      if (data.copied !== undefined) {
+        statusEl.textContent = 'Готово: скопировано ' + data.copied + ' файл(ов) в выбранную папку.';
+      } else { statusEl.textContent = data.error || 'Ошибка экспорта.'; }
+    } catch (e) { statusEl.textContent = 'Ошибка экспорта: ' + e; }
+    return;
+  }
+  if (!exportDir) { statusEl.textContent = 'Сначала выберите папку или введите путь вручную.'; return; }
+  statusEl.textContent = 'Копирую...';
+  let ok = 0, fail = 0;
+  for (const n of files) {
+    try {
+      const r = await fetch('/api/download/' + encodeURIComponent(n));
+      if (!r.ok) throw new Error('файл недоступен');
+      const parts = n.split('/');
+      const fileName = parts.pop();
+      let dir = exportDir;
+      for (const p of parts) dir = await dir.getDirectoryHandle(p, { create: true });
+      const fh = await dir.getFileHandle(fileName, { create: true });
+      const w = await fh.createWritable();
+      await w.write(await r.blob());
+      await w.close();
+      ok++;
+    } catch (e) { fail++; }
+  }
+  statusEl.textContent = 'Готово: скопировано ' + ok + ' файл(ов).' + (fail ? ' Ошибок: ' + fail + '.' : '');
+};
 
 refreshFiles();
 if (chatId) { openChat(chatId); } else { startEmptyChat(); }
@@ -912,6 +1162,12 @@ STAGE_NAMES = {
     "get_hotkey": "Проверяю горячие клавиши",
     "tile_from_world_coords": "Вычисляю координаты тайла",
     "tiles_in_bbox": "Определяю затронутые тайлы",
+    "adt_batch_terrain": "Меняю рельеф на всех тайлах",
+    "adt_batch_objects": "Двигаю объекты на всех тайлах",
+    "adt_audit_map": "Аудит всей карты",
+    "list_backups": "Смотрю резервные копии",
+    "restore_backup": "Восстанавливаю файл",
+    "describe_screenshot": "Смотрю на скриншот",
 }
 
 
@@ -926,6 +1182,29 @@ THOUGHTFUL_SUFFIX = (
     "your work (re-read edited files, run adt_check on edited maps) before answering. "
     "Be precise and grammatically correct.)"
 )
+
+
+async def _auto_check_changed(changed: list[str]) -> str:
+    """After every edit round, sanity-check the changed ADT files and append a report."""
+    from adt_tools import adt_check as _adt_check
+
+    adts = [n for n in changed if n.lower().endswith(".adt")][:8]
+    if not adts:
+        return ""
+    lines = []
+    for name in adts:
+        try:
+            report = await _adt_check.invoke(path=name)
+            warnings = report.get("warnings") or []
+            if warnings == ["no problems detected"]:
+                lines.append(f"- `{name}` — всё в порядке ✅")
+            else:
+                joined = "; ".join(str(w) for w in warnings[:4])
+                more = f" (и ещё {len(warnings) - 4})" if len(warnings) > 4 else ""
+                lines.append(f"- `{name}` — найдено проблем: {len(warnings)}: {joined}{more}")
+        except Exception as exc:
+            lines.append(f"- `{name}` — не удалось проверить: {exc}")
+    return "\n\n🔍 **Автопроверка изменённых карт:**\n" + "\n".join(lines)
 
 
 async def chat(request: Request) -> StreamingResponse:
@@ -1002,11 +1281,12 @@ async def chat(request: Request) -> StreamingResponse:
                     if state.__class__.__name__ == "Completed":
                         after = _snapshot()
                         changed = [n for n in after if before.get(n) != after[n]]
-                        chat_store.append_and_save(chat, "assistant", state.text, changed)
+                        reply_text = state.text + await _auto_check_changed(changed)
+                        chat_store.append_and_save(chat, "assistant", reply_text, changed)
                         yield json.dumps(
                             {
                                 "done": True,
-                                "reply": state.text,
+                                "reply": reply_text,
                                 "attachments": changed,
                                 "chat_id": cid,
                             },
@@ -1023,6 +1303,32 @@ async def chat(request: Request) -> StreamingResponse:
             yield json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+
+async def export_files(request: Request) -> JSONResponse:
+    """Copy workspace files to a folder chosen by the user (export helper)."""
+    import shutil
+
+    from workspace_tools import resolve_in_workspace
+
+    body = await request.json()
+    dest = str(body.get("dest") or "").strip()
+    names = body.get("files") or []
+    if not dest or not os.path.isdir(dest):
+        return JSONResponse({"error": "указанной папки не существует"}, status_code=400)
+    if not isinstance(names, list) or not names:
+        return JSONResponse({"error": "no files selected"}, status_code=400)
+    copied = 0
+    for name in names[:200]:
+        try:
+            src_file = resolve_in_workspace(str(name))
+            if not src_file.is_file():
+                continue
+            shutil.copy2(src_file, Path(dest) / src_file.name)
+            copied += 1
+        except Exception:
+            continue
+    return JSONResponse({"copied": copied})
 
 
 async def files(request: Request) -> JSONResponse:
@@ -1123,6 +1429,7 @@ app = Starlette(
         Route("/", index),
         Route("/api/upload", upload, methods=["POST"]),
         Route("/api/chat", chat, methods=["POST"]),
+        Route("/api/export", export_files, methods=["POST"]),
         Route("/api/files", files),
         Route("/api/chats", chats_list),
         Route("/api/chats/{cid}", chat_by_id, methods=["GET", "DELETE"]),

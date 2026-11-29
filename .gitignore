@@ -14,3 +14,6 @@ workspace/
 
 # Saved chat transcripts
 chats/
+
+# Automatic file backups
+backups/

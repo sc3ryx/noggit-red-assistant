@@ -1,10 +1,59 @@
 @echo off
-rem Noggit Red Assistant launcher
+setlocal
 cd /d "%~dp0"
-set "UV=%USERPROFILE%\.local\bin\uv.exe"
-if not exist "%UV%" set "UV=uv"
-echo Checking dependencies (uv sync)...
-"%UV%" sync
-if not exist ".env" echo NOGGIT_BACKEND=ollama> .env
-"%UV%" run --env-file .env python app.py
+title Noggit Red Assistant
+
+where uv >nul 2>nul
+if errorlevel 1 (
+  echo [!] uv is not installed. Run setup.ps1 first ^(see README.md^).
+  pause
+  exit /b 1
+)
+
+echo Syncing dependencies, please wait...
+uv sync
+if errorlevel 1 (
+  echo [!] Failed to install dependencies. Check your internet connection.
+  pause
+  exit /b 1
+)
+
+if not exist ".env" (
+  echo.
+  echo === First launch: choose the AI model ===
+  echo   1. qwen2.5:7b   - fastest, needs ~5 GB RAM/VRAM
+  echo   2. qwen2.5:14b  - smarter, needs ~10 GB ^(recommended^)
+  echo   3. qwen2.5:32b  - smartest, needs ~20 GB, slower
+  echo.
+  choice /c 123 /n /m "Type 1, 2 or 3 and press Enter: "
+  if errorlevel 3 (set "MODEL=qwen2.5:32b-instruct") else if errorlevel 2 (set "MODEL=qwen2.5:14b-instruct") else (set "MODEL=qwen2.5:7b-instruct")
+  > .env echo NOGGIT_BACKEND=ollama
+  >> .env echo NOGGIT_MODEL=%MODEL%
+  echo.
+  echo Model %MODEL% saved to .env - you can change it there anytime.
+  echo.
+)
+
+for /f "usebackq tokens=1,2 delims==" %%a in (".env") do (
+  if /i "%%a"=="NOGGIT_MODEL" set "MODEL=%%b"
+)
+
+where ollama >nul 2>nul
+if errorlevel 1 goto :skip_ollama
+if "%MODEL%"=="" goto :skip_ollama
+ollama list 2>nul | findstr /c:"%MODEL%" >nul
+if errorlevel 1 (
+  echo.
+  echo [!] Model "%MODEL%" is not downloaded yet.
+  choice /c yn /n /m "Download it now with ollama pull? [Y/N]: "
+  if not errorlevel 2 (
+    ollama pull %MODEL%
+  ) else (
+    echo Skipping. You can download later: ollama pull %MODEL%
+    pause
+  )
+)
+:skip_ollama
+
+uv run --env-file .env python app.py
 pause

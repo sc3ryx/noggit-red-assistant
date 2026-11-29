@@ -1,6 +1,7 @@
 """Workspace file tools for the Noggit Red assistant."""
 
 import shutil
+import time
 import zipfile
 from pathlib import Path
 
@@ -8,6 +9,23 @@ from mistralai import agents
 
 WORKSPACE_DIR = Path(__file__).resolve().parent / "workspace"
 WORKSPACE_DIR.mkdir(exist_ok=True)
+BACKUPS_DIR = WORKSPACE_DIR.parent / "backups"
+
+
+def backup_file(workspace_path: Path) -> Path | None:
+    """Copy an existing workspace file into backups/ before it gets overwritten."""
+    if not workspace_path.is_file():
+        return None
+    rel = workspace_path.relative_to(WORKSPACE_DIR)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup_path = BACKUPS_DIR / f"{rel.parent / rel.stem}.{stamp}{rel.suffix}.bak"
+    counter = 2
+    while backup_path.exists():
+        backup_path = BACKUPS_DIR / f"{rel.parent / rel.stem}.{stamp}_{counter}{rel.suffix}.bak"
+        counter += 1
+    backup_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(workspace_path, backup_path)
+    return backup_path
 
 MAX_FILE_BYTES = 1 * 1024 * 1024 * 1024
 MAX_EXTRACT_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
@@ -52,10 +70,56 @@ async def read_workspace_file(path: str) -> str:
 
 
 @agents.tool(model_access="direct")
+async def list_backups() -> list[dict[str, object]]:
+    """List backup copies (made automatically before a file was overwritten)."""
+    out = []
+    if BACKUPS_DIR.is_dir():
+        for path in sorted(BACKUPS_DIR.rglob("*.bak"), key=lambda p: p.stat().st_mtime, reverse=True):
+            out.append(
+                {
+                    "name": path.relative_to(BACKUPS_DIR).as_posix(),
+                    "size_bytes": path.stat().st_size,
+                }
+            )
+    return out
+
+
+@agents.tool(model_access="direct")
+async def restore_backup(name: str) -> str:
+    """Restore a backup copy back into the workspace (the current version is
+    itself backed up first). Use list_backups to see available names."""
+    import re
+
+    rel = name.strip().lstrip("/\\")
+    backup_path = (BACKUPS_DIR / rel).resolve()
+    if BACKUPS_DIR.resolve() not in backup_path.parents or backup_path.suffix != ".bak":
+        raise agents.ToolError(
+            f"Invalid backup name '{name}'. Use list_backups and pass a name from the list."
+        )
+    if not backup_path.is_file():
+        raise agents.ToolError(f"Backup '{name}' not found.")
+    rel_without_bak = rel.removesuffix(".bak")
+    match = re.match(r"^(.*)\.\d{8}-\d{6}(?:_\d+)?(\.[^.]+)$", rel_without_bak)
+    if not match:
+        raise agents.ToolError(
+            f"Cannot map backup '{name}' back to a workspace file."
+        )
+    restored = WORKSPACE_DIR / (match.group(1) + match.group(2))
+    restored.parent.mkdir(parents=True, exist_ok=True)
+    if restored.exists():
+        backup_file(restored)
+    shutil.copy2(backup_path, restored)
+    return (
+        f"Restored '{restored.relative_to(WORKSPACE_DIR).as_posix()}' from backup."
+    )
+
+
+@agents.tool(model_access="direct")
 async def write_workspace_file(path: str, new_content: str) -> str:
     """Create or overwrite a workspace file with new full text content."""
     target = resolve_in_workspace(path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    backup_file(target)
     target.write_text(new_content, encoding="utf-8")
     return f"Saved '{target.relative_to(WORKSPACE_DIR).as_posix()}' ({len(new_content.encode('utf-8'))} bytes)."
 

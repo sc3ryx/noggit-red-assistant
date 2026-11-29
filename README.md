@@ -37,26 +37,37 @@ rotation/scale in WotLK 3.3.5 ADTs) and send the edited files back in the chat.
 Adding/deleting objects, texture painting and water remain Noggit work - the agent gives
 exact step-by-step instructions for those instead.
 
-## Smarter model (optional)
+## Models
 
-The default `qwen2.5:7b-instruct` runs on modest hardware. If your PC has RAM/VRAM to
-spare, a bigger model understands map-editing requests noticeably better:
+The default model is now `qwen2.5:14b-instruct` (~9 GB) - noticeably smarter about
+map-editing requests than 7b and still fast on 16+ GB of RAM. `start_assistant.bat`
+asks you to pick the model on first launch (7b / 14b / 32b) and offers to download it;
+later you can change it in `.env` (`NOGGIT_MODEL=...`).
+
+Other options (all free):
 
 ```
-ollama pull qwen2.5:14b-instruct     # ~9 GB, good
+ollama pull qwen2.5:7b-instruct      # ~4.7 GB, fastest
 ollama pull qwen2.5:32b-instruct     # ~20 GB, best, needs strong hardware
+ollama pull qwen2.5vl:7b             # vision model, ~6 GB - lets the assistant see your screenshots
 ```
 
-then set in `.env`: `NOGGIT_MODEL=qwen2.5:14b-instruct` (keep Ollama running).
+Keep Ollama running while using the assistant (green llama icon in the tray).
+
+## Screenshot vision (optional)
+
+With `qwen2.5vl:7b` pulled, ask things like "what is on this screenshot?" or "where do
+I click to raise the terrain?" - the assistant looks at the attached image, explains it,
+and can draw arrows on it (`annotate_screenshot`).
 
 ## Quick start (double-click)
 
 1. Clone or download the repo.
 2. Install Ollama (one time):
    - download and run https://ollama.com/download/OllamaSetup.exe
-   - then pull the model (one time, ~4.7 GB): `ollama pull qwen2.5:7b-instruct`
+   - recommended: also pull the vision model for screenshots (one time, ~6 GB): `ollama pull qwen2.5vl:7b`
    - keep Ollama running (green llama icon in the system tray).
-3. **Double-click `start_assistant.bat`** - on first run it installs dependencies, then opens the app in your browser.
+3. **Double-click `start_assistant.bat`** - on first run it installs dependencies, asks you to choose the model (7b / 14b / 32b), downloads it if needed, then opens the app in your browser.
 
 The browser opens http://127.0.0.1:8000 automatically. Black interface, white text. Attach files with **+ Files** (`.zip` / `.rar`, up to 1 GB), chat in the box; edited/new files appear as download chips right under the agent's reply and in the **Files** panel. Files live in the project's `workspace/` folder.
 
@@ -79,7 +90,8 @@ uv run --env-file .env agents chat
 
 ```
 NOGGIT_BACKEND=ollama                        # default, free local model
-NOGGIT_MODEL=qwen2.5:7b-instruct             # any Ollama model, e.g. llama3.1:8b
+NOGGIT_MODEL=qwen2.5:14b-instruct            # any Ollama model, e.g. qwen2.5:32b-instruct
+NOGGIT_VISION_MODEL=qwen2.5vl:7b             # vision model for screenshots
 OLLAMA_HOST=http://localhost:11434           # custom Ollama address
 ```
 

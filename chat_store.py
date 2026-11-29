@@ -126,14 +126,57 @@ def list_chats() -> list[dict[str, object]]:
     return out
 
 
+_SENT_RE = re.compile(r"(?<=[.!?…])\s+|\n+")
+_FILE_EXT_RE = re.compile(r"\.(adt|wdt|zip|rar|png|jpg|jpeg|blp|wmo|m2|tex|obj|csv|txt)\b", re.I)
+_TOPIC_KEYWORDS = (
+    "adt", "wdt", "noggit", "тайл", "карт", "рельеф", "текстур", "объект", "ошибк",
+    "экспорт", "конвертац", "высот", "модел", "бэкап", "backup", "height", "texture",
+    "object", "error", "tile", "map", "уникальн", "unique", "архив",
+)
+
+
+def _compress_text(text: str, budget: int) -> str:
+    """Extractive compression: keep the highest-value sentences within budget
+    (file names, numbers, map-editing keywords, the opening sentence) instead of
+    a blind cut in the middle."""
+    text = " ".join(text.split())
+    if len(text) <= budget:
+        return text
+    sentences = [s.strip() for s in _SENT_RE.split(text) if s.strip()]
+    scored = []
+    for i, sentence in enumerate(sentences):
+        low = sentence.lower()
+        score = 0
+        if _FILE_EXT_RE.search(sentence):
+            score += 3
+        score += 2 * sum(1 for k in _TOPIC_KEYWORDS if k in low)
+        if re.search(r"\d", sentence):
+            score += 1
+        if i == 0:
+            score += 2
+        scored.append((i, sentence, score))
+    kept = []
+    used = 0
+    for i, sentence, _score in sorted(scored, key=lambda t: (-t[2], t[0])):
+        if used + len(sentence) + 3 > budget:
+            continue
+        kept.append((i, sentence))
+        used += len(sentence) + 3
+        if used >= int(budget * 0.9):
+            break
+    if not kept:
+        return text[:budget] + " …"
+    kept.sort()
+    return " … ".join(sentence for _, sentence in kept)
+
+
 def history_block(messages: list[dict], msgs: int = HISTORY_MSGS, chars: int = HISTORY_CHARS) -> str:
     lines = []
-    for m in messages[-msgs:]:
-        text = " ".join((m.get("text") or "").split())
-        if not text:
-            continue
-        if len(text) > chars:
-            text = text[:chars] + " …"
+    selected = [m for m in messages[-msgs:] if (m.get("text") or "").strip()]
+    total = len(selected)
+    for pos, m in enumerate(selected):
+        budget = max(200, int(chars * (0.5 ** (total - 1 - pos))))
+        text = _compress_text(m.get("text") or "", budget)
         who = "User" if m.get("role") == "user" else "Assistant"
         lines.append(f"{who}: {text}")
     return "\n".join(lines)
