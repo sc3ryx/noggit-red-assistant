@@ -185,9 +185,7 @@ PAGE = r"""<!DOCTYPE html>
   .ico-svg { flex: none; display: inline-block; vertical-align: -3.5px; }
   .chip .ico-svg { vertical-align: -3.5px; }
   .chip-x {
-    margin-left: 6px; background: transparent; cursor: pointer;
-    border: 2px solid rgba(224, 82, 77, .55);
-    animation: redPulse 2.8s ease-in-out infinite;
+    margin-left: 6px; background: transparent; border: none; cursor: pointer;
     color: var(--accent-soft); font-weight: 700; font-size: 12px; line-height: 1;
     padding: 1px 5px; border-radius: 8px; transition: all .15s ease;
     text-shadow: 0 0 6px rgba(224, 82, 77, .45);
@@ -563,9 +561,15 @@ PAGE = r"""<!DOCTYPE html>
   }
   #diag-close:hover,
   #bk-close:hover { background: var(--bg-hover); color: var(--accent-soft); }
+  #modal.imgmode #modal-card { width: auto; max-width: min(340px, 92vw); }
+  #modal.imgmode #modal-body { padding: 10px; }
   #modal-body img {
-    max-width: 100%; max-height: 58vh; object-fit: contain;
+    max-width: 100%; max-height: 40vh; width: auto; object-fit: contain;
     border-radius: 14px; display: block; margin: 0 auto;
+  }
+  .msg img {
+    max-width: min(220px, 100%); max-height: 160px; width: auto;
+    object-fit: contain; border-radius: 12px; display: block;
   }
   #modal-body pre,
   #export-body pre {
@@ -702,7 +706,8 @@ PAGE = r"""<!DOCTYPE html>
   #mode button {
     background: var(--bg-panel-2);
     color: var(--text-dim);
-    border: none;
+    border: 2px solid rgba(224, 82, 77, .55);
+    animation: redPulse 2.8s ease-in-out infinite;
     border-radius: 20px;
     padding: 7px 14px;
     font-size: 13.5px;
@@ -1090,11 +1095,13 @@ async function openPreview(name) {
   modalDl.href = '/api/download/' + encodeURIComponent(name);
   modalDl.download = name;
   modalBody.innerHTML = '<span class="empty">Загрузка...</span>';
+  modal.classList.remove('imgmode');
   modal.hidden = false;
   try {
     const r = await fetch('/api/preview/' + encodeURIComponent(name));
     const data = await r.json();
     if (data.kind === 'image') {
+      modal.classList.add('imgmode');
       const img = document.createElement('img');
       img.src = '/api/download/' + encodeURIComponent(name);
       modalBody.innerHTML = '';
