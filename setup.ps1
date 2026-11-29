@@ -17,14 +17,14 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     }
 }
 
-if (-not (Test-Path ".python-version") ) { Set-Content -Path ".python-version" -Value "3.12" }
+if (-not (Test-Path ".python-version")) { Set-Content -Path ".python-version" -Value "3.12" }
 
-Write-Host "Syncing dependencies..." -ForegroundColor Cyan
+Write-Host "Syncing dependencies (this can take a few minutes on first run)..." -ForegroundColor Cyan
 uv sync
 
 if (-not (Test-Path ".env")) {
     Set-Content -Path ".env" -Value "MISTRAL_API_KEY="
-    Write-Host "Created .env — open it in Notepad and paste your key:" -ForegroundColor Yellow
+    Write-Host "Created .env - open it in Notepad and paste your API key after MISTRAL_API_KEY=" -ForegroundColor Yellow
     Write-Host "  notepad .env"
     Write-Host "Get a key at https://console.mistral.ai/api-keys"
 }
