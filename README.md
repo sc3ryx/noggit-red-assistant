@@ -6,7 +6,9 @@ Mistral Agents SDK agent - expert on the **Noggit Red** map editor (World of War
 
 ## What is inside
 
+- `app.py` - **web app** (recommended): chat with the agent in your browser, attach files for it to read and edit, download results.
 - `main.py` - the `noggit-red-assistant` agent + Noggit Red instructions.
+- `workspace_tools.py` - file tools: the agent reads/edits files in the `workspace/` folder.
 - `setup.ps1` - one-command setup in PowerShell.
 - Agent tools:
   - `get_hotkey(topic)` - Noggit Red hotkeys: `camera`, `sculpting`, `texturing`, `objects`, `general`;
@@ -27,6 +29,14 @@ powershell -ExecutionPolicy Bypass -File setup.ps1
    - then pull the model (one time, ~4.7 GB): `ollama pull qwen2.5:7b-instruct`
    - keep Ollama running (green llama icon in the system tray).
 4. Start:
+
+```powershell
+uv run --env-file .env python app.py
+```
+
+The browser opens http://127.0.0.1:8000 automatically. Attach files with **+ Files**, chat in the box, download edited files from the **Files** panel. Files live in the project's `workspace/` folder.
+
+Terminal chat also still works:
 
 ```powershell
 uv run --env-file .env agents chat

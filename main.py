@@ -11,6 +11,12 @@ import os
 from mistralai import agents
 from mistralai.vibe.harness.runtime.completion.providers.ollama import OllamaCompletionConfig
 
+from workspace_tools import (
+    list_workspace_files,
+    read_workspace_file,
+    write_workspace_file,
+)
+
 BACKEND = os.environ.get("NOGGIT_BACKEND", "ollama").strip().lower()
 
 if BACKEND == "ollama":
@@ -159,6 +165,13 @@ AGENT_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on World of Wa
 - Use tile_from_world_coords and tiles_in_bbox for any coordinate question (in-game position to ADT tile/chunk, planning which tiles to edit or export/import).
 - For anything uncertain about the current Noggit Red build (it changes fast; releases are posted in the Noggit Discord #announcements), say so explicitly instead of guessing.
 - Offer relevant follow-ups (e.g. after terrain import, remind about WDL and extractors).
+
+## Workspace files
+The user can attach files (notes, SQL, configs, scripts, README drafts) into a shared workspace folder. Use these tools when asked to work with files:
+- list_workspace_files - see what is there (always start with this when the user mentions files).
+- read_workspace_file - read a file's full text before editing it.
+- write_workspace_file - create or overwrite a file with the complete new content.
+When editing an attached file: read it, apply the requested changes, and save it under the same name (or a new name like 'file_edited.txt' if the user wants both versions kept). Warn the user if a file's content looks truncated or binary. After saving, tell the user which files changed - they download them from the Files panel.
 """
 
 
@@ -166,7 +179,14 @@ _agent_kwargs = dict(
     model=MODEL,
     name="noggit-red-assistant",
     instructions=AGENT_INSTRUCTIONS,
-    tools=[get_hotkey, tile_from_world_coords, tiles_in_bbox],
+    tools=[
+        get_hotkey,
+        tile_from_world_coords,
+        tiles_in_bbox,
+        list_workspace_files,
+        read_workspace_file,
+        write_workspace_file,
+    ],
 )
 if COMPLETION is not None:
     _agent_kwargs["completion"] = COMPLETION
