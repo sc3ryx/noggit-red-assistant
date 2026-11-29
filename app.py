@@ -2558,6 +2558,8 @@ async def chat(request: Request) -> StreamingResponse:
                     atts_in = body.get("attachments") or []
                     atts_in = [str(a) for a in atts_in if isinstance(a, str)][:20]
                     chat_store.append_and_save(chat, "user", message, atts_in)
+                if main.BACKEND == "groq":
+                    _agent_sessions.pop(cid, None)
                 session = _agent_sessions.get(cid)
                 fresh = session is None
                 if fresh:

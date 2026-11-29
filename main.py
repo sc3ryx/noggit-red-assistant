@@ -92,6 +92,7 @@ def groq_api_key() -> str:
 BACKEND = load_saved_backend() or os.environ.get("NOGGIT_BACKEND", "ollama").strip().lower()
 if BACKEND not in ("ollama", "groq", "mistral"):
     BACKEND = "ollama"
+os.environ["NOGGIT_BACKEND"] = BACKEND
 
 if BACKEND == "groq" and not groq_api_key():
     key = load_groq_key()
@@ -151,6 +152,7 @@ def apply_backend(backend: str) -> None:
     if backend not in ("ollama", "groq"):
         backend = "ollama"
     BACKEND = backend
+    os.environ["NOGGIT_BACKEND"] = backend
     MODEL = _DEFAULT_MODELS.get(backend, "qwen3-coder:30b")
     if backend == "groq" and not groq_api_key():
         key = load_groq_key()
@@ -471,6 +473,7 @@ _GROQ_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on WoW (3.3.5a
 - Error/crash questions, 9.2.7 / modern-client workflows, anything uncertain: search_knowledge first and answer from its sections; if it is not enough, say what is uncertain instead of guessing.
 - Backups are automatic (every save keeps a copy): list_backups / restore_backup. The app appends an auto-check report after edits - read it and explain findings.
 - You see the FULL chat history: resolve "тот же файл", "как в прошлый раз", "продолжай" from it. Files attached earlier stay in the workspace - NEVER ask to re-attach, run list_workspace_files.
+- Each user turn starts a fresh context: tool results from previous turns are NOT kept. Re-run list_workspace_files / read_workspace_file whenever you need file names or contents again; never rely on results from earlier turns.
 - Vision (screenshots), web search and crash-log analysis are NOT available in this mode - say briefly that this works in the local Ollama mode.
 """
 

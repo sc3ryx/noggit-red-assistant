@@ -1,5 +1,6 @@
 """Knowledge base search tool for the Noggit Red assistant."""
 
+import os
 from pathlib import Path
 
 from mistralai import agents
@@ -40,7 +41,9 @@ async def search_knowledge(query: str) -> list[dict[str, object]]:
         if score > 0:
             scored.append((score, title, body))
     scored.sort(key=lambda item: -item[0])
+    groq = os.environ.get("NOGGIT_BACKEND", "").strip().lower() == "groq"
+    top, body_cap = (3, 1500) if groq else (6, 2600)
     return [
-        {"section": title, "text": body[:2600]}
-        for _, title, body in scored[:6]
+        {"section": title, "text": body[:body_cap]}
+        for _, title, body in scored[:top]
     ]

@@ -83,10 +83,20 @@ def resolve_file_fuzzy(path: str):
     return matches[0] if matches else target
 
 
+def _is_groq() -> bool:
+    return os.environ.get("NOGGIT_BACKEND", "").strip().lower() == "groq"
+
+
 @agents.tool(model_access="direct")
 async def list_workspace_files() -> list[dict[str, object]]:
-    """List ALL files in the workspace with their sizes, including files unpacked from archives (folder unpacked/)."""
-    return list_files(include_unpacked=True)
+    """List files in the workspace with their sizes, including files unpacked from archives (folder unpacked/). The list may be truncated - narrow it down by folder if needed."""
+    files = list_files(include_unpacked=True)
+    limit = 100 if _is_groq() else 400
+    if len(files) <= limit:
+        return files
+    extra = len(files) - limit
+    note = f"\u2026 \u0438 \u0435\u0449\u0451 {extra} \u0444\u0430\u0439\u043b\u043e\u0432 \u2014 \u0443\u0442\u043e\u0447\u043d\u0438, \u043a\u0430\u043a\u0443\u044e \u043f\u0430\u043f\u043a\u0443 \u043f\u043e\u043a\u0430\u0437\u0430\u0442\u044c"
+    return files[:limit] + [{"name": note, "size_bytes": 0}]
 
 
 @agents.tool(model_access="direct")
@@ -99,7 +109,15 @@ async def read_workspace_file(path: str) -> str:
     path = target.relative_to(WORKSPACE_DIR).as_posix()
     if target.stat().st_size > MAX_FILE_BYTES:
         raise agents.ToolError(f"Файл '{path}' слишком большой для чтения как текст (максимум 10 МБ).")
-    return target.read_text(encoding="utf-8", errors="replace")
+    text = target.read_text(encoding="utf-8", errors="replace")
+    cap = 8000 if _is_groq() else 60000
+    if len(text) > cap:
+        total = len(text)
+        text = (
+            text[:cap]
+            + f"\n(\u043f\u043e\u043a\u0430\u0437\u0430\u043d\u044b \u043f\u0435\u0440\u0432\u044b\u0435 {cap} \u0438\u0437 {total} \u0441\u0438\u043c\u0432\u043e\u043b\u043e\u0432 \u0444\u0430\u0439\u043b\u0430; \u043f\u043e\u043f\u0440\u043e\u0441\u0438 \u043d\u0443\u0436\u043d\u0443\u044e \u0447\u0430\u0441\u0442\u044c \u043e\u0442\u0434\u0435\u043b\u044c\u043d\u043e)"
+        )
+    return text
 
 
 @agents.tool(model_access="direct")
