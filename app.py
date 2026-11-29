@@ -118,6 +118,7 @@ PAGE = r"""<!DOCTYPE html>
     font-size: 16px;
     letter-spacing: .005em;
     animation: fadeUp .3s ease both;
+    margin-bottom: 12px;
   }
   .msg p { margin: 0 0 10px; }
   .msg p:last-child { margin-bottom: 0; }
@@ -660,12 +661,13 @@ PAGE = r"""<!DOCTYPE html>
   .regen:hover { color: var(--text); border-color: rgba(224, 82, 77, .55); }
   .msg { position: relative; }
   .msg-meta {
+    position: absolute; top: 100%; left: 0;
     display: flex; align-items: center; gap: 6px;
-    margin-top: 7px; margin-bottom: -2px;
+    margin-top: 3px;
     opacity: 0; transition: opacity .18s ease;
     pointer-events: none;
   }
-  .msg.user .msg-meta { justify-content: flex-end; }
+  .msg.user .msg-meta { left: auto; right: 0; }
   .msg:hover .msg-meta { opacity: 1; }
   .msg-time {
     font-size: 11px; letter-spacing: .03em; white-space: nowrap;
