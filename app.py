@@ -1654,6 +1654,7 @@ const modelCur = document.getElementById('model-cur');
 const modelBox = document.getElementById('modelbox');
 let currentModel = '';
 function modelLabel(m) {
+  if (/^qwen3-coder/i.test(m)) return '🧑‍💻 Кодер (30b) — лучшая для правки файлов';
   if (/^qwen3:30b-a3b/i.test(m)) return '🧠 Умная (30b MoE) — умная и шустрая';
   if (/^qwen3:30b/i.test(m)) return '🧠 Умная (30b) — самая умная, тяжёлая';
   if (/^qwen3:14b/i.test(m)) return 'Продвинутая (14b) — умная';
