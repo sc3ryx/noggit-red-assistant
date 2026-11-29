@@ -6,7 +6,7 @@ from pathlib import Path
 
 from mistralai import agents
 
-from workspace_tools import resolve_in_workspace
+from workspace_tools import resolve_file_fuzzy, resolve_in_workspace
 
 MAX_LOG_BYTES = 4 * 1024 * 1024
 
@@ -44,9 +44,9 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
     workspace and extract: exception code, failing module, client version lines, every
     map/asset file mentioned, the top of the call stack, and rule-based hints in Russian
     about the likely cause. Pass `path` - the log file name in the workspace."""
-    target = resolve_in_workspace(path)
+    target = resolve_file_fuzzy(path)
     if not target.is_file():
-        raise agents.ToolError(f"Файл '{path}' не найден в рабочей папке.")
+        raise agents.ToolError(f"Файл '{path}' не найден в рабочей папке. Вызови list_workspace_files и возьми точный путь.")
     if target.stat().st_size > MAX_LOG_BYTES:
         raise agents.ToolError("Лог больше 4 МБ — прикрепи только текстовую часть отчёта.")
 

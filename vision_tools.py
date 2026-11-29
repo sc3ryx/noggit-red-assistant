@@ -15,7 +15,7 @@ from pathlib import Path
 
 from mistralai import agents
 
-from workspace_tools import WORKSPACE_DIR, resolve_in_workspace
+from workspace_tools import WORKSPACE_DIR, resolve_file_fuzzy, resolve_in_workspace
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 DIAG_PATH = Path(__file__).resolve().parent / "diagnostics.log"
@@ -104,9 +104,9 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
     name in the workspace, and `question` - what to find or explain on it.
     Returns {'description': ...}. Requires a local Ollama vision model
     (see the error hint if it is not installed)."""
-    target = resolve_in_workspace(image)
+    target = resolve_file_fuzzy(image)
     if not target.is_file():
-        raise agents.ToolError(f"Файл '{image}' не найден в рабочей папке.")
+        raise agents.ToolError(f"Файл '{image}' не найден в рабочей папке. Вызови list_workspace_files и возьми точный путь.")
     if target.suffix.lower() not in IMAGE_SUFFIXES:
         raise agents.ToolError(
             f"'{target.name}' — не изображение (поддерживаются: png, jpg, webp, bmp, gif)."

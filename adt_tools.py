@@ -11,7 +11,7 @@ from pathlib import Path
 
 from mistralai import agents
 
-from workspace_tools import WORKSPACE_DIR, resolve_in_workspace
+from workspace_tools import WORKSPACE_DIR, resolve_in_workspace, resolve_file_fuzzy
 
 TILE_SIZE = 533.33333
 
@@ -89,9 +89,11 @@ def _find_subchunk(data: bytes, mcnk_off: int, wanted: str):
 
 
 def _resolve(path: str) -> Path:
-    target = resolve_in_workspace(path)
+    target = resolve_file_fuzzy(path)
     if not target.is_file():
-        raise agents.ToolError(f"File '{path}' not found in the workspace.")
+        raise agents.ToolError(
+            f"Файл '{path}' не найден в рабочей папке. Вызови list_workspace_files и возьми точный путь (распакованные архивы лежат в unpacked/)."
+        )
     return target
 
 

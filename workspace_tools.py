@@ -58,13 +58,24 @@ def list_files(include_unpacked: bool = False) -> list[dict[str, object]]:
 
 
 def resolve_file_fuzzy(path: str):
-    """Exact match first; otherwise find a file with the same name anywhere in the workspace."""
+    """Exact match first; then unpacked/ prefix fixes; then same name anywhere."""
     target = resolve_in_workspace(path)
     if target.is_file():
         return target
-    base = target.name
+    try:
+        rel = target.relative_to(WORKSPACE_DIR).as_posix()
+    except ValueError:
+        rel = path.replace("\\", "/")
+    parts = [p for p in rel.split("/") if p]
+    base = parts[-1] if parts else ""
     if not base:
         return target
+    if parts[0] == "unpacked" and len(parts) > 1:
+        cand = resolve_in_workspace("/".join(parts[1:]))
+    else:
+        cand = resolve_in_workspace("unpacked/" + "/".join(parts))
+    if cand.is_file():
+        return cand
     matches = sorted(
         (p for p in WORKSPACE_DIR.rglob(base) if p.is_file()),
         key=lambda p: (len(p.parts), str(p)),
