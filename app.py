@@ -680,8 +680,7 @@ PAGE = r"""<!DOCTYPE html>
   .msg:hover .msg-meta { opacity: 1; }
   .msg-time {
     font-size: 11px; letter-spacing: .03em; white-space: nowrap;
-    color: rgba(172, 56, 52, .9);
-    text-shadow: 0 0 6px rgba(224, 82, 77, .4);
+    color: var(--text);
   }
   .msg-copy {
     background: transparent; cursor: pointer;
