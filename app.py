@@ -816,7 +816,7 @@ PAGE = r"""<!DOCTYPE html>
     <div id="diag-head">
       <span id="diag-title">🔧 Журнал диагностики</span>
       <span id="diag-tools">
-        <button id="diag-copy" class="exp-btn ghost">Скопировать</button>
+        <button id="diag-copy" class="exp-btn ghost">📋 Скопировать</button>
         <button id="diag-clear" class="exp-btn ghost" title="Очистить журнал">🧹 Очистить</button>
         <button id="diag-close" title="Закрыть">✕</button>
       </span>
