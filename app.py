@@ -1279,9 +1279,12 @@ send.onclick = () => {
 
 const modelsel = document.getElementById('modelsel');
 function modelLabel(m) {
+  if (/^qwen3:30b/i.test(m)) return 'Умная (30b) — самая умная, но шустрая';
+  if (/^qwen3:14b/i.test(m)) return 'Продвинутая (14b) — умная';
+  if (/^qwen3:8b/i.test(m)) return 'Лёгкая (8b) — быстрая';
   if (/^qwen2\.5:7b/i.test(m)) return 'Лёгкая (7b) — быстрая';
   if (/^qwen2\.5:14b/i.test(m)) return 'Средняя (14b) — умнее';
-  if (/^qwen2\.5:32b/i.test(m)) return 'Сложная (32b) — самая умная';
+  if (/^qwen2\.5:32b/i.test(m)) return 'Сложная (32b) — медленная';
   return m;
 }
 function fillModelSelect(models, current) {
@@ -1663,6 +1666,17 @@ async def _run_leaked_tool(name: str, args: dict) -> str:
         return note
 
 
+def _strip_thinking(text: str) -> str:
+    """Remove <think>...</think> blocks (qwen3 reasoning) from a final reply."""
+    if not text:
+        return text
+    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+    open_ix = cleaned.find("<think>")
+    if open_ix >= 0:
+        cleaned = cleaned[:open_ix]
+    return cleaned.strip()
+
+
 def _mostly_latin(text: str) -> bool:
     """True when a long reply drifted to English/Latin script with almost no Russian."""
     if not text:
@@ -1845,14 +1859,18 @@ async def chat(request: Request) -> StreamingResponse:
                                 reply_text = follow.text or ""
                                 continue
                             break
-                        if _mostly_latin(reply_text):
+                        for _lang in range(2):
+                            if not _mostly_latin(reply_text):
+                                break
                             queue.put_nowait({
                                 "stage": "Перевожу ответ на русский",
                                 "detail": "",
                             })
                             follow = await session.run(_LANG_NOTE, on_event=on_event)
-                            if follow.__class__.__name__ == "Completed":
-                                reply_text = follow.text or ""
+                            if follow.__class__.__name__ != "Completed":
+                                break
+                            reply_text = follow.text or ""
+                        reply_text = _strip_thinking(reply_text)
                         after = _snapshot()
                         changed = [n for n in after if before.get(n) != after[n]]
                         reply_text = reply_text + await _auto_check_changed(changed)

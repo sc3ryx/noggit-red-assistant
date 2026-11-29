@@ -148,7 +148,7 @@ async def list_archive_contents(path: str) -> list[dict[str, object]]:
     """List members of a .zip or .rar archive in the workspace, with sizes."""
     target = resolve_in_workspace(path)
     if not target.is_file():
-        raise agents.ToolError(f"Archive '{path}' not found.")
+        raise agents.ToolError(f"Архив '{path}' не найден в рабочей папке.")
     with _open_archive(target) as archive:
         return [
             {"name": info.filename, "size_bytes": info.file_size}
@@ -157,28 +157,34 @@ async def list_archive_contents(path: str) -> list[dict[str, object]]:
 
 
 @agents.tool(model_access="direct")
-async def extract_archive(path: str, folder: str) -> str:
+async def extract_archive(path: str, folder: str = "") -> str:
     """Extract a .zip or .rar archive from the workspace into a new folder inside the workspace.
 
-    Returns the list of extracted files. Use list_archive_contents first if unsure what is inside.
+    `folder` is optional: when omitted, a folder named after the archive (without
+    extension) is used automatically. Returns the list of extracted files. Use
+    list_archive_contents first if unsure what is inside.
     """
     target = resolve_in_workspace(path)
     if not target.is_file():
-        raise agents.ToolError(f"Archive '{path}' not found.")
+        raise agents.ToolError(f"Архив '{path}' не найден в рабочей папке.")
+    folder = (folder or target.stem).strip() or "extracted"
     dest = resolve_in_workspace(folder)
-    if dest.exists():
-        raise agents.ToolError(f"Folder '{folder}' already exists; pick another name.")
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = resolve_in_workspace(f"{folder}_{n}")
+        folder = f"{folder}_{n}"
     dest.mkdir(parents=True)
     extracted = 0
     total = 0
     with _open_archive(target) as archive:
         members = archive.infolist()
         if len(members) > MAX_EXTRACT_FILES:
-            raise agents.ToolError(f"Archive has too many files ({len(members)}).")
+            raise agents.ToolError(f"В архиве слишком много файлов ({len(members)}) — распакуй выборочно.")
         for info in members:
             total += info.file_size
             if total > MAX_EXTRACT_TOTAL_BYTES:
-                raise agents.ToolError("Archive unpacks to more than 2 GB; extract selectively.")
+                raise agents.ToolError("Архив распаковывается больше чем в 2 ГБ — распакуй выборочно.")
         for info in members:
             member_target = (dest / info.filename).resolve()
             if dest.resolve() not in member_target.parents and member_target != dest.resolve():
@@ -190,4 +196,4 @@ async def extract_archive(path: str, folder: str) -> str:
             with archive.open(info) as src, open(member_target, "wb") as out:
                 shutil.copyfileobj(src, out)
             extracted += 1
-    return f"Extracted {extracted} files from '{path}' into '{folder}/'."
+    return f"Распаковано файлов: {extracted} из '{path}' в папку '{folder}/'."
