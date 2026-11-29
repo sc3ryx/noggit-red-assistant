@@ -331,23 +331,23 @@ PAGE = r"""<!DOCTYPE html>
   #backend-menu button.be-opt:hover { background: var(--bg-hover); }
   #backend-menu button.be-opt.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
   #backend-menu button.be-opt.sel .m-sub { color: var(--accent-soft); }
-  #groq-keyrow, #gemini-keyrow { display: flex; gap: 6px; padding: 8px 6px 4px; border-top: 1px solid var(--border); margin-top: 4px; }
-  #groq-key, #gemini-key {
+  #groq-keyrow, #gemini-keyrow, #mistral-keyrow { display: flex; gap: 6px; padding: 8px 6px 4px; border-top: 1px solid var(--border); margin-top: 4px; }
+  #groq-key, #gemini-key, #mistral-key {
     flex: 1; min-width: 0;
     background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
     color: var(--text); padding: 7px 9px; font: inherit; font-size: 12px;
     outline: none; transition: border-color .2s ease;
   }
-  #groq-key:focus, #gemini-key:focus { border-color: rgba(224, 82, 77, .6); }
-  #groq-save, #gemini-save {
+  #groq-key:focus, #gemini-key:focus, #mistral-key:focus { border-color: rgba(224, 82, 77, .6); }
+  #groq-save, #gemini-save, #mistral-save {
     flex: none;
     background: rgba(224, 82, 77, .16); color: var(--accent-soft);
     border: 1px solid rgba(224, 82, 77, .45); border-radius: 8px;
     padding: 7px 10px; font: inherit; font-size: 12px; cursor: pointer;
     transition: background .15s ease, border-color .15s ease;
   }
-  #groq-save:hover, #gemini-save:hover { background: rgba(224, 82, 77, .26); border-color: rgba(224, 82, 77, .7); }
-  #groq-hint, #gemini-hint { padding: 2px 8px 6px; font-size: 10.5px; color: var(--text-faint); }
+  #groq-save:hover, #gemini-save:hover, #mistral-save:hover { background: rgba(224, 82, 77, .26); border-color: rgba(224, 82, 77, .7); }
+  #groq-hint, #gemini-hint, #mistral-hint { padding: 2px 8px 6px; font-size: 10.5px; color: var(--text-faint); }
   #upring {
     position: fixed; right: 26px; bottom: 140px;
     width: 58px; height: 58px; z-index: 95;
@@ -911,6 +911,12 @@ PAGE = r"""<!DOCTYPE html>
           <button id="gemini-save">Сохранить</button>
         </div>
         <div id="gemini-hint">Бесплатный ключ: aistudio.google.com/apikey</div>
+        <button id="be-mistral" class="be-opt" data-be="mistral">🌬 Mistral (онлайн)<span class="m-sub">щедрые бесплатные лимиты, нужен ключ</span></button>
+        <div id="mistral-keyrow">
+          <input id="mistral-key" type="password" placeholder="Ключ Mistral" autocomplete="off">
+          <button id="mistral-save">Сохранить</button>
+        </div>
+        <div id="mistral-hint">Бесплатный ключ: console.mistral.ai/api-keys</div>
       </div>
     </div>
     <div id="mode">
@@ -1792,6 +1798,9 @@ function modelLabel(m) {
   if (/^gemini-3\.8-flash$/i.test(m)) return '\u2728 \u0423\u043c\u043d\u0430\u044f \u0438 \u0431\u044b\u0441\u0442\u0440\u0430\u044f (Gemini)';
   if (/^gemini-3\.6-flash$/i.test(m)) return '\u2728 \u0423\u043c\u043d\u0430\u044f (Gemini)';
   if (/^gemini-3\.[15]-flash-lite$/i.test(m)) return '\u2728 \u041b\u0451\u0433\u043a\u0430\u044f (Gemini)';
+  if (/^mistral-small-latest$/i.test(m)) return '\ud83c\udf2c \u0423\u043c\u043d\u0430\u044f (Mistral)';
+  if (/^codestral/i.test(m)) return '\ud83d\udc69\u200d\ud83d\udcbb \u041a\u043e\u0434\u0435\u0440 (Mistral)';
+  if (/^ministral/i.test(m)) return '\ud83e\udeb6 \u041b\u0451\u0433\u043a\u0430\u044f (Mistral)';
   if (/^openai\/gpt-oss-120b$/i.test(m)) return '\ud83d\ude80 \u0423\u043c\u043d\u0430\u044f \u0438 \u0431\u044b\u0441\u0442\u0440\u0430\u044f (Groq)';
   if (/^openai\/gpt-oss-20b$/i.test(m)) return '\ud83d\ude80 \u041b\u0451\u0433\u043a\u0430\u044f (Groq)';
   if (/^qwen\/qwen3-32b$/i.test(m)) return '\ud83d\ude80 Qwen3 32b (Groq)';
@@ -1843,8 +1852,9 @@ const backendBox = document.getElementById('backendbox');
 const backendCur = document.getElementById('backend-cur');
 const groqKeyInput = document.getElementById('groq-key');
 const geminiKeyInput = document.getElementById('gemini-key');
+const mistralKeyInput = document.getElementById('mistral-key');
 let currentBackend = localStorage.getItem('noggit_backend') || 'ollama';
-function backendLabel(b) { return b === 'groq' ? '\ud83d\ude80 Groq' : (b === 'gemini' ? '\u2728 Gemini' : '\ud83d\udda5 Ollama'); }
+function backendLabel(b) { return b === 'groq' ? '\ud83d\ude80 Groq' : (b === 'gemini' ? '\u2728 Gemini' : (b === 'mistral' ? '\ud83c\udf2c Mistral' : '\ud83d\udda5 Ollama')); }
 function setBackendLabel(b) {
   currentBackend = b;
   localStorage.setItem('noggit_backend', b);
@@ -1852,6 +1862,7 @@ function setBackendLabel(b) {
   document.getElementById('be-ollama').classList.toggle('sel', b === 'ollama');
   document.getElementById('be-groq').classList.toggle('sel', b === 'groq');
   document.getElementById('be-gemini').classList.toggle('sel', b === 'gemini');
+  document.getElementById('be-mistral').classList.toggle('sel', b === 'mistral');
 }
 backendBtn.onclick = (e) => { e.stopPropagation(); backendMenu.hidden = !backendMenu.hidden; };
 document.addEventListener('click', (e) => {
@@ -1861,9 +1872,11 @@ groqKeyInput.addEventListener('click', e => e.stopPropagation());
 groqKeyInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); switchBackend('groq'); } });
 geminiKeyInput.addEventListener('click', e => e.stopPropagation());
 geminiKeyInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); switchBackend('gemini'); } });
+mistralKeyInput.addEventListener('click', e => e.stopPropagation());
+mistralKeyInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); switchBackend('mistral'); } });
 async function switchBackend(b) {
   if (busy) { showBusyWarn('\u26a0\ufe0f \u0414\u043e\u0436\u0434\u0438\u0441\u044c \u043e\u0442\u0432\u0435\u0442\u0430 \u0430\u0433\u0435\u043d\u0442\u0430 \u2014 \u043f\u043e\u0442\u043e\u043c \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0438.'); setBackendLabel(currentBackend); return; }
-  const key = b === 'groq' ? groqKeyInput.value.trim() : (b === 'gemini' ? geminiKeyInput.value.trim() : '');
+  const key = b === 'groq' ? groqKeyInput.value.trim() : (b === 'gemini' ? geminiKeyInput.value.trim() : (b === 'mistral' ? mistralKeyInput.value.trim() : ''));
   backendCur.textContent = '\u041f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u044e...';
   try {
     const r = await fetch('/api/backend', {
@@ -1874,7 +1887,7 @@ async function switchBackend(b) {
     if (d.backend) {
       setBackendLabel(d.backend);
       backendMenu.hidden = true;
-      if (key) { if (b === 'groq') groqKeyInput.value = ''; else geminiKeyInput.value = ''; }
+      if (key) { if (b === 'groq') groqKeyInput.value = ''; else if (b === 'gemini') geminiKeyInput.value = ''; else mistralKeyInput.value = ''; }
       await checkHealth();
     } else {
       setBackendLabel(currentBackend);
@@ -1890,6 +1903,8 @@ document.getElementById('be-groq').onclick = () => switchBackend('groq');
 document.getElementById('groq-save').onclick = (e) => { e.stopPropagation(); switchBackend('groq'); };
 document.getElementById('be-gemini').onclick = () => switchBackend('gemini');
 document.getElementById('gemini-save').onclick = (e) => { e.stopPropagation(); switchBackend('gemini'); };
+document.getElementById('be-mistral').onclick = () => switchBackend('mistral');
+document.getElementById('mistral-save').onclick = (e) => { e.stopPropagation(); switchBackend('mistral'); };
 (async () => {
   try {
     const r = await fetch('/api/backend');
@@ -2495,11 +2510,30 @@ async def _gemini_translate(text: str) -> str | None:
     return None
 
 
+async def _mistral_translate(text: str) -> str | None:
+    key = main.mistral_api_key()
+    if not key:
+        return None
+
+    def run():
+        return _groq_translate_sync(text, main.MODEL, key, main.MISTRAL_BASE_URL)
+
+    try:
+        out = await asyncio.to_thread(run)
+        if out:
+            return out
+    except Exception as exc:
+        _diag("RU-GUARD", f"перевод через Mistral не удался ({exc}) — показываю ответ без перевода")
+    return None
+
+
 async def _ollama_translate(text: str) -> str | None:
     if main.BACKEND == "groq":
         return await _groq_translate(text)
     if main.BACKEND == "gemini":
         return await _gemini_translate(text)
+    if main.BACKEND == "mistral":
+        return await _mistral_translate(text)
     host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 
     def run():
@@ -2592,7 +2626,7 @@ async def chat(request: Request) -> StreamingResponse:
                     atts_in = body.get("attachments") or []
                     atts_in = [str(a) for a in atts_in if isinstance(a, str)][:20]
                     chat_store.append_and_save(chat, "user", message, atts_in)
-                if main.BACKEND in ("groq", "gemini"):
+                if main.BACKEND in ("groq", "gemini", "mistral"):
                     _agent_sessions.pop(cid, None)
                 session = _agent_sessions.get(cid)
                 fresh = session is None
@@ -3226,6 +3260,74 @@ async def _gemini_models() -> tuple[list[str], str | None]:
     return [m for m in main._GEMINI_MODELS if m in ids] + extra, None
 
 
+async def _mistral_models() -> tuple[list[str], str | None]:
+    """Live Mistral model list (curated first) + an error marker for health."""
+    key = main.mistral_api_key()
+    if not key:
+        return list(main._MISTRAL_MODELS), "no_key"
+
+    def fetch():
+        req = urllib.request.Request(
+            main.MISTRAL_BASE_URL + "/models",
+            headers={"Authorization": "Bearer " + key, "User-Agent": GROQ_USER_AGENT},
+        )
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.load(r)
+
+    try:
+        data = await asyncio.to_thread(fetch)
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")[:200]
+        _diag("MISTRAL", f"список моделей: ошибка HTTP {exc.code}: {body}")
+        if exc.code in (400, 401, 403):
+            return list(main._MISTRAL_MODELS), "bad_key"
+        return list(main._MISTRAL_MODELS), f"net_{exc.code}"
+    except Exception as exc:
+        _diag("MISTRAL", f"список моделей: нет связи ({exc})")
+        return list(main._MISTRAL_MODELS), None
+    ids = [m.get("id") for m in data.get("data", []) if isinstance(m.get("id"), str)]
+    if not ids:
+        return list(main._MISTRAL_MODELS), None
+    banned = ("embed", "moderation", "ocr", "pixtral", "voyage", "audio")
+    extra = [
+        i for i in ids
+        if i not in main._MISTRAL_MODELS
+        and any(t in i.lower() for t in ("mistral", "ministral", "codestral"))
+        and not any(t in i.lower() for t in banned)
+    ]
+    return [m for m in main._MISTRAL_MODELS if m in ids] + extra, None
+
+
+async def _mistral_health() -> JSONResponse:
+    models, error = await _mistral_models()
+    body = {
+        "backend": "mistral",
+        "model": main.MODEL,
+        "models": models,
+        "vision_ok": False,
+    }
+    if error == "no_key":
+        body.update({
+            "status": "no_key",
+            "hint": "Mistral выбран, но нет ключа. Получи бесплатный ключ на console.mistral.ai/api-keys и вставь его в меню слева.",
+        })
+        return JSONResponse(body)
+    if error == "bad_key":
+        body.update({
+            "status": "no_key",
+            "hint": "Mistral не принял ключ (401). Проверь или замени его в меню слева.",
+        })
+        return JSONResponse(body)
+    if error is not None:
+        body.update({
+            "status": "down",
+            "hint": f"Не могу связаться с Mistral (ошибка {error}). Проверь интернет; на бесплатном тарифе действует лимит ~1 запрос в секунду.",
+        })
+        return JSONResponse(body)
+    body.update({"status": "ok", "hint": ""})
+    return JSONResponse(body)
+
+
 async def _gemini_health() -> JSONResponse:
     models, error = await _gemini_models()
     body = {
@@ -3263,6 +3365,8 @@ async def backend_info(request: Request) -> JSONResponse:
         "groq_models": list(main._GROQ_MODELS),
         "gemini_models": list(main._GEMINI_MODELS),
         "has_gemini_key": bool(main.gemini_api_key()),
+        "mistral_models": list(main._MISTRAL_MODELS),
+        "has_mistral_key": bool(main.mistral_api_key()),
         "model": main.MODEL,
     })
 
@@ -3270,7 +3374,7 @@ async def backend_info(request: Request) -> JSONResponse:
 async def set_backend(request: Request) -> JSONResponse:
     body = await request.json()
     backend = (body.get("backend") or "").strip().lower()
-    if backend not in ("ollama", "groq", "gemini"):
+    if backend not in ("ollama", "groq", "gemini", "mistral"):
         return JSONResponse({"error": "Неизвестный бэкенд."}, status_code=400)
     if backend == "groq":
         key = (body.get("key") or "").strip()
@@ -3288,6 +3392,14 @@ async def set_backend(request: Request) -> JSONResponse:
             return JSONResponse({
                 "error": "\u041d\u0435\u0442 \u043a\u043b\u044e\u0447\u0430 Gemini. \u041f\u043e\u043b\u0443\u0447\u0438 \u0431\u0435\u0441\u043f\u043b\u0430\u0442\u043d\u044b\u0439 \u043a\u043b\u044e\u0447 \u043d\u0430 aistudio.google.com/apikey \u0438 \u0432\u0441\u0442\u0430\u0432\u044c \u0435\u0433\u043e \u0432 \u043f\u043e\u043b\u0435 \u043d\u0438\u0436\u0435."
             }, status_code=400)
+    if backend == "mistral":
+        key = (body.get("key") or "").strip()
+        if key:
+            main.save_mistral_key(key)
+        if not main.mistral_api_key():
+            return JSONResponse({
+                "error": "Нет ключа Mistral. Получи бесплатный ключ на console.mistral.ai/api-keys и вставь его в поле ниже."
+            }, status_code=400)
     if main.BACKEND == backend:
         return JSONResponse({"backend": backend, "model": main.MODEL, "sessions_reset": False})
     main.apply_backend(backend)
@@ -3302,6 +3414,8 @@ async def health(request: Request) -> JSONResponse:
         return await _groq_health()
     if main.BACKEND == "gemini":
         return await _gemini_health()
+    if main.BACKEND == "mistral":
+        return await _mistral_health()
     if main.BACKEND != "ollama":
         return JSONResponse(
             {"status": "ok", "hint": "", "backend": main.BACKEND, "model": main.MODEL, "models": [main.MODEL], "vision_ok": True}
@@ -3366,6 +3480,19 @@ async def set_model(request: Request) -> JSONResponse:
         _agent_sessions.clear()
         main.save_model(model)
         _diag("MODEL", f"\u0432\u044b\u0431\u0440\u0430\u043d\u0430 Gemini-\u043c\u043e\u0434\u0435\u043b\u044c {model}")
+        return JSONResponse({"model": model, "sessions_reset": True})
+    if main.BACKEND == "mistral":
+        if not main.mistral_api_key():
+            return JSONResponse({"error": "Нет ключа Mistral — вставь его в меню слева (ключ бесплатный, console.mistral.ai/api-keys)."}, status_code=400)
+        main.MODEL = model
+        main._agent_kwargs["model"] = model
+        if main.COMPLETION is not None:
+            main.COMPLETION = main.COMPLETION.model_copy(update={"model": model})
+            main._agent_kwargs["completion"] = main.COMPLETION
+        main.agent = main.agents.Agent(**main._agent_kwargs)
+        _agent_sessions.clear()
+        main.save_model(model)
+        _diag("MODEL", f"выбрана Mistral-модель {model}")
         return JSONResponse({"model": model, "sessions_reset": True})
     if main.BACKEND != "ollama":
         main.MODEL = model

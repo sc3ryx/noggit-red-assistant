@@ -29,3 +29,5 @@ groq_key.txt
 groq_key.txt.tmp
 gemini_key.txt
 gemini_key.txt.tmp
+mistral_key.txt
+mistral_key.txt.tmp
