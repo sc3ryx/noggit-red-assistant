@@ -326,7 +326,7 @@ PAGE = r"""<!DOCTYPE html>
     box-shadow: none;
   }
   #newchat:hover, #backupsbtn:hover, #diagbtn:hover { background: var(--bg-panel-2); color: var(--text); transform: none; box-shadow: none; }
-  #chatitems { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  #chatitems { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 3px 8px; }
   .chat-item {
     padding: 9px 11px;
     border-radius: 12px;
@@ -340,7 +340,7 @@ PAGE = r"""<!DOCTYPE html>
     animation: fadeUp .25s ease both;
   }
   .chat-item:hover { background: var(--bg-panel-2); }
-  .chat-item.active { background: var(--bg-panel-2); border-color: rgba(224, 82, 77, .5); animation: redPulse 2.8s ease-in-out infinite; }
+  .chat-item.active { background: var(--bg-panel-2); border-color: rgba(224, 82, 77, .5); animation: redPulseRing 2.8s ease-in-out infinite; }
   .chat-item .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-item .d {
     color: var(--text-dim); font-size: 11px; flex: none;
@@ -437,7 +437,7 @@ PAGE = r"""<!DOCTYPE html>
     letter-spacing: .08em;
     font-weight: 600;
   }
-  #files { display: flex; flex-direction: column; gap: 8px; }
+  #files { display: flex; flex-direction: column; gap: 8px; padding: 0 8px; }
   .file {
     display: flex; align-items: center; gap: 8px;
     background: var(--bg-panel-2);
@@ -663,6 +663,10 @@ PAGE = r"""<!DOCTYPE html>
   @keyframes redPulse {
     0%, 100% { box-shadow: 0 0 5px rgba(224, 82, 77, .25); }
     50% { box-shadow: 0 0 15px rgba(224, 82, 77, .6); }
+  }
+  @keyframes redPulseRing {
+    0%, 100% { box-shadow: inset 0 0 0 1px rgba(224, 82, 77, .55), 0 0 5px rgba(224, 82, 77, .25); }
+    50% { box-shadow: inset 0 0 0 1px rgba(224, 82, 77, .55), 0 0 15px rgba(224, 82, 77, .6); }
   }
 
   @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
