@@ -2081,13 +2081,22 @@ def _strip_thinking(text: str) -> str:
     return cleaned.strip()
 
 
+def _main_text(text: str) -> str:
+    """Reply body without service tails appended by the app or client."""
+    for marker in ("\n\n⏱", "\n\n✋"):
+        ix = text.find(marker)
+        if ix >= 0:
+            text = text[:ix]
+    return text
+
+
 def _mostly_latin(text: str) -> bool:
     """True when a long reply drifted to English/Latin script with almost no Russian."""
     if not text:
         return False
     cyr = len(re.findall(r"[а-яёА-ЯЁ]", text))
     lat = len(re.findall(r"[a-zA-Z]", text))
-    return lat >= 40 and cyr < 15 and cyr < 0.2 * lat
+    return lat >= 40 and cyr < 25 and cyr < 0.25 * lat
 
 
 _LANG_NOTE = (
@@ -2367,9 +2376,11 @@ async def chat(request: Request) -> StreamingResponse:
                                 reply_text = follow.text or ""
                                 continue
                             break
+                        reply_text = _strip_thinking(reply_text)
                         for _lang in range(2):
-                            if timed_out or not _mostly_latin(reply_text):
+                            if timed_out or not _mostly_latin(_main_text(reply_text)):
                                 break
+                            _diag("RU-GUARD", "ответ написан не по-русски — перевожу на русский")
                             queue.put_nowait({
                                 "stage": "Перевожу ответ на русский",
                                 "detail": "",
@@ -2378,7 +2389,6 @@ async def chat(request: Request) -> StreamingResponse:
                             if follow.__class__.__name__ != "Completed":
                                 break
                             reply_text = follow.text or ""
-                        reply_text = _strip_thinking(reply_text)
                         after = _snapshot()
                         changed = [
                             n for n in after
