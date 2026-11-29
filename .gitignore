@@ -11,3 +11,6 @@ wheels/
 
 # Local assistant workspace (uploaded/edited files)
 workspace/
+
+# Saved chat transcripts
+chats/

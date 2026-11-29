@@ -17,12 +17,13 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.routing import Route
 
+import chat_store
 import main
 from workspace_tools import WORKSPACE_DIR, list_files
 
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 _page_lock = asyncio.Lock()
-_agent_session = None
+_agent_sessions: dict[str, object] = {}
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -85,14 +86,14 @@ PAGE = r"""<!DOCTYPE html>
 
   main { flex: 1; display: flex; min-height: 0; }
   #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  #messages { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+  #messages { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 14px; scroll-behavior: smooth; }
   .msg {
-    max-width: 76%;
+    max-width: min(760px, 88%);
     padding: 12px 16px;
     border-radius: var(--radius);
     word-break: break-word;
-    line-height: 1.6;
-    font-size: 14px;
+    line-height: 1.65;
+    font-size: 15px;
     animation: fadeUp .3s ease both;
   }
   .msg p { margin: 0 0 9px; }
@@ -108,22 +109,7 @@ PAGE = r"""<!DOCTYPE html>
     font-size: 13px;
   }
   .msg b { color: #fff; font-weight: 700; }
-  .stages { margin-top: 2px; }
-  .stage {
-    display: flex; align-items: center; gap: 8px;
-    font-size: 12.5px;
-    color: var(--text-dim);
-    padding: 3px 0;
-    animation: fadeUp .25s ease both;
-  }
-  .stage .dot {
-    width: 6px; height: 6px; border-radius: 50%;
-    background: var(--accent-soft);
-    animation: blink 1.1s infinite ease-in-out;
-    flex: none;
-  }
-  .stage.done { color: var(--text-faint); }
-  .stage.done .dot { background: #3d8b5f; animation: none; }
+  .reply-body { animation: fadeIn .35s ease both; }
   .user {
     align-self: flex-end;
     background: var(--bg-panel-2);
@@ -133,10 +119,10 @@ PAGE = r"""<!DOCTYPE html>
   .bot {
     align-self: flex-start;
     background: var(--bg-panel);
-    border: 1px solid var(--border-soft);
+    border: none;
     border-bottom-left-radius: 6px;
   }
-  .bot.error { border-color: #5a2620; color: var(--error); }
+  .bot.error { border: 1px solid #5a2620; color: var(--error); }
   .atts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   .att {
     font-size: 12.5px;
@@ -153,6 +139,26 @@ PAGE = r"""<!DOCTYPE html>
   .att::before { content: "\u2193"; color: var(--accent-soft); font-weight: 700; }
   .att:hover { border-color: var(--accent); background: var(--bg-hover); transform: translateY(-1px); }
   .att .sz { color: var(--accent-soft); font-size: 11.5px; }
+  .att .ico { font-size: 14px; line-height: 1; }
+  .att.has-thumb::before { display: none; }
+  .att img.thumb {
+    width: 22px; height: 22px;
+    border-radius: 7px;
+    object-fit: cover;
+    border: 1px solid var(--border);
+    flex: none;
+  }
+  .inline-svg {
+    display: block;
+    max-width: 100%;
+    max-height: 420px;
+    margin-top: 10px;
+    border-radius: 12px;
+    background: #fff;
+    border: 1px solid var(--border-soft);
+  }
+  .file img.thumb { width: 28px; height: 28px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border); flex: none; }
+  .file .ico { font-size: 15px; flex: none; }
 
   .typing { display: inline-flex; gap: 4px; align-items: center; padding: 2px 0 4px; }
   .typing span {
@@ -162,7 +168,17 @@ PAGE = r"""<!DOCTYPE html>
   }
   .typing span:nth-child(2) { animation-delay: .2s; }
   .typing span:nth-child(3) { animation-delay: .4s; }
-  .stage-wrap { display: flex; align-items: center; gap: 10px; }
+  .working { display: inline-flex; align-items: center; gap: 10px; padding: 2px 0 4px; }
+  .working .txt {
+    font-size: 14px;
+    font-weight: 600;
+    background: linear-gradient(90deg, var(--text-faint) 25%, var(--text) 50%, var(--text-faint) 75%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: shimmer 1.8s linear infinite;
+  }
 
   #bar {
     border-top: 1px solid var(--border-soft);
@@ -170,6 +186,54 @@ PAGE = r"""<!DOCTYPE html>
     background: var(--bg-panel);
     animation: fadeUp .4s ease both;
   }
+  #bar-inner { max-width: 820px; margin: 0 auto; }
+
+  #chatlist {
+    width: 232px;
+    flex: none;
+    border-right: 1px solid var(--border-soft);
+    background: var(--bg-panel);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 12px;
+    animation: fadeRight .4s ease both;
+  }
+  #newchat {
+    background: var(--bg-panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    font-weight: 500;
+  }
+  #newchat:hover { background: var(--bg-hover); border-color: rgba(224, 82, 77, .6); }
+  #chatitems { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .chat-item {
+    padding: 9px 11px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    transition: all .18s ease;
+    animation: fadeUp .25s ease both;
+  }
+  .chat-item:hover { background: var(--bg-panel-2); }
+  .chat-item.active { background: var(--bg-panel-2); border-color: rgba(224, 82, 77, .5); }
+  .chat-item .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-item .d { color: var(--text-faint); font-size: 10.5px; flex: none; }
+  .chat-item .x {
+    color: var(--text-faint);
+    flex: none;
+    width: 20px; height: 20px;
+    line-height: 19px;
+    text-align: center;
+    border-radius: 6px;
+    visibility: hidden;
+  }
+  .chat-item:hover .x { visibility: visible; }
+  .chat-item .x:hover { color: var(--accent-soft); background: var(--bg-hover); }
   #chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; min-height: 4px; }
   .chip {
     font-size: 12px;
@@ -181,6 +245,7 @@ PAGE = r"""<!DOCTYPE html>
     animation: fadeUp .25s ease both;
   }
   #row { display: flex; gap: 10px; align-items: flex-end; }
+  #attach, #send { flex: none; }
   #input {
     flex: 1;
     resize: none;
@@ -190,12 +255,15 @@ PAGE = r"""<!DOCTYPE html>
     border-radius: 14px;
     padding: 12px 16px;
     font: inherit;
-    font-size: 14px;
+    font-size: 15px;
     max-height: 140px;
     transition: border-color .2s ease, box-shadow .2s ease;
   }
   #input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(224, 82, 77, .18); }
   #input::placeholder { color: var(--text-faint); }
+  #input::-webkit-scrollbar { width: 5px; }
+  #input::-webkit-scrollbar-thumb { background: #38383f; border-radius: 5px; }
+  #input::-webkit-scrollbar-track { background: transparent; }
   button {
     border: none;
     border-radius: 14px;
@@ -309,21 +377,37 @@ PAGE = r"""<!DOCTYPE html>
   .arch-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .arch-row .s { color: var(--accent-soft); flex: none; }
 
-  #think {
-    display: inline-flex; align-items: center; gap: 7px;
-    font-size: 12.5px; color: var(--text-dim);
-    cursor: pointer; user-select: none;
+  #mode {
+    display: inline-flex;
+    gap: 4px;
+    width: max-content;
     margin-bottom: 9px;
+    background: var(--bg-panel-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 3px;
   }
-  #think input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
-  #think.on { color: var(--accent-soft); }
+  #mode button {
+    background: transparent;
+    color: var(--text-dim);
+    border: none;
+    border-radius: 9px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 500;
+    box-shadow: none;
+  }
+  #mode button:hover { color: var(--text); transform: none; box-shadow: none; }
+  #mode button.sel { background: var(--bg-hover); color: var(--accent-soft); }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
   @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
   @keyframes fadeDown { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
   @keyframes fadeRight { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: none; } }
   @keyframes blink { 0%, 70%, 100% { opacity: .25; } 35% { opacity: 1; } }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
+  @media (max-width: 1080px) { #chatlist { display: none; } }
   @media (max-width: 860px) { #sidebar { display: none; } }
 </style>
 </head>
@@ -334,18 +418,25 @@ PAGE = r"""<!DOCTYPE html>
   <span class="status" id="status"></span>
 </header>
 <main>
+  <aside id="chatlist">
+    <button id="newchat" title="Начать новый чат">+ Новый чат</button>
+    <div id="chatitems"></div>
+  </aside>
   <section id="chat">
     <div id="messages"></div>
     <div id="bar">
-      <label id="think" class="on" title="Агент анализирует запрос глубже: точнее понимает задачу и проверяет результат (ответ приходит дольше)">
-        <input type="checkbox" id="thoughtful" checked> 🧠 Вдумчивый режим
-      </label>
-      <div id="chips"></div>
-      <div id="row">
-        <button id="attach" title="Прикрепить файлы">+ Файлы</button>
-        <input type="file" id="fileinput" multiple hidden>
-        <textarea id="input" rows="1" placeholder="Спросите о Noggit Red... (Enter — отправить, Shift+Enter — новая строка)"></textarea>
-        <button id="send">Отправить</button>
+      <div id="bar-inner">
+        <div id="mode" title="Вдумчивый: точнее понимает задачу и проверяет результат, но отвечает дольше. Быстрый: отвечает быстрее.">
+          <button id="mode-think" class="sel">🧠 Вдумчивый</button>
+          <button id="mode-fast">⚡ Быстрый</button>
+        </div>
+        <div id="chips"></div>
+        <div id="row">
+          <button id="attach" title="Прикрепить файлы">+ Файлы</button>
+          <input type="file" id="fileinput" multiple hidden>
+          <textarea id="input" rows="1" placeholder="Спросите о Noggit Red... (Enter — отправить, Shift+Enter — новая строка)"></textarea>
+          <button id="send">Отправить</button>
+        </div>
       </div>
     </div>
   </section>
@@ -373,12 +464,38 @@ const send = document.getElementById('send');
 const attach = document.getElementById('attach');
 const fileinput = document.getElementById('fileinput');
 const chips = document.getElementById('chips');
-const thinkLabel = document.getElementById('think');
-const thoughtful = document.getElementById('thoughtful');
-thoughtful.onchange = () => thinkLabel.classList.toggle('on', thoughtful.checked);
+const modeThink = document.getElementById('mode-think');
+const modeFast = document.getElementById('mode-fast');
+let thoughtfulMode = true;
+function setMode(think) {
+  thoughtfulMode = think;
+  modeThink.classList.toggle('sel', think);
+  modeFast.classList.toggle('sel', !think);
+}
+modeThink.onclick = () => setMode(true);
+modeFast.onclick = () => setMode(false);
+const chatitems = document.getElementById('chatitems');
+const newchat = document.getElementById('newchat');
 const filesEl = document.getElementById('files');
 const status = document.getElementById('status');
 let pending = [];
+let busy = false;
+let chatId = localStorage.getItem('noggit_chat_id') || null;
+
+const IMG_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'];
+const ARCH_EXTS = ['.zip', '.rar'];
+const ADT_EXTS = ['.adt', '.wdt', '.wdl'];
+const SVG_EXTS = ['.svg'];
+const TEXT_EXTS = ['.txt', '.md', '.sql', '.json', '.csv', '.lua', '.toc', '.xml', '.html', '.css', '.js', '.py', '.ini', '.cfg', '.conf', '.log', '.yaml', '.yml'];
+function extOf(n) { const i = n.lastIndexOf('.'); return i < 0 ? '' : n.slice(i).toLowerCase(); }
+function isImg(n) { return IMG_EXTS.includes(extOf(n)); }
+function iconFor(n) {
+  const e = extOf(n);
+  if (ARCH_EXTS.includes(e)) return '\ud83d\udcdc';
+  if (ADT_EXTS.includes(e)) return '\ud83d\uddfa\ufe0f';
+  if (TEXT_EXTS.includes(e)) return '\ud83d\udcc4';
+  return '\ud83d\udce6';
+}
 
 function addMsg(text, cls) {
   const div = document.createElement('div');
@@ -399,6 +516,19 @@ function addAttachments(div, names) {
   for (const n of names) {
     const a = document.createElement('a');
     a.className = 'att';
+    if (isImg(n)) {
+      a.classList.add('has-thumb');
+      const img = document.createElement('img');
+      img.className = 'thumb';
+      img.loading = 'lazy';
+      img.src = '/api/download/' + encodeURIComponent(n);
+      a.appendChild(img);
+    } else {
+      const ico = document.createElement('span');
+      ico.className = 'ico';
+      ico.textContent = iconFor(n);
+      a.appendChild(ico);
+    }
     const label = document.createElement('span');
     label.textContent = n;
     a.appendChild(label);
@@ -412,6 +542,14 @@ function addAttachments(div, names) {
     wrap.appendChild(a);
   }
   div.appendChild(wrap);
+  for (const n of names) {
+    if (SVG_EXTS.includes(extOf(n))) {
+      const img = document.createElement('img');
+      img.className = 'inline-svg';
+      img.src = '/api/download/' + encodeURIComponent(n);
+      div.appendChild(img);
+    }
+  }
 }
 
 const modal = document.getElementById('modal');
@@ -487,6 +625,18 @@ async function refreshFiles() {
   for (const f of files) {
     const d = document.createElement('div');
     d.className = 'file';
+    if (isImg(f.name)) {
+      const img = document.createElement('img');
+      img.className = 'thumb';
+      img.loading = 'lazy';
+      img.src = '/api/download/' + encodeURIComponent(f.name);
+      d.appendChild(img);
+    } else {
+      const ico = document.createElement('span');
+      ico.className = 'ico';
+      ico.textContent = iconFor(f.name);
+      d.appendChild(ico);
+    }
     const a = document.createElement('a');
     a.textContent = f.name;
     a.onclick = () => openPreview(f.name);
@@ -511,7 +661,7 @@ fileinput.onchange = async () => {
   }
   fileinput.value = '';
   chips.innerHTML = '';
-  pending.forEach(n => { const c = document.createElement('span'); c.className = 'chip'; c.textContent = n; chips.appendChild(c); });
+  pending.forEach(n => { const c = document.createElement('span'); c.className = 'chip'; c.textContent = iconFor(n) + ' ' + n; chips.appendChild(c); });
   status.textContent = '';
   refreshFiles();
 };
@@ -542,31 +692,12 @@ function renderMd(t) {
   return out || '<p></p>';
 }
 
-function addStage(bot, name) {
-  let wrap = bot.querySelector('.stages');
-  if (!wrap) {
-    wrap = document.createElement('div');
-    wrap.className = 'stages';
-    bot.innerHTML = '';
-    bot.appendChild(wrap);
-  }
-  for (const st of wrap.querySelectorAll('.stage')) {
-    st.classList.remove('active');
-    st.classList.add('done');
-    st.querySelector('.dot').style.background = '';
-  }
-  const line = document.createElement('div');
-  line.className = 'stage active';
-  line.innerHTML = '<span class="dot"></span><span></span>';
-  line.querySelector('span:last-child').textContent = name;
-  wrap.appendChild(line);
-  messagesEl.scrollTop = messagesEl.scrollHeight;
-}
-
 function showReply(bot, text) {
   const stages = bot.querySelector('.stages');
+  const work = bot.querySelector('.working');
   let body = bot.querySelector('.reply-body');
   if (stages) stages.remove();
+  if (work) work.remove();
   if (!body) {
     body = document.createElement('div');
     body.className = 'reply-body';
@@ -581,22 +712,33 @@ async function doSend() {
   if (!text && !pending.length) return;
   addMsg(text, 'user');
   input.value = '';
-  input.style.height = 'auto';
+  fitInput();
   chips.innerHTML = '';
   pending = [];
   send.disabled = true;
-  status.textContent = 'Агент работает... этапы видны в его сообщении';
-  const bot = addMsg('<span class="typing"><span></span><span></span><span></span></span>', 'bot');
-  let gotText = false;
+  busy = true;
+  status.textContent = 'Агент работает...';
+  const bot = addMsg('', 'bot');
+  const phrases = ['Анализирую запрос…', 'Изучаю файлы и историю чата…', 'Ищу решение…', 'Готовлю ответ…'];
+  let phraseIx = 0;
+  const work = document.createElement('span');
+  work.className = 'working';
+  work.innerHTML = '<span class="typing"><span></span><span></span><span></span></span><span class="txt">' + phrases[0] + '</span>';
+  bot.appendChild(work);
+  const phraseTimer = setInterval(() => {
+    phraseIx = (phraseIx + 1) % phrases.length;
+    const t = work.querySelector('.txt');
+    if (t) t.textContent = phrases[phraseIx];
+  }, 2400);
+  let gotText = false, errorText = '';
   try {
     const r = await fetch('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, thoughtful: thoughtful.checked })
+      body: JSON.stringify({ message: text, thoughtful: thoughtfulMode, chat_id: chatId })
     });
     if (!r.ok || !r.body) {
       const e = await r.json().catch(() => ({}));
-      bot.className = 'msg bot error';
-      bot.textContent = e.error || 'Ошибка запроса';
+      errorText = e.error || 'Ошибка запроса';
     } else {
       const reader = r.body.getReader();
       const dec = new TextDecoder();
@@ -612,44 +754,107 @@ async function doSend() {
           if (!line) continue;
           let data;
           try { data = JSON.parse(line); } catch (err) { continue; }
-          if (data.stage) { addStage(bot, data.stage); }
-          else if (data.delta) { gotText = true; reply += data.delta; showReply(bot, reply); }
+          if (data.delta) { gotText = true; reply += data.delta; }
           else if (data.done) {
-            if (data.reply) { gotText = true; reply = data.reply; showReply(bot, reply); }
+            if (data.reply) { gotText = true; reply = data.reply; }
             atts = data.attachments || [];
+            if (data.chat_id) { chatId = data.chat_id; localStorage.setItem('noggit_chat_id', chatId); refreshChatList(); }
           }
-          else if (data.error) {
-            bot.className = 'msg bot error';
-            bot.textContent = data.error;
-          }
+          else if (data.error) { errorText = data.error; }
         }
       }
-      if (!gotText && bot.querySelector('.stages')) {
-        bot.querySelector('.stages').remove();
-        bot.textContent = '(пустой ответ)';
-      }
+      if (errorText) { bot.className = 'msg bot error'; bot.textContent = errorText; }
+      else if (gotText) { showReply(bot, reply); }
+      else { bot.textContent = '(пустой ответ)'; }
       addAttachments(bot, atts);
     }
   } catch (e) {
     bot.className = 'msg bot error';
     bot.textContent = 'Ошибка соединения: ' + e;
   }
+  clearInterval(phraseTimer);
+  const w = bot.querySelector('.working');
+  if (w) w.remove();
   send.disabled = false;
+  busy = false;
   status.textContent = '';
   refreshFiles();
+}
+
+const WELCOME = 'Привет! Я ассистент по редактору карт Noggit Red. Прикрепите файлы кнопкой "+ Файлы" (zip/rar до 1 ГБ), а затем попросите их распаковать, прочитать или изменить — я могу менять рельеф и объекты в файлах карт (ADT). Изменённые файлы вернутся кнопками прямо в чате.';
+
+function chatDate(ts) {
+  const d = new Date(ts * 1000);
+  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+async function refreshChatList() {
+  try {
+    const r = await fetch('/api/chats');
+    const chats = await r.json();
+    chatitems.innerHTML = '';
+    if (!chats.length) { chatitems.innerHTML = '<span class="empty">Чатов пока нет.</span>'; return; }
+    for (const c of chats) {
+      const it = document.createElement('div');
+      it.className = 'chat-item' + (c.id === chatId ? ' active' : '');
+      const t = document.createElement('span'); t.className = 't'; t.textContent = c.title;
+      const d = document.createElement('span'); d.className = 'd'; d.textContent = chatDate(c.updated);
+      const x = document.createElement('span'); x.className = 'x'; x.textContent = '✕'; x.title = 'Удалить чат';
+      it.appendChild(t); it.appendChild(d); it.appendChild(x);
+      it.onclick = () => openChat(c.id);
+      x.onclick = e => { e.stopPropagation(); deleteChat(c.id); };
+      chatitems.appendChild(it);
+    }
+  } catch (e) { }
+}
+
+async function openChat(id) {
+  if (busy) return;
+  try {
+    const r = await fetch('/api/chats/' + encodeURIComponent(id));
+    if (!r.ok) { startEmptyChat(); return; }
+    const chat = await r.json();
+    chatId = chat.id;
+    localStorage.setItem('noggit_chat_id', chatId);
+    messagesEl.innerHTML = '';
+    if (!chat.messages.length) { addMsg(WELCOME, 'bot'); }
+    for (const m of chat.messages) {
+      if (m.role === 'user') { addMsg(m.text, 'user'); }
+      else { const b = addMsg('', 'bot'); showReply(b, m.text || ''); addAttachments(b, m.attachments); }
+    }
+    refreshChatList();
+  } catch (e) { }
+}
+
+function startEmptyChat() {
+  chatId = null;
+  localStorage.removeItem('noggit_chat_id');
+  messagesEl.innerHTML = '';
+  addMsg(WELCOME, 'bot');
+  refreshChatList();
+}
+
+newchat.onclick = () => { if (!busy) startEmptyChat(); };
+
+async function deleteChat(id) {
+  if (busy) return;
+  try { await fetch('/api/chats/' + encodeURIComponent(id), { method: 'DELETE' }); } catch (e) { }
+  if (id === chatId) { startEmptyChat(); } else { refreshChatList(); }
 }
 
 send.onclick = doSend;
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); }
 });
-input.addEventListener('input', () => {
+function fitInput() {
   input.style.height = 'auto';
   input.style.height = Math.min(140, input.scrollHeight) + 'px';
-});
+  input.style.overflowY = input.scrollHeight > 140 ? 'auto' : 'hidden';
+}
+input.addEventListener('input', fitInput);
 
 refreshFiles();
-addMsg("Привет! Я ассистент по редактору карт Noggit Red. Прикрепите файлы кнопкой \"+ Файлы\" (zip/rar до 1 ГБ), а затем попросите их распаковать, прочитать или изменить — я могу менять рельеф и объекты в файлах карт (ADT). Изменённые файлы вернутся кнопками прямо в чате.", 'bot');
+if (chatId) { openChat(chatId); } else { startEmptyChat(); }
 </script>
 </body>
 </html>"""
@@ -693,6 +898,12 @@ STAGE_NAMES = {
     "list_archive_contents": "Смотрю содержимое архива",
     "extract_archive": "Распаковываю архив",
     "search_knowledge": "Ищу в базе знаний",
+    "web_search": "Ищу в интернете",
+    "search_youtube": "Ищу видео на YouTube",
+    "fetch_web_page": "Читаю страницу из интернета",
+    "search_chat_history": "Ищу в истории чатов",
+    "annotate_screenshot": "Отмечаю на скриншоте",
+    "draw_diagram": "Рисую схему",
     "adt_info": "Изучаю файл карты",
     "adt_check": "Проверяю карту на ошибки",
     "adt_adjust_terrain": "Меняю рельеф",
@@ -721,22 +932,39 @@ async def chat(request: Request) -> StreamingResponse:
     body = await request.json()
     message = (body.get("message") or "").strip()
     thoughtful = bool(body.get("thoughtful"))
+    requested_cid = (body.get("chat_id") or "").strip()
 
     async def stream():
-        global _agent_session
         queue: asyncio.Queue = asyncio.Queue()
         try:
             async with _page_lock:
-                if _agent_session is None:
-                    yield json.dumps({"stage": "Запускаю модель"}, ensure_ascii=False) + "\n"
-                    _agent_session = await main.agent.start_session()
+                chat = chat_store.ensure_chat(requested_cid)
+                cid = chat["id"]
+                if message:
+                    chat_store.append_and_save(chat, "user", message, [])
+                session = _agent_sessions.get(cid)
+                fresh = session is None
+                if fresh:
+                    stage = "Загружаю историю чата" if chat["messages"] else "Запускаю модель"
+                    yield json.dumps({"stage": stage}, ensure_ascii=False) + "\n"
+                    _agent_sessions[cid] = await main.agent.start_session()
+                    session = _agent_sessions[cid]
                 before = _snapshot()
                 files_now = [f["name"] for f in list_files()]
                 full_message = message
+                prev = chat["messages"][:-1] if message else chat["messages"]
+                if fresh and prev:
+                    block = chat_store.history_block(prev)
+                    if block:
+                        full_message = (
+                            "(Earlier in this same chat, restored from saved history:\n"
+                            + block
+                            + "\n— end of restored history. Continue naturally; do not repeat it.)\n\n"
+                            + full_message
+                        )
                 if files_now:
-                    full_message = (
-                        message
-                        + f"\n\n(Workspace files currently present: {', '.join(files_now)})"
+                    full_message += (
+                        f"\n\n(Workspace files currently present: {', '.join(files_now)})"
                     )
                 if thoughtful:
                     full_message += THOUGHTFUL_SUFFIX
@@ -754,7 +982,7 @@ async def chat(request: Request) -> StreamingResponse:
                             queue.put_nowait({"delta": event.text})
 
                 task = asyncio.create_task(
-                    _agent_session.run(full_message, on_event=on_event)
+                    session.run(full_message, on_event=on_event)
                 )
 
                 async def watcher():
@@ -774,8 +1002,14 @@ async def chat(request: Request) -> StreamingResponse:
                     if state.__class__.__name__ == "Completed":
                         after = _snapshot()
                         changed = [n for n in after if before.get(n) != after[n]]
+                        chat_store.append_and_save(chat, "assistant", state.text, changed)
                         yield json.dumps(
-                            {"done": True, "reply": state.text, "attachments": changed},
+                            {
+                                "done": True,
+                                "reply": state.text,
+                                "attachments": changed,
+                                "chat_id": cid,
+                            },
                             ensure_ascii=False,
                         ) + "\n"
                     else:
@@ -795,7 +1029,7 @@ async def files(request: Request) -> JSONResponse:
     return JSONResponse(list_files())
 
 
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 TEXT_EXTS = {
     ".txt", ".md", ".sql", ".json", ".csv", ".lua", ".toc", ".xml", ".html",
     ".css", ".js", ".py", ".ini", ".cfg", ".conf", ".log", ".yaml", ".yml",
@@ -832,6 +1066,23 @@ async def preview(request: Request) -> JSONResponse:
             {"kind": "text", "content": target.read_text(encoding="utf-8", errors="replace")}
         )
     return JSONResponse({"kind": "binary"})
+
+
+async def chats_list(request: Request) -> JSONResponse:
+    return JSONResponse(chat_store.list_chats())
+
+
+async def chat_by_id(request: Request) -> JSONResponse:
+    cid = request.path_params["cid"]
+    if request.method == "DELETE":
+        deleted = chat_store.delete_chat(cid)
+        if deleted:
+            _agent_sessions.pop(cid, None)
+        return JSONResponse({"deleted": deleted})
+    chat = chat_store.load_chat(cid)
+    if chat is None:
+        return JSONResponse({"error": "chat not found"}, status_code=404)
+    return JSONResponse(chat)
 
 
 async def download(request: Request) -> FileResponse | JSONResponse:
@@ -873,6 +1124,8 @@ app = Starlette(
         Route("/api/upload", upload, methods=["POST"]),
         Route("/api/chat", chat, methods=["POST"]),
         Route("/api/files", files),
+        Route("/api/chats", chats_list),
+        Route("/api/chats/{cid}", chat_by_id, methods=["GET", "DELETE"]),
         Route("/api/preview/{name:path}", preview),
         Route("/api/download/{name:path}", download),
     ],

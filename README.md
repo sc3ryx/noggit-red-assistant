@@ -17,6 +17,14 @@ Mistral Agents SDK agent - expert on the **Noggit Red** map editor (World of War
   - `tiles_in_bbox(min_x, max_x, min_y, max_y)` - ADT tiles covering an area;
   - `search_knowledge` - search the built-in knowledge base (`knowledge/` folder):
     Noggit Red guide, error/fix catalog, 9.2.7 & modern-client conversion, ADT format;
+  - `web_search` / `search_youtube` / `fetch_web_page` - free internet search (DuckDuckGo,
+    no API keys): fresh releases, modding forums, GitHub issues, YouTube videos about Noggit;
+  - `search_chat_history` - search all past conversations (chats are saved on disk and
+    survive restarts);
+  - `annotate_screenshot` / `draw_diagram` - visual hints: arrows, circles and labels
+    drawn on an attached screenshot, or a generated SVG scheme shown in the chat;
+  - chat modes: switch between `🧠 Вдумчивый` (precise, verified) and `⚡ Быстрый`
+    (faster) right above the input field;
   - `adt_info` / `adt_check` - inspect a WotLK 3.3.5 ADT tile: textures, height range,
     all M2/WMO placements; check for common client-crash causes;
   - `adt_adjust_terrain` - real terrain editing: raise/lower (shift), dome, bowl,

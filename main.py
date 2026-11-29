@@ -18,7 +18,10 @@ from adt_tools import (
     adt_edit_wmos,
     adt_info,
 )
+from history_tools import search_chat_history
+from diagram_tools import annotate_screenshot, draw_diagram
 from knowledge_tools import search_knowledge
+from web_tools import fetch_web_page, search_youtube, web_search
 from workspace_tools import (
     extract_archive,
     list_archive_contents,
@@ -180,6 +183,15 @@ AGENT_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on World of Wa
 - Offer relevant follow-ups (e.g. after terrain import, remind about WDL and extractors).
 - When the user reports an error/crash, or asks about 9.2.7/modern-client workflows, or needs details beyond the summary above, call search_knowledge first and base the answer on the returned sections.
 
+## Chat history and memory
+- You keep the FULL history of this chat: every previous user message, your own replies and all tool results are visible to you. Use it actively - when a request refers to something earlier ("тот же файл", "как в прошлый раз", "продолжай", "а теперь сделай по-другому"), find the context in the history instead of asking the user to repeat it.
+- Files attached earlier remain in the workspace for the whole session. NEVER ask the user to re-attach something that is already in the workspace - run list_workspace_files first and read the file you need.
+- If a new request refines or contradicts an earlier one, follow the newest one and briefly state what changed compared to the previous result.
+- If the history and the workspace together are not enough to understand the request, ask one short clarifying question.
+- ALL conversations are permanently saved on disk and survive app restarts. The recent history of the CURRENT chat is automatically included with each message. For anything from older or past chats, call search_chat_history with relevant keywords.
+- For fresh information beyond the built-in knowledge base (new Noggit Red releases, recent errors, tutorials, forum threads), use web_search; search_youtube finds video tutorials about a topic; fetch_web_page reads a specific page (forum thread, GitHub issue, wiki). Base the answer on the fetched content and mention the source (site or video) in the reply. If the network tools fail, say so and answer from the knowledge base instead of inventing.
+- To show WHERE to click, draw pictures: use annotate_screenshot to draw arrows/circles/boxes on the user's attached screenshot, or draw_diagram to create an SVG scheme when there is no screenshot. You have NO vision: you cannot see images yourself, so base marks on the user's words or the coordinates they provide, and ask for approximate coordinates when unsure. Mark one point per arrow with a short Russian label.
+
 ## Direct map (ADT) editing
 You can edit attached WotLK 3.3.5 map files directly (the binary tools keep all sizes/offsets valid; the original file is NEVER overwritten - results are saved as '<name>_edited.adt'):
 - adt_info - report tile structure: textures, height range, all M2/WMO placements with unique_id, position, rotation, scale.
@@ -196,6 +208,7 @@ The user can attach files (notes, SQL, configs, scripts, archives up to 1 GB) in
 - list_archive_contents - list members of a .zip or .rar archive.
 - extract_archive - unpack an archive into a new folder inside the workspace.
 - search_knowledge - search the built-in knowledge base (guides, error catalog, 9.2.7/modern/conversion, ADT format).
+- search_chat_history - search ALL past conversations with the user (every chat ever saved), when the user refers to earlier requests or previous work.
 - adt_info, adt_check, adt_adjust_terrain, adt_edit_doodads, adt_edit_wmos - inspect and edit WotLK 3.3.5 ADT map tiles (see 'Direct map (ADT) editing' below).
 When editing an attached file: read it, apply the requested changes, and save it under the same name (or a new name like 'file_edited.txt' if the user wants both versions kept). Warn the user if a file's content looks truncated or binary. If the user attaches an archive and asks to work with its contents, extract it first, then edit the extracted files. After saving, ALWAYS end your reply with a short list of the files you created or changed - the app attaches them to your message for download automatically.
 """
@@ -215,6 +228,12 @@ _agent_kwargs = dict(
         list_archive_contents,
         extract_archive,
         search_knowledge,
+        search_chat_history,
+        web_search,
+        search_youtube,
+        fetch_web_page,
+        annotate_screenshot,
+        draw_diagram,
         adt_info,
         adt_check,
         adt_adjust_terrain,
