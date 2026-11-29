@@ -85,6 +85,14 @@ PAGE = r"""<!DOCTYPE html>
     border-bottom: 1px solid var(--border-soft);
   }
   .brand-name { font-size: 14px; font-weight: 600; letter-spacing: .01em; }
+  .brand-name .red-word {
+    color: var(--accent-soft);
+    animation: redPulseText 2.8s ease-in-out infinite;
+  }
+  @keyframes redPulseText {
+    0%, 100% { text-shadow: 0 0 4px rgba(224, 82, 77, .25); }
+    50% { text-shadow: 0 0 12px rgba(224, 82, 77, .6); }
+  }
   .logo {
     width: 30px; height: 30px;
     border-radius: 9px;
@@ -708,7 +716,7 @@ PAGE = r"""<!DOCTYPE html>
   <aside id="chatlist">
     <div class="brand">
       <div class="logo">N</div>
-      <div class="brand-name">Noggit Ассистент</div>
+      <div class="brand-name">Noggit <span class="red-word">Red</span> Ассистент</div>
     </div>
     <button id="newchat" title="Начать новый чат">+ Новый чат</button>
     <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
