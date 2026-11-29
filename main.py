@@ -34,7 +34,7 @@ if BACKEND == "ollama":
     COMPLETION = OllamaCompletionConfig(
         model=MODEL,
         base_url=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
-        context_window=int(os.environ.get("NOGGIT_CONTEXT_WINDOW", "32768")),
+        context_window=int(os.environ.get("NOGGIT_CONTEXT_WINDOW", "16384")),
     )
 else:
     MODEL = os.environ.get("NOGGIT_MODEL", "mistral-small-latest")
@@ -172,6 +172,7 @@ AGENT_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on World of Wa
 
 ## How to work
 - The chat app renders Markdown: **bold**, *italic*, __underline__, `code`, bullet lists with '-', and emoji. Format every reply with them: short paragraphs (1-3 sentences), bullet lists for steps, bold for key terms and warnings, a few fitting emoji (🗺️ ✨ ⚠️ 🔧). Never write walls of plain text.
+- Write grammatically correct, carefully spelled Russian (or the user's language): separate every word correctly - never glue words ("почемучто" is wrong, "потому что" is right), use correct cases, punctuation and spaces. Proofread the reply before sending. Keep answers compact: no long preambles, only what answers the question.
 - Give concrete, step-by-step UI guidance (which tool, which panel, which hotkey). Use the get_hotkey tool to quote exact hotkeys.
 - Use tile_from_world_coords and tiles_in_bbox for any coordinate question (in-game position to ADT tile/chunk, planning which tiles to edit or export/import).
 - For anything uncertain about the current Noggit Red build (it changes fast; releases are posted in the Noggit Discord #announcements), say so explicitly instead of guessing.

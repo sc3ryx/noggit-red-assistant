@@ -41,8 +41,8 @@ PAGE = r"""<!DOCTYPE html>
     --text: #f2f1ef;
     --text-dim: #9a99a2;
     --text-faint: #6d6c75;
-    --accent: #fa5b0f;
-    --accent-soft: #ff8205;
+    --accent: #e0524d;
+    --accent-soft: #f2837d;
     --error: #ff8a80;
     --radius: 16px;
   }
@@ -78,7 +78,7 @@ PAGE = r"""<!DOCTYPE html>
     background: linear-gradient(135deg, var(--accent) 0%, var(--accent-soft) 100%);
     display: flex; align-items: center; justify-content: center;
     font-weight: 700; font-size: 15px; color: #fff;
-    box-shadow: 0 4px 14px rgba(250, 91, 15, .35);
+    box-shadow: 0 4px 14px rgba(224, 82, 77, .35);
   }
   header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .01em; }
   header .status { font-size: 12.5px; color: var(--text-dim); margin-left: auto; transition: opacity .3s; }
@@ -126,10 +126,9 @@ PAGE = r"""<!DOCTYPE html>
   .stage.done .dot { background: #3d8b5f; animation: none; }
   .user {
     align-self: flex-end;
-    background: linear-gradient(135deg, #fa5b0f 0%, #ff8205 100%);
-    color: #fff;
+    background: var(--bg-panel-2);
+    border: 1px solid var(--border);
     border-bottom-right-radius: 6px;
-    box-shadow: 0 3px 12px rgba(250, 91, 15, .25);
   }
   .bot {
     align-self: flex-start;
@@ -193,7 +192,7 @@ PAGE = r"""<!DOCTYPE html>
     max-height: 140px;
     transition: border-color .2s ease, box-shadow .2s ease;
   }
-  #input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(250, 91, 15, .15); }
+  #input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(224, 82, 77, .18); }
   #input::placeholder { color: var(--text-faint); }
   button {
     border: none;
@@ -209,9 +208,9 @@ PAGE = r"""<!DOCTYPE html>
   #send {
     background: linear-gradient(135deg, var(--accent) 0%, var(--accent-soft) 100%);
     color: #fff;
-    box-shadow: 0 3px 12px rgba(250, 91, 15, .25);
+    box-shadow: 0 3px 12px rgba(224, 82, 77, .25);
   }
-  #send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 5px 16px rgba(250, 91, 15, .4); }
+  #send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 5px 16px rgba(224, 82, 77, .4); }
   #send:active:not(:disabled) { transform: translateY(0); }
   #attach { background: var(--bg-panel-2); color: var(--text); border: 1px solid var(--border); font-weight: 500; }
   #attach:hover { background: var(--bg-hover); border-color: #3d3d44; }
@@ -256,6 +255,59 @@ PAGE = r"""<!DOCTYPE html>
   .file .size { color: var(--text-faint); font-size: 11px; }
   .empty { color: var(--text-faint); font-size: 12.5px; }
 
+  #modal {
+    position: fixed; inset: 0;
+    background: rgba(10, 10, 12, .65);
+    backdrop-filter: blur(3px);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 50;
+    animation: fadeIn .2s ease both;
+  }
+  #modal[hidden] { display: none; }
+  #modal-card {
+    width: min(720px, 92vw);
+    max-height: 82vh;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+    animation: fadeUp .25s ease both;
+  }
+  #modal-head {
+    display: flex; align-items: center; gap: 10px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  #modal-title {
+    flex: 1; font-size: 14px; font-weight: 600;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #modal-close {
+    background: var(--bg-panel-2); color: var(--text-dim);
+    border: 1px solid var(--border);
+    padding: 6px 12px; font-size: 15px; line-height: 1;
+  }
+  #modal-close:hover { background: var(--bg-hover); color: var(--text); }
+  #modal-body { overflow: auto; padding: 18px; }
+  #modal-body img { max-width: 100%; border-radius: 12px; display: block; }
+  #modal-body pre {
+    margin: 0; white-space: pre-wrap; word-break: break-word;
+    font-size: 12.5px; line-height: 1.55; color: var(--text);
+    background: #141417; border: 1px solid var(--border-soft);
+    border-radius: 12px; padding: 14px;
+  }
+  .arch-list { display: flex; flex-direction: column; gap: 6px; }
+  .arch-row {
+    display: flex; justify-content: space-between; gap: 14px;
+    background: var(--bg-panel-2); border: 1px solid var(--border-soft);
+    border-radius: 10px; padding: 8px 12px; font-size: 13px;
+  }
+  .arch-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .arch-row .s { color: var(--text-faint); flex: none; }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
   @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
   @keyframes fadeDown { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
   @keyframes fadeRight { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: none; } }
@@ -289,6 +341,17 @@ PAGE = r"""<!DOCTYPE html>
   </aside>
 </main>
 
+<div id="modal" hidden>
+  <div id="modal-card">
+    <div id="modal-head">
+      <span id="modal-title"></span>
+      <a id="modal-dl" class="att" download>Скачать</a>
+      <button id="modal-close">✕</button>
+    </div>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
 <script>
 const messagesEl = document.getElementById('messages');
 const input = document.getElementById('input');
@@ -317,12 +380,71 @@ function addAttachments(div, names) {
   for (const n of names) {
     const a = document.createElement('a');
     a.className = 'att';
-    a.href = '/api/download/' + encodeURIComponent(n);
-    a.download = n;
     a.textContent = n;
+    a.onclick = () => openPreview(n);
     wrap.appendChild(a);
   }
   div.appendChild(wrap);
+}
+
+const modal = document.getElementById('modal');
+const modalTitle = document.getElementById('modal-title');
+const modalBody = document.getElementById('modal-body');
+const modalDl = document.getElementById('modal-dl');
+document.getElementById('modal-close').onclick = () => { modal.hidden = true; };
+modal.onclick = e => { if (e.target === modal) modal.hidden = true; };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') modal.hidden = true; });
+
+function fmtSize(b) {
+  if (b > 1073741824) return (b / 1073741824).toFixed(2) + ' ГБ';
+  if (b > 1048576) return (b / 1048576).toFixed(1) + ' МБ';
+  if (b > 1024) return (b / 1024).toFixed(1) + ' КБ';
+  return b + ' Б';
+}
+
+async function openPreview(name) {
+  modalTitle.textContent = name;
+  modalDl.href = '/api/download/' + encodeURIComponent(name);
+  modalDl.download = name;
+  modalBody.innerHTML = '<span class="empty">Загрузка...</span>';
+  modal.hidden = false;
+  try {
+    const r = await fetch('/api/preview/' + encodeURIComponent(name));
+    const data = await r.json();
+    if (data.kind === 'image') {
+      const img = document.createElement('img');
+      img.src = '/api/download/' + encodeURIComponent(name);
+      modalBody.innerHTML = '';
+      modalBody.appendChild(img);
+    } else if (data.kind === 'text') {
+      modalBody.innerHTML = '';
+      const pre = document.createElement('pre');
+      pre.textContent = data.content;
+      modalBody.appendChild(pre);
+    } else if (data.kind === 'archive') {
+      const list = document.createElement('div');
+      list.className = 'arch-list';
+      for (const it of data.entries) {
+        const row = document.createElement('div');
+        row.className = 'arch-row';
+        const n = document.createElement('span');
+        n.className = 'n'; n.textContent = it.name;
+        const s = document.createElement('span');
+        s.className = 's'; s.textContent = fmtSize(it.size_bytes);
+        row.appendChild(n); row.appendChild(s);
+        list.appendChild(row);
+      }
+      modalBody.innerHTML = '';
+      modalBody.appendChild(list);
+    } else if (data.kind === 'error') {
+      modalBody.innerHTML = '';
+      modalBody.innerHTML = '<span class="empty">' + esc(data.message) + '</span>';
+    } else {
+      modalBody.innerHTML = '<span class="empty">Предпросмотр для этого типа файла недоступен — скачайте его.</span>';
+    }
+  } catch (e) {
+    modalBody.innerHTML = '<span class="empty">Ошибка загрузки предпросмотра.</span>';
+  }
 }
 
 async function refreshFiles() {
@@ -337,12 +459,11 @@ async function refreshFiles() {
     const d = document.createElement('div');
     d.className = 'file';
     const a = document.createElement('a');
-    a.href = '/api/download/' + encodeURIComponent(f.name);
     a.textContent = f.name;
-    a.download = f.name;
+    a.onclick = () => openPreview(f.name);
     const s = document.createElement('span');
     s.className = 'size';
-    s.textContent = f.size_bytes + ' Б';
+    s.textContent = fmtSize(f.size_bytes);
     d.appendChild(a);
     d.appendChild(s);
     filesEl.appendChild(d);
@@ -429,8 +550,7 @@ function showReply(bot, text) {
 async function doSend() {
   const text = input.value.trim();
   if (!text && !pending.length) return;
-  const shown = pending.length ? text + '\n[прикреплено: ' + pending.join(', ') + ']' : text;
-  addMsg(shown, 'user');
+  addMsg(text, 'user');
   input.value = '';
   input.style.height = 'auto';
   chips.innerHTML = '';
@@ -634,6 +754,45 @@ async def files(request: Request) -> JSONResponse:
     return JSONResponse(list_files())
 
 
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+TEXT_EXTS = {
+    ".txt", ".md", ".sql", ".json", ".csv", ".lua", ".toc", ".xml", ".html",
+    ".css", ".js", ".py", ".ini", ".cfg", ".conf", ".log", ".yaml", ".yml",
+}
+ARCHIVE_EXTS = {".zip", ".rar"}
+MAX_PREVIEW_BYTES = 200_000
+
+
+async def preview(request: Request) -> JSONResponse:
+    from workspace_tools import _open_archive, resolve_in_workspace
+
+    name = request.path_params["name"]
+    try:
+        target = resolve_in_workspace(name)
+    except Exception:
+        return JSONResponse({"error": "invalid path"}, status_code=400)
+    if not target.is_file():
+        return JSONResponse({"error": "file not found"}, status_code=404)
+    ext = target.suffix.lower()
+    if ext in IMAGE_EXTS:
+        return JSONResponse({"kind": "image"})
+    if ext in ARCHIVE_EXTS:
+        try:
+            with _open_archive(target) as archive:
+                entries = [
+                    {"name": info.filename, "size_bytes": info.file_size}
+                    for info in list(archive.infolist())[:500]
+                ]
+        except Exception as exc:
+            return JSONResponse({"kind": "error", "message": str(exc)})
+        return JSONResponse({"kind": "archive", "entries": entries})
+    if ext in TEXT_EXTS and target.stat().st_size <= MAX_PREVIEW_BYTES:
+        return JSONResponse(
+            {"kind": "text", "content": target.read_text(encoding="utf-8", errors="replace")}
+        )
+    return JSONResponse({"kind": "binary"})
+
+
 async def download(request: Request) -> FileResponse | JSONResponse:
     from workspace_tools import resolve_in_workspace
 
@@ -657,6 +816,7 @@ app = Starlette(
         Route("/api/upload", upload, methods=["POST"]),
         Route("/api/chat", chat, methods=["POST"]),
         Route("/api/files", files),
+        Route("/api/preview/{name:path}", preview),
         Route("/api/download/{name:path}", download),
     ],
 )
