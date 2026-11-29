@@ -106,17 +106,17 @@ PAGE = r"""<!DOCTYPE html>
   .msg ul:last-child { margin-bottom: 0; }
   .msg li { margin: 4px 0; }
   .resp-time { display: block; margin-top: 10px; font-size: 12.5px; color: var(--text-faint); letter-spacing: .02em; }
-  .think { margin: 2px 0 10px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,.025); overflow: hidden; }
+  .think { margin: 2px 0 10px; width: fit-content; max-width: 100%; border: 1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,.025); overflow: hidden; }
   .think-head {
-    display: flex; align-items: center; gap: 8px; width: 100%;
-    padding: 9px 14px; background: none; border: none; cursor: pointer;
-    font-family: inherit; font-size: 13.5px; color: var(--text-dim); text-align: left;
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 12px; background: none; border: none; cursor: pointer;
+    font-family: inherit; font-size: 13px; color: var(--text-dim); text-align: left;
     transition: color .2s ease, background .2s ease;
   }
   .think-head:hover { color: var(--text); background: rgba(255,255,255,.02); }
   .think-head .chev { display: inline-block; font-size: 11px; color: var(--text-faint); transition: transform .25s ease; }
   .think.open .chev { transform: rotate(90deg); }
-  .think-body { display: none; padding: 2px 14px 12px; font-size: 13.5px; line-height: 1.55; color: var(--text-dim); }
+  .think-body { display: none; padding: 2px 14px 12px; font-size: 13.5px; line-height: 1.55; color: var(--text-dim); max-width: 460px; }
   .think.open .think-body { display: block; animation: fadeUp .3s ease both; }
   .think-item { display: flex; gap: 10px; padding: 2px 0; }
   .think-item .ts { color: var(--accent-soft); min-width: 56px; font-variant-numeric: tabular-nums; font-size: 12.5px; flex: none; }
@@ -576,6 +576,7 @@ PAGE = r"""<!DOCTYPE html>
           <button data-qa="audit" title="Полный аудит карты по WDT">🧭 Аудит карты</button>
           <button data-qa="changes" title="Что появилось или изменилось в рабочей папке">📋 Что изменилось?</button>
           <button data-qa="unpack" title="Распаковать приложенный архив">📦 Распаковать архив</button>
+          <button data-qa="screen" title="Агент снимет твой экран и подскажет, что нажать в Noggit">📷 Смотреть экран</button>
         </div>
         <div id="mode" title="Вдумчивый: точнее понимает задачу и проверяет результат, но отвечает дольше. Быстрый: отвечает быстрее.">
           <button id="mode-think" class="sel">🧠 Вдумчивый</button>
@@ -972,7 +973,7 @@ async function doSend() {
   send.textContent = '\u2715';
   send.title = 'Остановить';
   busy = true;
-  status.textContent = 'Агент работает...';
+  status.textContent = '🐵 Агент работает...';
   const bot = addMsg('', 'bot');
   const phrases = ['Анализирую запрос…', 'Изучаю файлы и историю чата…', 'Ищу решение…', 'Готовлю ответ…'];
   let phraseIx = 0;
@@ -1117,7 +1118,8 @@ const QA_PROMPTS = {
   check: 'Проверь все файлы .adt в рабочей папке инструментом adt_check по очереди и кратко сообщи: в каких файлах есть проблемы и как их исправить. Алгоритм: 1) список файлов .adt; 2) adt_check для каждого; 3) сводка проблем + что делать. Если файлов нет — скажи об этом.',
   audit: 'Сделай полный аудит карты: найди .wdt в рабочей папке, запусти adt_audit_map и расскажи, какие тайлы есть на диске, чего не хватает по WDT, какие проблемы нашлись в тайлах и что исправить в первую очередь.',
   changes: 'Посмотри файлы в рабочей папке, найди недавно изменённые и *_edited.adt, для них запусти adt_info и сравни с оригиналами. Расскажи по-простому, что именно менялось и чем изменённые файлы отличаются.',
-  unpack: 'Посмотри содержимое приложенного архива (list_archive_contents) и распакуй его в рабочую папку (extract_archive), затем покажи список распакованных файлов.'
+  unpack: 'Посмотри содержимое приложенного архива (list_archive_contents) и распакуй его в рабочую папку (extract_archive), затем покажи список распакованных файлов.',
+  screen: 'Посмотри на мой экран (look_at_screen) и опиши, что сейчас видно в Noggit Red: какая карта открыта, какой режим активен, где курсор. Затем скажи по шагам, с хоткеями, что мне нажать, чтобы продолжить.'
 };
 document.querySelectorAll('#quick button').forEach(b => {
   b.onclick = () => {

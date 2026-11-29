@@ -7,16 +7,46 @@ Free, runs on the user's machine. Requires the vision model to be pulled once:
 import base64
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 from mistralai import agents
 
-from workspace_tools import resolve_in_workspace
+from workspace_tools import WORKSPACE_DIR, resolve_in_workspace
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+
+@agents.tool(model_access="direct")
+async def look_at_screen(question: str = "Что открыто на экране? Опиши, что сейчас видно в Noggit Red.") -> dict[str, object]:
+    """Take a screenshot of the user's screen RIGHT NOW and analyze it with the vision
+    model. Use whenever the user asks what is on their screen, what is open in Noggit,
+    where to click, or wants guidance based on the current editor state. Pass `question` -
+    what to look for on the screen. Returns {'image': saved file name, 'description': ...}.
+    Requires the local Ollama vision model (see the error hint if missing)."""
+    from PIL import ImageGrab
+
+    try:
+        img = ImageGrab.grab()
+    except Exception as exc:
+        raise agents.ToolError(
+            f"Не удалось снять экран: {exc}. Скорее всего, приложение запущено не в "
+            "графической сессии Windows."
+        ) from exc
+    if img.mode not in ("RGB", "L"):
+        img = img.convert("RGB")
+    img.thumbnail((1600, 1600))
+    name = time.strftime("screen_%H%M%S.png")
+    path = WORKSPACE_DIR / name
+    n = 1
+    while path.exists():
+        n += 1
+        path = WORKSPACE_DIR / time.strftime(f"screen_%H%M%S_{n}.png")
+    img.save(path)
+    return await describe_screenshot(image=name, question=question)
 
 
 @agents.tool(model_access="direct")

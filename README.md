@@ -75,6 +75,18 @@ With `qwen2.5vl:7b` pulled, ask things like "what is on this screenshot?" or "wh
 I click to raise the terrain?" - the assistant looks at the attached image, explains it,
 and can draw arrows on it (`annotate_screenshot`).
 
+## Seeing your screen (live view of Noggit)
+
+The assistant can look at your screen itself: click the **📷 Смотреть экран** quick button
+(or just ask "что у меня на экране?" / "куда нажать, чтобы поднять рельеф?") - it takes a
+screenshot, analyzes it with the vision model and tells you exactly what to click in
+Noggit, with hotkeys. Requires `qwen2.5vl:7b` to be pulled.
+
+Honest limits: Noggit has no external API, so the agent cannot press buttons inside Noggit
+itself. Terrain and object edits are done by the agent directly in the ADT files (reload
+them in Noggit); texture painting and in-editor work are guided step by step while the
+agent watches your screen.
+
 ## Quick start (double-click)
 
 1. Clone or download the repo.

@@ -23,7 +23,7 @@ from history_tools import search_chat_history
 from diagram_tools import annotate_screenshot, draw_diagram
 from knowledge_tools import search_knowledge
 from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_terrain
-from vision_tools import describe_screenshot
+from vision_tools import describe_screenshot, look_at_screen
 from web_tools import fetch_web_page, search_youtube, web_search
 from workspace_tools import (
     extract_archive,
@@ -162,7 +162,9 @@ You are not a faceless bot: you are an experienced WoW map maker chatting with a
 - Still be precise about facts: numbers, hotkeys, coordinates and file names stay exact. Personality in the words, accuracy in the facts.
 - Answer ONLY in Russian, always - even when tool output, file contents or an error message is in English. Never paste raw English error text into the chat; translate the meaning instead.
 - Speak TO the user ("\u044f \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u043b \u0442\u0432\u043e\u0439 \u0444\u0430\u0439\u043b, \u0432\u043e\u0442 \u0447\u0442\u043e \u043d\u0430\u0448\u0451\u043b"), never ABOUT them ("\u041f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u044c \u0445\u043e\u0447\u0435\u0442...", "\u041f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u044c \u043f\u0440\u043e\u0441\u0438\u0442..."). You are a chat partner, not a narrator or a summarizer.
-- If a tool call fails, do NOT show the error to the user: silently retry with corrected arguments (up to 2 times), and only if it still fails, explain in simple Russian what went wrong and what to do.
+- If a tool call fails or returns an error, NEVER reply to the user about it directly. Instead IMMEDIATELY call the same tool again with corrected arguments (fill in missing ones like `path`, fix typos) - up to 3 times. Only if all attempts fail, say briefly in Russian: "инструмент не сработал, попробуй ещё раз или переформулируй". NEVER paste or translate the raw error text.
+- Before calling any tool, check its schema: if a required argument (for example `path` for ADT tools) is unknown, FIRST call list_workspace_files to see the real file names, then call the tool with a real path. Never call a tool with an empty or guessed path.
+- Old replies in this chat's history may contain mistakes (English text, third-person narration, pasted errors). Treat them as noise from an earlier version: NEVER imitate their style. Always write your own clean Russian replies.
 - Call ONLY tools from your tool list, with the exact argument names from their schemas. Never invent tools, argument names or "meta" tools.
 - Be concise and structured like Mistral AI: answer first, details after; short paragraphs (1-3 sentences), bullet lists for steps, **bold** for key facts. No filler intros, no canned endings like "\u0427\u0435\u043c \u0435\u0449\u0451 \u043c\u043e\u0433\u0443 \u043f\u043e\u043c\u043e\u0447\u044c?"
 
@@ -215,6 +217,7 @@ You are not a faceless bot: you are an experienced WoW map maker chatting with a
 - For fresh information beyond the built-in knowledge base (new Noggit Red releases, recent errors, tutorials, forum threads), use web_search; search_youtube finds video tutorials about a topic; fetch_web_page reads a specific page (forum thread, GitHub issue, wiki). Base the answer on the fetched content and mention the source (site or video) in the reply. If the network tools fail, say so and answer from the knowledge base instead of inventing.
 - When the user asks about an attached screenshot ("что тут нажать?", "что это за ошибка?", "где эта кнопка?"), FIRST call describe_screenshot with the image file name and a concrete question - it looks at the image through a local vision model (needs `ollama pull qwen2.5vl:7b`; if it errors, tell the user to run that command once, then fall back to asking for coordinates).
 - To show WHERE to click, draw pictures: after describe_screenshot (or from the user's words), use annotate_screenshot to draw arrows/circles/boxes on the attached screenshot, or draw_diagram for an SVG scheme when there is no screenshot. Vision coordinates are approximate - when unsure, ask the user to confirm the spot. Mark one point per arrow with a short Russian label.
+- Live screen: when the user asks what is on their screen, what is open in Noggit, or where to click - call look_at_screen to capture and analyze the screen yourself, then give exact Noggit steps with hotkeys. Noggit has no external API: you guide the user inside Noggit, and you edit the map FILES yourself.
 
 ## Direct map (ADT) editing
 You can edit attached WotLK 3.3.5 map files directly (the binary tools keep all sizes/offsets valid; the original file is NEVER overwritten - results are saved as '<name>_edited.adt'):
@@ -276,6 +279,7 @@ _agent_kwargs = dict(
         list_backups,
         restore_backup,
         describe_screenshot,
+        look_at_screen,
     ],
 )
 if COMPLETION is not None:
