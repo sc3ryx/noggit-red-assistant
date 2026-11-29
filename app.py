@@ -3301,16 +3301,17 @@ async def _gemini_models() -> tuple[list[str], str | None]:
 async def _cf_models() -> tuple[list[str], str | None]:
     """Live Cloudflare Workers AI model list (curated first) + an error marker for health."""
     key = main.cf_api_key()
-    base = main.cf_base_url()
-    if not key or not base:
+    account = main.cf_account_id()
+    if not key or not account:
         return list(main._CF_MODELS), "no_key"
 
     def fetch():
+        url = f"{main.CLOUDFLARE_API_BASE}/{account}/ai/models/search?per_page=100"
         req = urllib.request.Request(
-            base + "/models",
+            url,
             headers={"Authorization": "Bearer " + key, "User-Agent": GROQ_USER_AGENT},
         )
-        with urllib.request.urlopen(req, timeout=8) as r:
+        with urllib.request.urlopen(req, timeout=10) as r:
             return json.load(r)
 
     try:
@@ -3324,10 +3325,15 @@ async def _cf_models() -> tuple[list[str], str | None]:
     except Exception as exc:
         _diag("CLOUDFLARE", f"список моделей: нет связи ({exc})")
         return list(main._CF_MODELS), None
-    ids = [m.get("id") for m in data.get("data", []) if isinstance(m.get("id"), str)]
+    if data.get("success") is False:
+        errs = "; ".join(str(e.get("message", "")) for e in (data.get("errors") or [])[:3] if isinstance(e, dict))
+        _diag("CLOUDFLARE", f"список моделей: API вернул ошибку: {errs[:200]}")
+        return list(main._CF_MODELS), "bad_key"
+    rows = data.get("result") or []
+    ids = [m.get("name") for m in rows if isinstance(m, dict) and isinstance(m.get("name"), str)]
     if not ids:
         return list(main._CF_MODELS), None
-    banned = ("embed", "image", "tts", "whisper", "speech", "stable", "flux", "vision", "audio", "rerank")
+    banned = ("embed", "image", "tts", "whisper", "speech", "stable", "flux", "vision", "audio", "rerank", "summarize", "translation")
     extra = [
         i for i in ids
         if i not in main._CF_MODELS
