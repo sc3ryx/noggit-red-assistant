@@ -182,12 +182,15 @@ PAGE = r"""<!DOCTYPE html>
   .att:hover { border-color: var(--accent); background: var(--bg-hover); transform: translateY(-1px); }
   .att .sz { color: var(--accent-soft); font-size: 11.5px; }
   .att .ico { font-size: 14px; line-height: 1; display: inline-flex; }
-  .ico-svg { flex: none; display: block; }
-  .chip .ico-svg { vertical-align: -4px; margin-right: 2px; }
+  .ico-svg { flex: none; display: inline-block; vertical-align: -3.5px; }
+  .chip .ico-svg { vertical-align: -3.5px; }
   .chip-x {
-    margin-left: 6px; background: transparent; border: none; cursor: pointer;
-    color: var(--text-faint); font-size: 12px; line-height: 1;
-    padding: 1px 4px; border-radius: 6px; transition: all .15s ease;
+    margin-left: 6px; background: transparent; cursor: pointer;
+    border: 2px solid rgba(224, 82, 77, .55);
+    animation: redPulse 2.8s ease-in-out infinite;
+    color: var(--accent-soft); font-weight: 700; font-size: 12px; line-height: 1;
+    padding: 1px 5px; border-radius: 8px; transition: all .15s ease;
+    text-shadow: 0 0 6px rgba(224, 82, 77, .45);
   }
   .chip-x:hover { color: var(--accent-soft); background: var(--bg-hover); }
   .att.has-thumb::before { display: none; }
@@ -377,12 +380,13 @@ PAGE = r"""<!DOCTYPE html>
   #chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; min-height: 4px; }
   .chip {
     font-size: 12.5px;
+    display: inline-flex; align-items: center; gap: 5px;
     background: var(--bg-panel-2);
-    border: 1px solid var(--border);
+    border: 2px solid rgba(224, 82, 77, .55);
     padding: 4px 11px;
     border-radius: 20px;
     color: var(--text-dim);
-    animation: fadeUp .25s ease both;
+    animation: fadeUp .25s ease both, redPulse 2.8s ease-in-out infinite;
   }
   #row { display: flex; gap: 10px; align-items: flex-end; }
   #attach, #send {
@@ -559,7 +563,10 @@ PAGE = r"""<!DOCTYPE html>
   }
   #diag-close:hover,
   #bk-close:hover { background: var(--bg-hover); color: var(--accent-soft); }
-  #modal-body img { max-width: 100%; border-radius: 12px; display: block; }
+  #modal-body img {
+    max-width: 100%; max-height: 58vh; object-fit: contain;
+    border-radius: 14px; display: block; margin: 0 auto;
+  }
   #modal-body pre,
   #export-body pre {
     margin: 0; white-space: pre-wrap; word-break: break-word;
@@ -620,12 +627,37 @@ PAGE = r"""<!DOCTYPE html>
   .regen {
     display: inline-block; margin-top: 10px;
     background: var(--bg-panel-2); color: var(--text-dim);
-    border: 1px solid var(--border); border-radius: 9px;
+    border: 2px solid rgba(224, 82, 77, .55); border-radius: 9px;
+    animation: redPulse 2.8s ease-in-out infinite;
     padding: 5px 12px; font: inherit; font-size: 12.5px; cursor: pointer;
     transition: color .18s ease, border-color .18s ease;
   }
   .regen:hover { color: var(--text); border-color: rgba(224, 82, 77, .55); }
   .msg { position: relative; }
+  .msg-meta {
+    position: absolute; left: 4px; bottom: -19px;
+    display: inline-flex; align-items: center; gap: 6px;
+    opacity: 0; transition: opacity .18s ease;
+    pointer-events: none; z-index: 2;
+  }
+  .msg.user .msg-meta { left: auto; right: 4px; }
+  .msg:hover .msg-meta { opacity: 1; }
+  .msg-time {
+    font-size: 11px; letter-spacing: .03em; white-space: nowrap;
+    color: rgba(172, 56, 52, .9);
+    text-shadow: 0 0 6px rgba(224, 82, 77, .4);
+  }
+  .msg-copy {
+    background: transparent; cursor: pointer;
+    border: 2px solid rgba(224, 82, 77, .55);
+    border-radius: 8px; padding: 1px 5px;
+    font-size: 11px; line-height: 1.3;
+    color: rgba(172, 56, 52, .9);
+    animation: redPulse 2.8s ease-in-out infinite;
+    pointer-events: auto; transition: all .15s ease;
+  }
+  .msg-copy:hover { background: var(--bg-hover); }
+  .msg-copy.ok { color: var(--accent-soft); }
   .msg-edit {
     position: absolute; top: 7px; right: 9px;
     background: none; border: none; color: var(--text-faint);
@@ -650,7 +682,8 @@ PAGE = r"""<!DOCTYPE html>
   #quick button {
     background: var(--bg-panel-2);
     color: var(--text-dim);
-    border: 1px solid var(--border);
+    border: 2px solid rgba(224, 82, 77, .55);
+    animation: redPulse 2.8s ease-in-out infinite;
     border-radius: 20px;
     padding: 6px 13px;
     font-size: 13.5px;
@@ -916,9 +949,14 @@ function updateToBottom() {
     last.getBoundingClientRect().bottom <= box.bottom + 4;
 }
 
-function addMsg(text, cls) {
+function msgTime(ts) {
+  return new Date(ts * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function addMsg(text, cls, ts) {
   const div = document.createElement('div');
   div.className = 'msg ' + cls;
+  div.dataset.raw = text || '';
   if (cls === 'bot' && text.includes('<span')) { div.innerHTML = text; }
   else { div.textContent = text; }
   if (cls === 'user' && text) {
@@ -930,6 +968,37 @@ function addMsg(text, cls) {
     e.onclick = () => editMessage(div, text);
     div.appendChild(e);
   }
+  const meta = document.createElement('span');
+  meta.className = 'msg-meta';
+  const tm = document.createElement('span');
+  tm.className = 'msg-time';
+  tm.textContent = msgTime(ts || Date.now() / 1000);
+  const cp = document.createElement('button');
+  cp.type = 'button';
+  cp.className = 'msg-copy';
+  cp.title = 'Копировать сообщение';
+  cp.textContent = '⧉';
+  cp.onclick = () => {
+    const body = div.querySelector('.reply-body');
+    const txt = div.dataset.raw || (body ? body.innerText : div.innerText) || '';
+    const done = () => {
+      cp.textContent = '\u2713'; cp.classList.add('ok');
+      setTimeout(() => { cp.textContent = '\u29c9'; cp.classList.remove('ok'); }, 1200);
+    };
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch (err) { }
+      ta.remove(); done();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(done).catch(fallback);
+    } else { fallback(); }
+  };
+  meta.appendChild(tm);
+  meta.appendChild(cp);
+  div.appendChild(meta);
   messagesEl.appendChild(div);
   messagesEl.scrollTop = messagesEl.scrollHeight;
   return div;
@@ -1437,8 +1506,8 @@ async function openChat(id) {
     messagesEl.innerHTML = '';
     if (!chat.messages.length) { addMsg(WELCOME, 'bot'); }
     for (const m of chat.messages) {
-      if (m.role === 'user') { const u = addMsg(m.text, 'user'); addAttachments(u, m.attachments); }
-      else { const b = addMsg('', 'bot'); showReply(b, m.text || ''); addAttachments(b, m.attachments); }
+      if (m.role === 'user') { const u = addMsg(m.text, 'user', m.ts); addAttachments(u, m.attachments); }
+      else { const b = addMsg('', 'bot', m.ts); showReply(b, m.text || ''); addAttachments(b, m.attachments); }
     }
     refreshChatList();
   } catch (e) { }
