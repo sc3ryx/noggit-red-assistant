@@ -175,6 +175,12 @@ PAGE = r"""<!DOCTYPE html>
   .att .ico { font-size: 14px; line-height: 1; display: inline-flex; }
   .ico-svg { flex: none; display: block; }
   .chip .ico-svg { vertical-align: -4px; margin-right: 2px; }
+  .chip-x {
+    margin-left: 6px; background: transparent; border: none; cursor: pointer;
+    color: var(--text-faint); font-size: 12px; line-height: 1;
+    padding: 1px 4px; border-radius: 6px; transition: all .15s ease;
+  }
+  .chip-x:hover { color: var(--accent-soft); background: var(--bg-hover); }
   .att.has-thumb::before { display: none; }
   .att img.thumb {
     width: 22px; height: 22px;
@@ -475,6 +481,8 @@ PAGE = r"""<!DOCTYPE html>
   #export[hidden],
   #bkmodal[hidden],
   #diagmodal[hidden] { display: none; }
+  #diagmodal { right: 260px; }
+  @media (max-width: 860px) { #diagmodal { right: 0; } }
   #modal-card,
   #export-card,
   #bk-card,
@@ -603,6 +611,11 @@ PAGE = r"""<!DOCTYPE html>
   .msg.user:hover .msg-edit { opacity: .9; }
   .msg-edit:hover { color: var(--accent); }
   .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  #sidebar .side-head {
+    position: sticky; top: 0; z-index: 2;
+    margin: -18px -16px 12px; padding: 18px 16px 10px;
+    background: var(--bg-panel);
+  }
   #exportbtn {
     background: transparent; color: var(--accent-soft);
     border: 2px solid rgba(224, 82, 77, .55); border-radius: 10px;
@@ -1068,28 +1081,41 @@ async function refreshFiles() {
   updateQuickButtons();
 }
 
+function renderChips() {
+  chips.innerHTML = '';
+  pending.forEach((n, i) => {
+    const c = document.createElement('span'); c.className = 'chip';
+    if (archIco(n)) { c.innerHTML = archIconSvg() + ' ' + esc(n); }
+    else { c.textContent = iconFor(n) + ' ' + n; }
+    const x = document.createElement('button');
+    x.className = 'chip-x'; x.type = 'button';
+    x.title = 'Убрать вложение'; x.textContent = '✕';
+    x.onclick = () => { pending.splice(i, 1); renderChips(); };
+    c.appendChild(x);
+    chips.appendChild(c);
+  });
+}
+
 attach.onclick = () => fileinput.click();
 async function uploadFiles(fileList) {
   status.textContent = 'Загрузка...';
   for (const f of fileList) {
-    const fd = new FormData();
-    fd.append('file', f);
-    const r = await fetch('/api/upload', { method: 'POST', body: fd });
-    if (r.ok) {
-      const d = await r.json().catch(() => ({}));
-      pending.push(f.name);
-      if (d.unpacked) addMsg('📦 ' + f.name + ' распакован в папку ' + d.unpacked + ' (' + d.unpacked_files + ' файлов). Скажи агенту, что с ними делать.', 'bot');
-      else if (d.unpacked_error) addMsg('⚠️ Не удалось распаковать ' + f.name + ': ' + d.unpacked_error, 'bot');
+    pending.push(f.name);
+    renderChips();
+    try {
+      const fd = new FormData();
+      fd.append('file', f);
+      const r = await fetch('/api/upload', { method: 'POST', body: fd });
+      if (r.ok) {
+        const d = await r.json().catch(() => ({}));
+        if (d.unpacked) addMsg('📦 ' + f.name + ' распакован в папку ' + d.unpacked + ' (' + d.unpacked_files + ' файлов). Скажи агенту, что с ними делать.', 'bot');
+        else if (d.unpacked_error) addMsg('⚠️ Не удалось распаковать ' + f.name + ': ' + d.unpacked_error, 'bot');
+      }
+      else { const e = await r.json().catch(() => ({})); addMsg('Ошибка загрузки: ' + (e.error || f.name), 'bot error'); }
+    } catch (err) {
+      addMsg('⚠️ Не удалось загрузить ' + f.name + ' — сервер не ответил. Попробуй ещё раз.', 'bot error');
     }
-    else { const e = await r.json().catch(() => ({})); addMsg('Ошибка загрузки: ' + (e.error || f.name), 'bot error'); }
   }
-  chips.innerHTML = '';
-  pending.forEach(n => {
-    const c = document.createElement('span'); c.className = 'chip';
-    if (archIco(n)) { c.innerHTML = archIconSvg() + ' ' + esc(n); }
-    else { c.textContent = iconFor(n) + ' ' + n; }
-    chips.appendChild(c);
-  });
   status.textContent = '🐵 Noggit Ассистент ожидает запроса';
   refreshFiles();
 }
@@ -1734,7 +1760,7 @@ async def upload(request: Request) -> JSONResponse:
     unpack_error = None
     if target.suffix.lower() in {".zip", ".rar", ".7z"}:
         try:
-            unpacked, unpacked_files = auto_unpack(target)
+            unpacked, unpacked_files = await asyncio.to_thread(auto_unpack, target)
         except Exception as exc:
             unpack_error = str(exc)
     return JSONResponse({

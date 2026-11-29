@@ -12,6 +12,7 @@ from mistralai import agents
 
 WORKSPACE_DIR = Path(__file__).resolve().parent / "workspace"
 WORKSPACE_DIR.mkdir(exist_ok=True)
+UNPACKED_DIR = WORKSPACE_DIR / "unpacked"
 BACKUPS_DIR = WORKSPACE_DIR.parent / "backups"
 
 
@@ -50,6 +51,8 @@ def list_files() -> list[dict[str, object]]:
     for path in sorted(WORKSPACE_DIR.rglob("*")):
         if path.is_file():
             rel = path.relative_to(WORKSPACE_DIR).as_posix()
+            if rel == "unpacked" or rel.startswith("unpacked/"):
+                continue
             files.append({"name": rel, "size_bytes": path.stat().st_size})
     return files
 
@@ -279,11 +282,11 @@ def _open_archive(target: Path):
 def auto_unpack(target: Path, folder: str = "") -> tuple[str, int]:
     """Unpack an archive into a new workspace folder. Returns (folder_name, file_count)."""
     base = (folder or target.stem).strip() or "extracted"
-    dest = resolve_in_workspace(base)
-    n = 1
-    while dest.exists():
-        n += 1
-        dest = resolve_in_workspace(f"{base}_{n}")
+    dest = (UNPACKED_DIR / base).resolve()
+    if UNPACKED_DIR.resolve() not in dest.parents and dest != UNPACKED_DIR.resolve():
+        raise agents.ToolError(f"Invalid extraction folder '{base}'.")
+    if dest.exists():
+        shutil.rmtree(dest)
     dest.mkdir(parents=True)
     with _open_archive(target) as archive:
         members = archive.infolist()
@@ -310,7 +313,7 @@ def auto_unpack(target: Path, folder: str = "") -> tuple[str, int]:
                 with archive.open(info) as src, open(member_target, "wb") as out:
                     shutil.copyfileobj(src, out)
                 extracted += 1
-    return dest.name, extracted
+    return dest.relative_to(WORKSPACE_DIR).as_posix(), extracted
 
 
 @agents.tool(model_access="direct")
