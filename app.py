@@ -93,15 +93,17 @@ PAGE = r"""<!DOCTYPE html>
     padding: 12px 16px;
     border-radius: var(--radius);
     word-break: break-word;
-    line-height: 1.65;
+    line-height: 1.7;
     font-size: 15px;
+    letter-spacing: .005em;
     animation: fadeUp .3s ease both;
   }
-  .msg p { margin: 0 0 9px; }
+  .msg p { margin: 0 0 16px; }
   .msg p:last-child { margin-bottom: 0; }
-  .msg ul { margin: 4px 0 9px; padding-left: 20px; }
+  .msg ul { margin: 6px 0 16px; padding-left: 22px; }
   .msg ul:last-child { margin-bottom: 0; }
-  .msg li { margin: 4px 0; }
+  .msg li { margin: 6px 0; }
+  .resp-time { display: block; margin-top: 10px; font-size: 12px; color: var(--text-faint); letter-spacing: .02em; }
   .msg code {
     background: #141417;
     border: 1px solid var(--border-soft);
@@ -848,7 +850,16 @@ function showReply(bot, text) {
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
+function fmtElapsed(ms) {
+  const s = ms / 1000;
+  if (s < 60) return s.toFixed(1).replace('.', ',') + ' с';
+  const m = Math.floor(s / 60);
+  const rest = Math.round(s % 60);
+  return m + ' мин ' + rest + ' с';
+}
+
 async function doSend() {
+  const t0 = performance.now();
   const text = input.value.trim();
   if (!text && !pending.length) return;
   addMsg(text, 'user');
@@ -907,6 +918,12 @@ async function doSend() {
       if (errorText) { bot.className = 'msg bot error'; bot.textContent = errorText; }
       else if (gotText) { showReply(bot, reply); }
       else { bot.textContent = '(пустой ответ)'; }
+      if (gotText && !errorText) {
+        const t = document.createElement('span');
+        t.className = 'resp-time';
+        t.textContent = '⏱ Ответ подготовлен за ' + fmtElapsed(performance.now() - t0);
+        bot.appendChild(t);
+      }
       addAttachments(bot, atts);
     }
   } catch (e) {
