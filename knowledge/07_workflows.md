@@ -1,0 +1,33 @@
+# Full map creation and editing workflows
+
+## Creating a brand-new map for WotLK 3.3.5
+1. Create the map entry in Map.dbc: unique map ID, internal name (directory name), displayed name, map type (0 = world), and set the WDT file reference.
+2. Create the WDT: a 64x64 table (MAOF) marking which ADT tiles exist; Noggit Red can generate a blank WDT when you create a new map project.
+3. In Noggit Red: set Project Path to an unpacked patch folder (data/custommaps/YourMap for example); Client Path to the folder containing wow.exe. When opening an unedited map choose the "Get max UID" UID scheme.
+4. Sculpt terrain: Raise/Lower (Shift/Ctrl + LMB), Smooth (Shift/Ctrl + LMB), flatten tool; brush parameters: Type (falloff formula), Radius, Inner Radius, Speed.
+5. Paint textures: Texture Painter (Shift + LMB); max 4 layers per chunk; Ctrl + LMB shows the chunk's layers; Swap tool replaces a full layer.
+6. Import heightmaps: per-tile PNGs named after the tile (via GIMP/TexturemapTiler/Gaea), Editor menu > Global > Import with height multiplier. Wrong tile-name pattern is the common failure (e.g. "vColor" vs "vcol").
+7. Water: water editor per chunk; WotLK uses MH2O (new) and legacy MCLQ - mixing flags wrong causes client crashes.
+8. Place objects: Asset Browser, Ctrl + V to place selected asset; M2 can be scaled, WMO cannot; duplicate with Ctrl+C/Ctrl+V; delete with Del; set Drag Selection Depth >100 (e.g. 2000) for multi-select.
+9. Save with Ctrl+S (clears undo buffer); save the WDL (Editor menu > Generate new WDL) so distant terrain shadows match.
+10. For the game client: pack the map files into patch-4.MPQ/patch-5.MPQ (or an unpacked patch folder); for servers: run the map/vmap/mmap extractors and copy the produced folders (maps, vmaps, mmaps, dbc) to the core.
+11. Add AreaTable.dbc entries for new zones, Light.dbc for lighting, LiquidType.dbc for custom water; without an AreaTable entry the minimap/zone name will be broken.
+
+## Editing an existing (converted) map
+- Always work on copies; keep backups. Noggit Red saves unsplit ADTs; after editing check the tiles with adt_check before shipping.
+- After terrain edits near tile borders run seam checks (adt_check_seams/adt_fix_seams) - mismatched border vertices create visible cracks and can crash older clients.
+- After ANY terrain change: re-run server extractors; a stale WDL shows broken distant cliffs/water (fix with wdl_sync_from_adt).
+
+## 3.3.5 -> modern client conversion (MapUpconverter flow)
+1. Finish the map completely in Noggit Red (3.3.5) first.
+2. Run MapUpconverter with the correct source/destination settings (README documents every flag: liquid data, vMaps height, recursive WMOs, ground effects textures).
+3. Fix converter warnings: missing textures (need TextureBundler/modern texture items), missing models (convert M2s with modern tools or replace them), water issues (MH2O conversions).
+4. For 9.2.7 via ShadowWorld Noggit Red Modern: open the converted map, fix what the upconverter could not translate, save with the modern fork; the fork writes modern ADT versions.
+5. Modern clients need global.cfg in an extraData folder and the Modern Features checkbox for some workflows (Marlamin's guide).
+6. Common conversion errors: black terrain (missing low-quality texture layer), invisible water (liquid flag mismatch), crashing on zone enter (bad DBC entries), missing distant terrain (WDL not converted).
+
+## Server-side integration (AzerothCore/TrinityCore)
+- Extractors must match your core version; run map_extractor, vmap4_extractor, mmaps_generator on the CLIENT data that includes your custom patch.
+- Order: maps -> vmaps -> mmaps; mmaps take the longest on big maps.
+- Without updated vmaps/mmaps: NPCs fall through edited terrain, LOS checks break, creatures walk through objects.
+- Map.dbc on the server side comes from the DBC extraction; custom maps need the same ID in client and server DBC.

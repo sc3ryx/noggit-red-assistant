@@ -42,5 +42,5 @@ async def search_knowledge(query: str) -> list[dict[str, object]]:
     scored.sort(key=lambda item: -item[0])
     return [
         {"section": title, "text": body[:2600]}
-        for _, title, body in scored[:4]
+        for _, title, body in scored[:6]
     ]

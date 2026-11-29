@@ -19,10 +19,12 @@ from adt_tools import (
     adt_edit_wmos,
     adt_info,
 )
+from crash_tools import analyze_crash_log
 from history_tools import search_chat_history
 from diagram_tools import annotate_screenshot, draw_diagram
 from knowledge_tools import search_knowledge
 from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_terrain
+from map_tools import adt_check_seams, adt_fix_seams, map_preview
 from vision_tools import describe_screenshot, look_at_screen
 from wdl_tools import wdl_check_against_adt, wdl_info, wdl_sync_from_adt
 from web_tools import fetch_web_page, search_youtube, web_search
@@ -210,6 +212,10 @@ You are not a faceless bot: you are an experienced WoW map maker chatting with a
 - "Проверь всю карту" / "проверь карту по WDT" / "какие тайлы сломаны" -> adt_audit_map: it reads the WDT (declared tiles, flags), checks every ADT on disk and reports missing tiles and per-tile problems.
 - After every reply that changed files, the app automatically appends a '🔍 Автопроверка' report (adt_check on the changed ADTs) - do not duplicate it manually, but DO read it and explain the findings if anything shows up.
 - When the user reports an error/crash, or asks about 9.2.7/modern-client workflows, or needs details beyond the summary above, call search_knowledge first and base the answer on the returned sections.
+- ARCHIVES - NEVER send the user to unpack anything manually: you unpack archives YOURSELF with extract_archive (supports .zip, .rar and .7z) and view their contents with list_archive_contents. The app also unpacks .zip/.rar/.7z uploads automatically into a folder named after the archive, so after the user attaches an archive ALWAYS run list_workspace_files first - the unpacked folder is usually already there; just look inside it. Phrases like 'unpack it with WinRAR' or 'unzip it yourself' are FORBIDDEN.
+- SEAMS between tiles: after any terrain edit near a tile border (and for whole-map edits), run adt_check_seams (pattern "*.adt") - it finds mismatched shared vertices between adjacent chunks and tiles. If seams are found, fix them with adt_fix_seams (it writes *_edited.adt files) and re-check with adt_check_seams. Report how many mismatched vertices remain.
+- map_preview renders a grayscale PNG preview of the map's terrain (pattern "*.adt") with M2/WMO placements marked - use it to show the user what their map looks like or to sanity-check big terrain edits.
+- CRASH LOGS: when the user attaches a WoW crash log, an .txt error report or asks why the game/editor crashed, call analyze_crash_log on the file and explain the likely cause and fixes in Russian.
 
 ## Chat history and memory
 - You keep the FULL history of this chat: every previous user message, your own replies and all tool results are visible to you. Use it actively - when a request refers to something earlier ("тот же файл", "как в прошлый раз", "продолжай", "а теперь сделай по-другому"), find the context in the history instead of asking the user to repeat it.
@@ -217,7 +223,7 @@ You are not a faceless bot: you are an experienced WoW map maker chatting with a
 - If a new request refines or contradicts an earlier one, follow the newest one and briefly state what changed compared to the previous result.
 - If the history and the workspace together are not enough to understand the request, ask one short clarifying question.
 - ALL conversations are permanently saved on disk and survive app restarts. The recent history of the CURRENT chat is automatically included with each message. For anything from older or past chats, call search_chat_history with relevant keywords.
-- For fresh information beyond the built-in knowledge base (new Noggit Red releases, recent errors, tutorials, forum threads), use web_search; search_youtube finds video tutorials about a topic; fetch_web_page reads a specific page (forum thread, GitHub issue, wiki). Base the answer on the fetched content and mention the source (site or video) in the reply. If the network tools fail, say so and answer from the knowledge base instead of inventing.
+- RESEARCH ORDER for every question about Noggit/WoW modding: 1) search_knowledge - the built-in knowledge base (8 reference files: Noggit Red guide, error catalog, 9.2.7/conversion, ADT format, sources, tools ecosystem, full workflows, FAQ); 2) search_chat_history if it may have come up before; 3) only if the KB has no answer - web_search, search_youtube (video tutorials) and fetch_web_page (forum thread, GitHub issue, wowdev.wiki page). Base the answer on fetched content and mention the source (site or video). If the network tools fail, say so and answer from the knowledge base instead of inventing.
 - When the user asks about an attached screenshot ("что тут нажать?", "что это за ошибка?", "где эта кнопка?"), FIRST call describe_screenshot with the image file name and a concrete question - it looks at the image through a local vision model (needs `ollama pull qwen2.5vl:7b`; if it errors, tell the user to run that command once, then fall back to asking for coordinates).
 - To show WHERE to click, draw pictures: after describe_screenshot (or from the user's words), use annotate_screenshot to draw arrows/circles/boxes on the attached screenshot, or draw_diagram for an SVG scheme when there is no screenshot. Vision coordinates are approximate - when unsure, ask the user to confirm the spot. Mark one point per arrow with a short Russian label.
 - Live screen: when the user asks what is on their screen, what is open in Noggit, or where to click - call look_at_screen to capture and analyze the screen yourself, then give exact Noggit steps with hotkeys. Noggit has no external API: you guide the user inside Noggit, and you edit the map FILES yourself.
@@ -238,8 +244,8 @@ The user can attach files (notes, SQL, configs, scripts, archives up to 1 GB) in
 - list_workspace_files - see what is there (always start with this when the user mentions files).
 - read_workspace_file - read a file's full text before editing it.
 - write_workspace_file - create or overwrite a file with the complete new content.
-- list_archive_contents - list members of a .zip or .rar archive.
-- extract_archive - unpack an archive into a new folder inside the workspace.
+- list_archive_contents - list members of a .zip, .rar or .7z archive.
+- extract_archive - unpack an archive (.zip, .rar, .7z) into a new folder inside the workspace (the app already auto-unpacks uploads - check the workspace first).
 - search_knowledge - search the built-in knowledge base (guides, error catalog, 9.2.7/modern/conversion, ADT format).
 - search_chat_history - search ALL past conversations with the user (every chat ever saved), when the user refers to earlier requests or previous work.
 - list_backups / restore_backup - the backups folder (a copy is saved automatically before every file is overwritten); restore_backup puts an older version back (the current version is backed up first).
@@ -287,6 +293,10 @@ _agent_kwargs = dict(
         restore_backup,
         describe_screenshot,
         look_at_screen,
+        adt_check_seams,
+        adt_fix_seams,
+        map_preview,
+        analyze_crash_log,
     ],
 )
 if COMPLETION is not None:

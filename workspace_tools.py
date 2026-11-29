@@ -125,6 +125,41 @@ async def write_workspace_file(path: str, new_content: str) -> str:
     return f"Saved '{target.relative_to(WORKSPACE_DIR).as_posix()}' ({len(new_content.encode('utf-8'))} bytes)."
 
 
+class _SevenZipInfo:
+    def __init__(self, filename: str, size: int, is_dir: bool) -> None:
+        self.filename = filename
+        self.file_size = size
+        self.is_dir = is_dir
+
+
+class _SevenZipArchive:
+    def __init__(self, path: Path) -> None:
+        try:
+            import py7zr
+        except ImportError:
+            raise agents.ToolError("7z support needs the 'py7zr' package: uv add py7zr")
+        try:
+            self._archive = py7zr.SevenZipFile(path)
+        except Exception as exc:
+            raise agents.ToolError(f"Не удалось открыть 7z-архив: {exc}")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        self._archive.close()
+        return False
+
+    def infolist(self) -> list[_SevenZipInfo]:
+        return [
+            _SevenZipInfo(info.filename, info.uncompressed, info.is_directory)
+            for info in self._archive.list()
+        ]
+
+    def extract_to(self, dest: Path) -> None:
+        self._archive.extractall(dest)
+
+
 def _open_archive(target: Path):
     suffix = target.suffix.lower()
     if suffix == ".zip":
@@ -140,12 +175,51 @@ def _open_archive(target: Path):
             raise agents.ToolError(
                 "Cannot open RAR: install WinRAR (unrar.exe) or repack the archive as .zip."
             )
-    raise agents.ToolError(f"Unsupported archive type '{suffix}'. Use .zip or .rar.")
+    if suffix == ".7z":
+        return _SevenZipArchive(target)
+    raise agents.ToolError(f"Unsupported archive type '{suffix}'. Use .zip, .rar or .7z.")
+
+
+def auto_unpack(target: Path, folder: str = "") -> tuple[str, int]:
+    """Unpack an archive into a new workspace folder. Returns (folder_name, file_count)."""
+    base = (folder or target.stem).strip() or "extracted"
+    dest = resolve_in_workspace(base)
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = resolve_in_workspace(f"{base}_{n}")
+    dest.mkdir(parents=True)
+    with _open_archive(target) as archive:
+        members = archive.infolist()
+        if len(members) > MAX_EXTRACT_FILES:
+            raise agents.ToolError(f"В архиве слишком много файлов ({len(members)}) — распакуй выборочно.")
+        total = 0
+        for info in members:
+            total += info.file_size
+            if total > MAX_EXTRACT_TOTAL_BYTES:
+                raise agents.ToolError("Архив распаковывается больше чем в 2 ГБ — распакуй выборочно.")
+        if hasattr(archive, "extract_to"):
+            archive.extract_to(dest)
+            extracted = sum(1 for p in dest.rglob("*") if p.is_file())
+        else:
+            extracted = 0
+            for info in members:
+                member_target = (dest / info.filename).resolve()
+                if dest.resolve() not in member_target.parents and member_target != dest.resolve():
+                    continue
+                if info.is_dir() or info.filename.endswith("/"):
+                    member_target.mkdir(parents=True, exist_ok=True)
+                    continue
+                member_target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(info) as src, open(member_target, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                extracted += 1
+    return dest.name, extracted
 
 
 @agents.tool(model_access="direct")
 async def list_archive_contents(path: str) -> list[dict[str, object]]:
-    """List members of a .zip or .rar archive in the workspace, with sizes."""
+    """List members of a .zip, .rar or .7z archive in the workspace, with sizes."""
     target = resolve_in_workspace(path)
     if not target.is_file():
         raise agents.ToolError(f"Архив '{path}' не найден в рабочей папке.")
@@ -158,42 +232,16 @@ async def list_archive_contents(path: str) -> list[dict[str, object]]:
 
 @agents.tool(model_access="direct")
 async def extract_archive(path: str, folder: str = "") -> str:
-    """Extract a .zip or .rar archive from the workspace into a new folder inside the workspace.
+    """Extract a .zip, .rar or .7z archive from the workspace into a new folder inside the workspace.
 
     `folder` is optional: when omitted, a folder named after the archive (without
-    extension) is used automatically. Returns the list of extracted files. Use
-    list_archive_contents first if unsure what is inside.
+    extension) is used automatically. Returns the number of extracted files. Use
+    list_archive_contents first if unsure what is inside. Remember: the app already
+    unpacks archives automatically when the user uploads them - check
+    list_workspace_files before unpacking again.
     """
     target = resolve_in_workspace(path)
     if not target.is_file():
         raise agents.ToolError(f"Архив '{path}' не найден в рабочей папке.")
-    folder = (folder or target.stem).strip() or "extracted"
-    dest = resolve_in_workspace(folder)
-    n = 1
-    while dest.exists():
-        n += 1
-        dest = resolve_in_workspace(f"{folder}_{n}")
-        folder = f"{folder}_{n}"
-    dest.mkdir(parents=True)
-    extracted = 0
-    total = 0
-    with _open_archive(target) as archive:
-        members = archive.infolist()
-        if len(members) > MAX_EXTRACT_FILES:
-            raise agents.ToolError(f"В архиве слишком много файлов ({len(members)}) — распакуй выборочно.")
-        for info in members:
-            total += info.file_size
-            if total > MAX_EXTRACT_TOTAL_BYTES:
-                raise agents.ToolError("Архив распаковывается больше чем в 2 ГБ — распакуй выборочно.")
-        for info in members:
-            member_target = (dest / info.filename).resolve()
-            if dest.resolve() not in member_target.parents and member_target != dest.resolve():
-                continue
-            if info.is_dir() or info.filename.endswith("/"):
-                member_target.mkdir(parents=True, exist_ok=True)
-                continue
-            member_target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(info) as src, open(member_target, "wb") as out:
-                shutil.copyfileobj(src, out)
-            extracted += 1
+    folder, extracted = auto_unpack(target, folder)
     return f"Распаковано файлов: {extracted} из '{path}' в папку '{folder}/'."

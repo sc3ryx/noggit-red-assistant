@@ -11,6 +11,9 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
+import subprocess
+import zipfile
 import re
 import threading
 import time
@@ -26,7 +29,7 @@ from starlette.routing import Route
 import chat_store
 import knowledge_refresh
 import main
-from workspace_tools import WORKSPACE_DIR, list_backups, list_files, restore_backup
+from workspace_tools import WORKSPACE_DIR, auto_unpack, list_backups, list_files, restore_backup
 
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 _page_lock = asyncio.Lock()
@@ -68,8 +71,8 @@ PAGE = r"""<!DOCTYPE html>
     overflow: hidden;
   }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-thumb { background: #38383f; border-radius: 8px; }
-  ::-webkit-scrollbar-thumb:hover { background: #45454d; }
+  ::-webkit-scrollbar-thumb { background: #2a2a30; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #3a3a41; }
   ::-webkit-scrollbar-track { background: transparent; }
 
   .brand {
@@ -90,10 +93,11 @@ PAGE = r"""<!DOCTYPE html>
     flex: none;
   }
   #status { font-size: 12.5px; color: var(--text-dim); display: block; padding: 8px 6px 2px; min-height: 18px; }
-  #model-status { font-size: 12.5px; color: var(--accent-soft); display: block; padding: 6px 6px 0; min-height: 0; }
+  #bk-body { overflow: auto; padding: 18px; }
+  #bk-list .empty { display: block; padding: 26px 8px; text-align: center; line-height: 1.65; font-size: 13px; }
 
   main { flex: 1; display: flex; min-height: 0; }
-  #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
   #messages { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 14px; scroll-behavior: smooth; }
   .msg {
     max-width: min(760px, 88%);
@@ -136,7 +140,7 @@ PAGE = r"""<!DOCTYPE html>
   .reply-body { animation: fadeIn .35s ease both; }
   .user {
     align-self: flex-end;
-    margin-right: max(24px, calc((100% - min(760px, 88%)) / 2));
+    margin-right: calc(max(24px, calc((100% - min(760px, 88%)) / 2)) + 56px);
     background: var(--bg-panel-2);
     border: none;
     border-radius: 18px;
@@ -237,21 +241,31 @@ PAGE = r"""<!DOCTYPE html>
     animation: fadeRight .4s ease both;
   }
   #modelsel {
+    appearance: none;
+    -webkit-appearance: none;
     width: 100%;
-    background: var(--bg-panel-2);
+    background: var(--bg-panel-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888a91' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center / 10px 6px;
     color: var(--text);
     border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 8px 10px;
+    border-radius: 12px;
+    padding: 9px 30px 9px 12px;
     font: inherit;
     font-size: 13px;
     margin-bottom: 2px;
     cursor: pointer;
+    transition: border-color .2s ease, box-shadow .2s ease;
   }
-  #modelsel:focus { outline: none; border-color: rgba(224, 82, 77, .55); }
+  #modelsel:hover { border-color: rgba(224, 82, 77, .45); }
+  #modelsel:focus { outline: none; border-color: rgba(224, 82, 77, .55); box-shadow: 0 0 0 3px rgba(224, 82, 77, .12); }
+  #modelsel option { background: #232327; color: var(--text); padding: 8px; }
+  #modelsel option:checked { background: rgba(224, 82, 77, .3); }
   #health { display: flex; align-items: center; gap: 8px; padding: 6px 11px 0; font-size: 12.5px; color: var(--text-dim); }
   #health .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #7a7a83; transition: all .3s ease; }
-  #health.ok .dot { background: #3ecf6f; box-shadow: 0 0 8px rgba(62, 207, 111, .7); }
+  @keyframes pulseGreen {
+    0%, 100% { box-shadow: 0 0 4px rgba(62, 207, 111, .4); }
+    50% { box-shadow: 0 0 11px rgba(62, 207, 111, .9); }
+  }
+  #health.ok .dot { background: #3ecf6f; box-shadow: 0 0 8px rgba(62, 207, 111, .7); animation: pulseGreen 2.2s ease-in-out infinite; }
   #health.warn .dot { background: #e0a94d; box-shadow: 0 0 8px rgba(224, 169, 77, .6); }
   #health.down .dot { background: var(--accent); box-shadow: 0 0 8px rgba(224, 82, 77, .7); }
   #send.stop { background: var(--bg-panel-2); color: var(--accent-soft); border: 1px solid rgba(224, 82, 77, .6); box-shadow: none; }
@@ -264,6 +278,17 @@ PAGE = r"""<!DOCTYPE html>
     z-index: 60; pointer-events: none;
   }
   #dropzone[hidden] { display: none; }
+  #tobottom {
+    position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%);
+    width: 38px; height: 38px; border-radius: 50%;
+    background: var(--bg-panel); color: var(--accent-soft);
+    border: 1px solid rgba(224, 82, 77, .55);
+    font-size: 17px; line-height: 1; cursor: pointer; z-index: 30;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+    transition: background .2s ease, transform .2s ease;
+  }
+  #tobottom:hover { background: var(--bg-hover); transform: translateX(-50%) translateY(-2px); }
+  #tobottom[hidden] { display: none; }
   #newchat {
     display: flex;
     align-items: center;
@@ -296,7 +321,12 @@ PAGE = r"""<!DOCTYPE html>
   .chat-item:hover { background: var(--bg-panel-2); }
   .chat-item.active { background: var(--bg-panel-2); border-color: rgba(224, 82, 77, .5); }
   .chat-item .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chat-item .d { color: var(--text-faint); font-size: 11px; flex: none; }
+  .chat-item .d {
+    color: var(--text-dim); font-size: 11px; flex: none;
+    background: var(--bg-panel-2); border: 1px solid var(--border-soft);
+    border-radius: 20px; padding: 2px 8px; line-height: 1.5;
+  }
+  .chat-item.active .d { color: var(--accent-soft); border-color: rgba(224, 82, 77, .4); }
   .chat-item .x {
     color: var(--text-faint);
     flex: none;
@@ -622,11 +652,11 @@ PAGE = r"""<!DOCTYPE html>
     <span id="health" title=""><span class="dot"></span><span id="health-txt">Проверяю Ollama...</span></span>
     <h2>Чаты</h2>
     <div id="chatitems"></div>
-    <span id="model-status"></span>
     <span id="status">🐵 Noggit Ассистент ожидает запроса</span>
   </aside>
   <section id="chat">
     <div id="messages"></div>
+    <button id="tobottom" title="Пролистать в самый низ" hidden>↓</button>
     <div id="bar">
       <div id="bar-inner">
         <div id="quick">
@@ -737,8 +767,11 @@ const chatitems = document.getElementById('chatitems');
 const newchat = document.getElementById('newchat');
 const filesEl = document.getElementById('files');
 const status = document.getElementById('status');
-const modelStatus = document.getElementById('model-status');
 const dropzone = document.getElementById('dropzone');
+const tobottom = document.getElementById('tobottom');
+tobottom.onclick = () => { messagesEl.scrollTop = messagesEl.scrollHeight; updateToBottom(); };
+messagesEl.addEventListener('scroll', updateToBottom);
+window.addEventListener('resize', updateToBottom);
 let pending = [];
 let busy = false;
 let chatId = localStorage.getItem('noggit_chat_id') || null;
@@ -768,6 +801,13 @@ function archIconSvg() {
     + '</svg>';
 }
 function archIco(n) { return ARCH_EXTS.includes(extOf(n)); }
+
+function updateToBottom() {
+  const last = messagesEl.lastElementChild;
+  const box = messagesEl.getBoundingClientRect();
+  tobottom.hidden = !last ||
+    last.getBoundingClientRect().bottom <= box.bottom + 4;
+}
 
 function addMsg(text, cls) {
   const div = document.createElement('div');
@@ -963,7 +1003,12 @@ async function uploadFiles(fileList) {
     const fd = new FormData();
     fd.append('file', f);
     const r = await fetch('/api/upload', { method: 'POST', body: fd });
-    if (r.ok) { pending.push(f.name); }
+    if (r.ok) {
+      const d = await r.json().catch(() => ({}));
+      pending.push(f.name);
+      if (d.unpacked) addMsg('📦 ' + f.name + ' распакован в папку ' + d.unpacked + ' (' + d.unpacked_files + ' файлов). Скажи агенту, что с ними делать.', 'bot');
+      else if (d.unpacked_error) addMsg('⚠️ Не удалось распаковать ' + f.name + ': ' + d.unpacked_error, 'bot');
+    }
     else { const e = await r.json().catch(() => ({})); addMsg('Ошибка загрузки: ' + (e.error || f.name), 'bot error'); }
   }
   chips.innerHTML = '';
@@ -978,6 +1023,20 @@ async function uploadFiles(fileList) {
 }
 
 fileinput.onchange = async () => { await uploadFiles(fileinput.files); fileinput.value = ''; };
+
+document.addEventListener('paste', async e => {
+  if (busy || !e.clipboardData) return;
+  const files = [];
+  for (const it of e.clipboardData.items) {
+    if (it.kind !== 'file') continue;
+    const f = it.getAsFile();
+    if (!f) continue;
+    const hasExt = f.name && f.name.includes('.');
+    const ext = hasExt ? '' : ((f.type && f.type.startsWith('image/')) ? '.' + f.type.split('/')[1].replace('jpeg', 'jpg') : '.bin');
+    files.push(new File([f], 'paste_' + Date.now() + '_' + files.length + ext, { type: f.type || 'application/octet-stream' }));
+  }
+  if (files.length) { e.preventDefault(); uploadFiles(files); }
+});
 
 let dragDepth = 0;
 window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; dropzone.hidden = false; });
@@ -1106,6 +1165,9 @@ async function doSend(opts) {
   send.title = 'Остановить';
   busy = true;
   status.textContent = '🐵 Агент работает...';
+  const tickTimer = setInterval(() => {
+    if (busy) status.textContent = '🐵 Агент работает... ' + Math.round((performance.now() - t0) / 1000) + ' с';
+  }, 1000);
   const phrases = ['Анализирую запрос…', 'Изучаю файлы и историю чата…', 'Ищу решение…', 'Готовлю ответ…'];
   let phraseIx = 0;
   const work = document.createElement('span');
@@ -1181,6 +1243,7 @@ async function doSend(opts) {
     }
   }
   clearInterval(phraseTimer);
+  clearInterval(tickTimer);
   const w = bot.querySelector('.working');
   if (w) w.remove();
   send.classList.remove('stop');
@@ -1196,7 +1259,15 @@ const WELCOME = 'Привет! Я ассистент по редактору к�
 
 function chatDate(ts) {
   const d = new Date(ts * 1000);
-  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
+  const time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  if (sameDay) return time;
+  if (d.toDateString() === yesterday.toDateString()) return 'вчера, ' + time;
+  const sameYear = d.getFullYear() === now.getFullYear();
+  const date = d.toLocaleDateString('ru-RU', sameYear ? { day: '2-digit', month: 'short' } : { day: '2-digit', month: 'short', year: '2-digit' });
+  return date + ', ' + time;
 }
 
 async function refreshChatList() {
@@ -1300,16 +1371,17 @@ function fillModelSelect(models, current) {
 }
 modelsel.onchange = async () => {
   if (busy) { checkHealth(); return; }
-  modelStatus.textContent = 'Переключаю модель...';
+  const htxt = document.getElementById('health-txt');
+  htxt.textContent = 'Переключаю модель...';
   try {
     const r = await fetch('/api/model', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: modelsel.value })
     });
     const d = await r.json();
-    if (d.model) { modelsel.value = d.model; modelStatus.textContent = 'Выбрано: модель ' + modelLabel(d.model); }
-    else { modelStatus.textContent = d.error || 'Не удалось переключить модель'; }
-  } catch (e) { modelStatus.textContent = 'Ошибка переключения модели'; }
+    if (d.model) { modelsel.value = d.model; }
+    else { htxt.textContent = d.error || 'Не удалось переключить модель'; }
+  } catch (e) { htxt.textContent = 'Ошибка переключения модели'; }
   setTimeout(checkHealth, 400);
 };
 
@@ -1472,7 +1544,7 @@ async function openBackups() {
     const r = await fetch('/api/backups');
     const items = await r.json();
     list.innerHTML = '';
-    if (!items.length) { list.innerHTML = '<span class="empty">Бэкапов пока нет — они появятся после первых изменений файлов.</span>'; return; }
+    if (!items.length) { list.innerHTML = '<span class="empty">Пока пусто. Бэкапы появляются здесь автоматически: каждая правка файла сохраняет его предыдущую версию.</span>'; return; }
     for (const b of items) {
       const row = document.createElement('div');
       row.className = 'bk-row';
@@ -1543,12 +1615,73 @@ async def upload(request: Request) -> JSONResponse:
     except Exception:
         target.unlink(missing_ok=True)
         return JSONResponse({"error": "upload failed"}, status_code=500)
-    return JSONResponse({"saved": filename, "size": written})
+    unpacked = None
+    unpacked_files = 0
+    unpack_error = None
+    if target.suffix.lower() in {".zip", ".rar", ".7z"}:
+        try:
+            unpacked, unpacked_files = auto_unpack(target)
+        except Exception as exc:
+            unpack_error = str(exc)
+    return JSONResponse({
+        "saved": filename,
+        "size": written,
+        "unpacked": unpacked,
+        "unpacked_files": unpacked_files,
+        "unpacked_error": unpack_error,
+    })
 
 
 def _snapshot() -> dict[str, float]:
     return {f["name"]: f["size_bytes"] for f in list_files()}
 
+
+MAP_EXTS = {".adt", ".wdl", ".wdt"}
+CHANGES_PREFIX = "changes_"
+
+
+def _find_rar() -> str | None:
+    exe = shutil.which("rar") or shutil.which("Rar")
+    if exe:
+        return exe
+    for path in (
+        r"C:\Program Files\WinRAR\Rar.exe",
+        r"C:\Program Files (x86)\WinRAR\Rar.exe",
+    ):
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _pack_changed(changed: list[str]) -> str | None:
+    """Pack changed map files into changes_<timestamp>.rar (falls back to .zip
+    when WinRAR/Rar.exe is not installed). Returns the archive name or None."""
+    names = [n for n in changed if Path(n).suffix.lower() in MAP_EXTS]
+    if not names or len(changed) > 50:
+        return None
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    rar = _find_rar()
+    if rar is not None:
+        dest = WORKSPACE_DIR / f"{CHANGES_PREFIX}{stamp}.rar"
+        try:
+            result = subprocess.run(
+                [rar, "a", "-r0", str(dest)] + names,
+                cwd=WORKSPACE_DIR, capture_output=True, timeout=120,
+            )
+            if result.returncode == 0 and dest.is_file():
+                return dest.name
+        except Exception:
+            pass
+        dest.unlink(missing_ok=True)
+    dest = WORKSPACE_DIR / f"{CHANGES_PREFIX}{stamp}.zip"
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in names:
+            z.write(WORKSPACE_DIR / name, name)
+    return dest.name
+
+
+MAX_AGENT_TURNS = 30
+MAX_AGENT_SECONDS = 900
 
 STAGE_NAMES = {
     "list_workspace_files": "Смотрю файлы рабочей папки",
@@ -1577,6 +1710,11 @@ STAGE_NAMES = {
     "list_backups": "Смотрю резервные копии",
     "restore_backup": "Восстанавливаю файл",
     "describe_screenshot": "Смотрю на скриншот",
+    "look_at_screen": "Смотрю на экран",
+    "adt_check_seams": "Ищу швы между тайлами",
+    "adt_fix_seams": "Сшиваю стыки тайлов",
+    "map_preview": "Рисую превью карты",
+    "analyze_crash_log": "Разбираю крашлог",
 }
 
 
@@ -1782,11 +1920,16 @@ async def chat(request: Request) -> StreamingResponse:
                     full_message += THOUGHTFUL_SUFFIX
 
                 turn_counter = [0]
+                partial_text = [""]
+                stage_names: list[str] = []
+                started_at = time.monotonic()
 
                 async def on_event(event) -> None:
                     kind = event.__class__.__name__
                     if kind == "TurnStarted":
                         turn_counter[0] += 1
+                        if turn_counter[0] > MAX_AGENT_TURNS or time.monotonic() - started_at > MAX_AGENT_SECONDS:
+                            raise asyncio.CancelledError
                         queue.put_nowait({
                             "stage": f"Шаг {turn_counter[0]}: анализирую запрос и составляю план",
                             "detail": "",
@@ -1794,8 +1937,10 @@ async def chat(request: Request) -> StreamingResponse:
                     elif kind == "EntryAdded":
                         entry = event.entry
                         if entry.__class__.__name__ == "ToolCallEntry":
+                            stage = _stage_for_tool(entry.name)
+                            stage_names.append(stage)
                             queue.put_nowait({
-                                "stage": _stage_for_tool(entry.name),
+                                "stage": stage,
                                 "detail": _args_brief(entry.arguments),
                             })
                     elif kind == "EntryCompleted":
@@ -1813,6 +1958,7 @@ async def chat(request: Request) -> StreamingResponse:
                             })
                     elif kind == "TextDelta":
                         if event.text:
+                            partial_text[0] += event.text
                             queue.put_nowait({"delta": event.text})
 
                 task = asyncio.create_task(
@@ -1832,12 +1978,29 @@ async def chat(request: Request) -> StreamingResponse:
                         if item is None:
                             break
                         yield json.dumps(item, ensure_ascii=False) + "\n"
-                    state = await task
-                    if state.__class__.__name__ == "Completed":
-                        reply_text = state.text or ""
+                    state = None
+                    try:
+                        state = await task
+                    except asyncio.CancelledError:
+                        pass
+                    timed_out = state is None
+                    if timed_out or state.__class__.__name__ == "Completed":
+                        reply_text = (state.text if state is not None else partial_text[0]) or ""
+                        if timed_out:
+                            queue.put_nowait({
+                                "stage": "\u23f0 \u041f\u043e\u0434\u0432\u043e\u0436\u0443 \u0438\u0442\u043e\u0433",
+                                "detail": "",
+                            })
+                            recent = "; ".join(stage_names[-5:])
+                            note = (
+                                "\u23f0 \u042f \u0441\u0434\u0435\u043b\u0430\u043b \u0441\u043b\u0438\u0448\u043a\u043e\u043c \u043c\u043d\u043e\u0433\u043e \u0448\u0430\u0433\u043e\u0432 \u0438 \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u043b\u0441\u044f \u043d\u0430 \u043b\u0438\u043c\u0438\u0442\u0435, \u0447\u0442\u043e\u0431\u044b \u043d\u0435 \u0437\u0430\u0432\u0438\u0441\u043d\u0443\u0442\u044c \u043d\u0430\u0432\u0441\u0435\u0433\u0434\u0430."
+                                + (f" \u041f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0435 \u0448\u0430\u0433\u0438: {recent}." if recent else "")
+                                + " \u041d\u0430\u043f\u0438\u0448\u0438 \u00ab\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439\u00bb \u2014 \u044f \u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0443 \u0441 \u044d\u0442\u043e\u0433\u043e \u043c\u0435\u0441\u0442\u0430."
+                            )
+                            reply_text = (reply_text.strip() + "\n\n" + note).strip()
                         for _attempt in range(2):
                             leak = _parse_leaked_tool_call(reply_text)
-                            if not leak:
+                            if not leak or timed_out:
                                 break
                             leak_name, leak_args = leak
                             queue.put_nowait({
@@ -1860,7 +2023,7 @@ async def chat(request: Request) -> StreamingResponse:
                                 continue
                             break
                         for _lang in range(2):
-                            if not _mostly_latin(reply_text):
+                            if timed_out or not _mostly_latin(reply_text):
                                 break
                             queue.put_nowait({
                                 "stage": "Перевожу ответ на русский",
@@ -1872,14 +2035,30 @@ async def chat(request: Request) -> StreamingResponse:
                             reply_text = follow.text or ""
                         reply_text = _strip_thinking(reply_text)
                         after = _snapshot()
-                        changed = [n for n in after if before.get(n) != after[n]]
+                        changed = [
+                            n for n in after
+                            if before.get(n) != after[n]
+                            and not n.startswith(CHANGES_PREFIX)
+                        ]
                         reply_text = reply_text + await _auto_check_changed(changed)
+                        attachments = list(changed)
+                        if attachments:
+                            try:
+                                archive_name = _pack_changed(attachments)
+                                if archive_name:
+                                    attachments.append(archive_name)
+                                    queue.put_nowait({
+                                        "stage": "\ud83d\udce6 \u0421\u043e\u0431\u0438\u0440\u0430\u044e \u0430\u0440\u0445\u0438\u0432 \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u0439",
+                                        "detail": archive_name,
+                                    })
+                            except Exception:
+                                pass
                         chat_store.append_and_save(chat, "assistant", reply_text, changed)
                         yield json.dumps(
                             {
                                 "done": True,
                                 "reply": reply_text,
-                                "attachments": changed,
+                                "attachments": attachments,
                                 "chat_id": cid,
                             },
                             ensure_ascii=False,
