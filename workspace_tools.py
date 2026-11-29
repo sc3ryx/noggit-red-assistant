@@ -79,6 +79,7 @@ async def list_backups() -> list[dict[str, object]]:
                 {
                     "name": path.relative_to(BACKUPS_DIR).as_posix(),
                     "size_bytes": path.stat().st_size,
+                    "time": path.stat().st_mtime,
                 }
             )
     return out

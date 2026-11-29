@@ -8,9 +8,11 @@ Run:  uv run --env-file .env python app.py   (or double-click start_assistant.ba
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import threading
+import time
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -21,8 +23,9 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Stream
 from starlette.routing import Route
 
 import chat_store
+import knowledge_refresh
 import main
-from workspace_tools import WORKSPACE_DIR, list_files
+from workspace_tools import WORKSPACE_DIR, list_backups, list_files, restore_backup
 
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 _page_lock = asyncio.Lock()
@@ -407,7 +410,8 @@ PAGE = r"""<!DOCTYPE html>
   .empty { color: var(--text-faint); font-size: 13px; }
 
   #modal,
-  #export {
+  #export,
+  #bkmodal {
     position: fixed; inset: 0;
     background: rgba(10, 10, 12, .65);
     backdrop-filter: blur(3px);
@@ -416,9 +420,11 @@ PAGE = r"""<!DOCTYPE html>
     animation: fadeIn .2s ease both;
   }
   #modal[hidden],
-  #export[hidden] { display: none; }
+  #export[hidden],
+  #bkmodal[hidden] { display: none; }
   #modal-card,
-  #export-card {
+  #export-card,
+  #bk-card {
     width: min(720px, 92vw);
     max-height: 82vh;
     background: var(--bg-panel);
@@ -430,24 +436,28 @@ PAGE = r"""<!DOCTYPE html>
     animation: fadeUp .25s ease both;
   }
   #modal-head,
-  #export-head {
+  #export-head,
+  #bk-head {
     display: flex; align-items: center; gap: 10px;
     padding: 14px 18px;
     border-bottom: 1px solid var(--border-soft);
   }
   #modal-title,
-  #export-title {
+  #export-title,
+  #bk-title {
     flex: 1; font-size: 14px; font-weight: 600;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   #modal-close,
-  #export-close {
+  #export-close,
+  #bk-close {
     background: var(--bg-panel-2); color: var(--text-dim);
     border: 1px solid var(--border);
     padding: 6px 12px; font-size: 15px; line-height: 1;
   }
   #modal-close:hover,
-  #export-close:hover { background: var(--bg-hover); color: var(--text); }
+  #export-close:hover,
+  #bk-close:hover { background: var(--bg-hover); color: var(--text); }
   #modal-body,
   #export-body { overflow: auto; padding: 18px; }
   #modal-body img { max-width: 100%; border-radius: 12px; display: block; }
@@ -496,6 +506,35 @@ PAGE = r"""<!DOCTYPE html>
   .exp-btn.ghost { background: var(--bg-panel-2); color: var(--text-dim); }
   .exp-btn.ghost:hover { background: var(--bg-hover); color: var(--text); }
   #export-status { display: block; margin-top: 10px; font-size: 12.5px; min-height: 16px; }
+  #bk-list { display: flex; flex-direction: column; gap: 6px; }
+  .bk-row {
+    display: flex; align-items: center; gap: 10px;
+    background: var(--bg-panel-2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 12px; font-size: 13.5px;
+    transition: border-color .18s ease;
+  }
+  .bk-row:hover { border-color: rgba(224, 82, 77, .55); }
+  .bk-row .bk-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bk-row .bk-meta { color: var(--accent-soft); font-size: 11.5px; flex: none; }
+  #bk-status { display: block; margin-top: 10px; font-size: 12.5px; min-height: 16px; }
+  .regen {
+    display: inline-block; margin-top: 10px;
+    background: var(--bg-panel-2); color: var(--text-dim);
+    border: 1px solid var(--border); border-radius: 9px;
+    padding: 5px 12px; font: inherit; font-size: 12.5px; cursor: pointer;
+    transition: color .18s ease, border-color .18s ease;
+  }
+  .regen:hover { color: var(--text); border-color: rgba(224, 82, 77, .55); }
+  .msg { position: relative; }
+  .msg-edit {
+    position: absolute; top: 7px; right: 9px;
+    background: none; border: none; color: var(--text-faint);
+    font: inherit; font-size: 13px; line-height: 1; cursor: pointer;
+    padding: 2px 5px; border-radius: 6px;
+    opacity: 0; transition: opacity .15s ease;
+  }
+  .msg.user:hover .msg-edit { opacity: .9; }
+  .msg-edit:hover { color: var(--accent); }
   .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   #exportbtn {
     background: transparent; color: var(--accent-soft);
@@ -562,6 +601,7 @@ PAGE = r"""<!DOCTYPE html>
       <div class="brand-name">Noggit Ассистент</div>
     </div>
     <button id="newchat" title="Начать новый чат">+ Новый чат</button>
+    <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
     <select id="modelsel" title="Модель агента (Ollama)"></select>
     <span id="health" title=""><span class="dot"></span><span id="health-txt">Проверяю Ollama...</span></span>
     <h2>Чаты</h2>
@@ -635,6 +675,19 @@ PAGE = r"""<!DOCTYPE html>
   </div>
 </div>
 
+<div id="bkmodal" hidden>
+  <div id="bk-card">
+    <div id="bk-head">
+      <span id="bk-title">Бэкапы файлов</span>
+      <button id="bk-close">✕</button>
+    </div>
+    <div id="bk-body">
+      <div id="bk-list"></div>
+      <span id="bk-status" class="empty"></span>
+    </div>
+  </div>
+</div>
+
 <script>
 const messagesEl = document.getElementById('messages');
 const input = document.getElementById('input');
@@ -693,9 +746,38 @@ function addMsg(text, cls) {
   div.className = 'msg ' + cls;
   if (cls === 'bot' && text.includes('<span')) { div.innerHTML = text; }
   else { div.textContent = text; }
+  if (cls === 'user' && text) {
+    const e = document.createElement('button');
+    e.type = 'button';
+    e.className = 'msg-edit';
+    e.title = 'Изменить сообщение';
+    e.textContent = '✎';
+    e.onclick = () => editMessage(div, text);
+    div.appendChild(e);
+  }
   messagesEl.appendChild(div);
   messagesEl.scrollTop = messagesEl.scrollHeight;
   return div;
+}
+
+async function editMessage(node, text) {
+  if (busy) return;
+  try {
+    if (chatId) {
+      const r = await fetch('/api/chat/truncate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text: text })
+      });
+      const d = await r.json();
+      if (!d.ok) return;
+    }
+    while (node.nextSibling) node.nextSibling.remove();
+    node.remove();
+    input.value = text;
+    fitInput();
+    input.focus();
+    refreshChatList();
+  } catch (err) { }
 }
 
 let fileSizes = {};
@@ -961,23 +1043,41 @@ function fmtElapsed(ms) {
 
 let activeAbort = null;
 
-async function doSend() {
+function addRegen(bot) {
+  const r = document.createElement('button');
+  r.type = 'button';
+  r.className = 'regen';
+  r.textContent = '🔄 Ещё вариант';
+  r.onclick = () => { if (!busy) doSend({ regenerate: true, bot: bot }); };
+  bot.appendChild(r);
+}
+
+async function doSend(opts) {
+  opts = opts || {};
   if (busy) return;
   const t0 = performance.now();
-  const text = input.value.trim();
-  if (!text && !pending.length) return;
-  addMsg(text, 'user');
-  input.value = '';
-  fitInput();
-  chips.innerHTML = '';
-  pending = [];
+  let text;
+  let bot;
+  if (opts.regenerate) {
+    text = '';
+    if (opts.bot) opts.bot.remove();
+    bot = addMsg('', 'bot');
+  } else {
+    text = input.value.trim();
+    if (!text && !pending.length) return;
+    addMsg(text, 'user');
+    input.value = '';
+    fitInput();
+    chips.innerHTML = '';
+    pending = [];
+    bot = addMsg('', 'bot');
+  }
   activeAbort = new AbortController();
   send.classList.add('stop');
   send.textContent = '\u2715';
   send.title = 'Остановить';
   busy = true;
   status.textContent = '🐵 Агент работает...';
-  const bot = addMsg('', 'bot');
   const phrases = ['Анализирую запрос…', 'Изучаю файлы и историю чата…', 'Ищу решение…', 'Готовлю ответ…'];
   let phraseIx = 0;
   const work = document.createElement('span');
@@ -994,7 +1094,7 @@ async function doSend() {
   try {
     const r = await fetch('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, thoughtful: thoughtfulMode, chat_id: chatId }),
+      body: JSON.stringify({ message: text, regenerate: !!opts.regenerate, thoughtful: thoughtfulMode, chat_id: chatId }),
       signal: activeAbort.signal
     });
     if (!r.ok || !r.body) {
@@ -1038,6 +1138,7 @@ async function doSend() {
         t.className = 'resp-time';
         t.textContent = '⏱ Ответ подготовлен за ' + fmtElapsed(performance.now() - t0);
         bot.appendChild(t);
+        addRegen(bot);
       }
       addAttachments(bot, atts);
     }
@@ -1155,12 +1256,18 @@ send.onclick = () => {
 };
 
 const modelsel = document.getElementById('modelsel');
+function modelLabel(m) {
+  if (/^qwen2\.5:7b/i.test(m)) return 'Лёгкая (7b) — быстрая';
+  if (/^qwen2\.5:14b/i.test(m)) return 'Средняя (14b) — умнее';
+  if (/^qwen2\.5:32b/i.test(m)) return 'Сложная (32b) — самая умная';
+  return m;
+}
 function fillModelSelect(models, current) {
   modelsel.innerHTML = '';
   for (const m of models) {
     const o = document.createElement('option');
     o.value = m;
-    o.textContent = m;
+    o.textContent = modelLabel(m);
     if (m === current || (m.split(':')[0] === (current || '').split(':')[0])) o.selected = true;
     modelsel.appendChild(o);
   }
@@ -1174,7 +1281,7 @@ modelsel.onchange = async () => {
       body: JSON.stringify({ model: modelsel.value })
     });
     const d = await r.json();
-    modelStatus.textContent = d.model ? 'Модель подключена: ' + d.model : (d.error || 'Не удалось переключить модель');
+    modelStatus.textContent = d.model ? 'Модель подключена: ' + modelLabel(d.model) : (d.error || 'Не удалось переключить модель');
   } catch (e) { modelStatus.textContent = 'Ошибка переключения модели'; }
   setTimeout(checkHealth, 400);
 };
@@ -1188,7 +1295,7 @@ async function checkHealth() {
     el.classList.remove('ok', 'warn', 'down');
     if (d.status === 'ok') {
       el.classList.add('ok');
-      tx.textContent = 'Модель готова: ' + d.model;
+      tx.textContent = 'Модель готова: ' + modelLabel(d.model);
       el.title = d.vision_ok ? '' : 'Для зрения по скриншотам скачай: ollama pull qwen2.5vl:7b';
     } else if (d.status === 'no_model') {
       el.classList.add('warn');
@@ -1202,6 +1309,14 @@ async function checkHealth() {
 }
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); }
+});
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'n' || e.key === 'т')) {
+    e.preventDefault();
+    if (!busy) startEmptyChat();
+  } else if (e.key === 'Escape' && busy && activeAbort) {
+    activeAbort.abort();
+  }
 });
 function fitInput() {
   input.style.height = 'auto';
@@ -1310,6 +1425,64 @@ document.getElementById('export-go').onclick = async () => {
   }
   statusEl.textContent = 'Готово: скопировано ' + ok + ' файл(ов).' + (fail ? ' Ошибок: ' + fail + '.' : '');
 };
+
+const bkModal = document.getElementById('bkmodal');
+document.getElementById('bk-close').onclick = () => { bkModal.hidden = true; };
+bkModal.onclick = e => { if (e.target === bkModal) bkModal.hidden = true; };
+document.getElementById('backupsbtn').onclick = () => { if (!busy) openBackups(); };
+
+function bkDate(ts) {
+  return new Date(ts * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+async function openBackups() {
+  const list = document.getElementById('bk-list');
+  const st = document.getElementById('bk-status');
+  bkModal.hidden = false;
+  list.innerHTML = '<span class="empty">Загружаю...</span>';
+  st.textContent = '';
+  try {
+    const r = await fetch('/api/backups');
+    const items = await r.json();
+    list.innerHTML = '';
+    if (!items.length) { list.innerHTML = '<span class="empty">Бэкапов пока нет — они появятся после первых изменений файлов.</span>'; return; }
+    for (const b of items) {
+      const row = document.createElement('div');
+      row.className = 'bk-row';
+      const nm = document.createElement('span');
+      nm.className = 'bk-name';
+      nm.textContent = b.name;
+      const meta = document.createElement('span');
+      meta.className = 'bk-meta';
+      meta.textContent = fmtSize(b.size_bytes || 0) + ' · ' + bkDate(b.time || 0);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'exp-btn ghost';
+      btn.textContent = 'Восстановить';
+      btn.onclick = async () => {
+        btn.disabled = true;
+        st.textContent = 'Восстанавливаю...';
+        try {
+          const r2 = await fetch('/api/backups/restore', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: b.name })
+          });
+          const d2 = await r2.json();
+          if (d2.ok) {
+            st.textContent = '✅ ' + (d2.message || 'Восстановлено.');
+            row.remove();
+            refreshFiles();
+          } else { st.textContent = d2.error || 'Ошибка восстановления.'; }
+        } catch (e2) { st.textContent = 'Ошибка сети.'; }
+        btn.disabled = false;
+      };
+      row.appendChild(nm);
+      row.appendChild(meta);
+      row.appendChild(btn);
+      list.appendChild(row);
+    }
+  } catch (e) { list.innerHTML = '<span class="empty">Не удалось загрузить список бэкапов.</span>'; }
+}
 
 refreshFiles();
 checkHealth();
@@ -1421,14 +1594,26 @@ async def chat(request: Request) -> StreamingResponse:
     message = (body.get("message") or "").strip()
     thoughtful = bool(body.get("thoughtful"))
     requested_cid = (body.get("chat_id") or "").strip()
+    regenerate = bool(body.get("regenerate"))
 
     async def stream():
+        nonlocal message
         queue: asyncio.Queue = asyncio.Queue()
         try:
             async with _page_lock:
                 chat = chat_store.ensure_chat(requested_cid)
                 cid = chat["id"]
-                if message:
+                if regenerate:
+                    chat_store.pop_last_assistant(chat)
+                    message = next(
+                        (
+                            item["text"]
+                            for item in reversed(chat["messages"])
+                            if item["role"] == "user"
+                        ),
+                        "",
+                    )
+                elif message:
                     chat_store.append_and_save(chat, "user", message, [])
                 session = _agent_sessions.get(cid)
                 fresh = session is None
@@ -1583,6 +1768,46 @@ async def preview(request: Request) -> JSONResponse:
     return JSONResponse({"kind": "binary"})
 
 
+async def chat_truncate(request: Request) -> JSONResponse:
+    """Drop saved history from an edited user message onward (message editing)."""
+    body = await request.json()
+    cid = (body.get("chat_id") or "").strip()
+    text = body.get("text") or ""
+    chat = chat_store.load_chat(cid) if cid else None
+    if chat is None:
+        return JSONResponse({"ok": False, "error": "Чат не найден"}, status_code=404)
+    index = None
+    for i in range(len(chat["messages"]) - 1, -1, -1):
+        item = chat["messages"][i]
+        if item["role"] == "user" and item["text"] == text:
+            index = i
+            break
+    if index is None:
+        return JSONResponse({"ok": False, "error": "Сообщение не найдено"}, status_code=404)
+    removed = chat_store.truncate_from(chat, index)
+    return JSONResponse({"ok": True, "removed": removed})
+
+
+async def backups_list(request: Request) -> JSONResponse:
+    try:
+        items = await list_backups.invoke()
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=500)
+    return JSONResponse(items)
+
+
+async def backups_restore(request: Request) -> JSONResponse:
+    body = await request.json()
+    name = (body.get("name") or "").strip()
+    if not name:
+        return JSONResponse({"ok": False, "error": "Не указано имя бэкапа."}, status_code=400)
+    try:
+        result = await restore_backup.invoke(name=name)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return JSONResponse({"ok": True, "message": result})
+
+
 async def chats_list(request: Request) -> JSONResponse:
     return JSONResponse(chat_store.list_chats())
 
@@ -1707,20 +1932,36 @@ def open_browser() -> None:
     webbrowser.open(url)
 
 
+def _start_background() -> None:
+    asyncio.ensure_future(knowledge_refresh.kb_scheduler())
+    if time.time() - knowledge_refresh.last_refresh_time() > knowledge_refresh.DAY_SECONDS:
+        asyncio.ensure_future(knowledge_refresh.refresh_once())
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    _start_background()
+    yield
+
+
 app = Starlette(
     routes=[
         Route("/", index),
         Route("/api/upload", upload, methods=["POST"]),
         Route("/api/chat", chat, methods=["POST"]),
+        Route("/api/chat/truncate", chat_truncate, methods=["POST"]),
         Route("/api/export", export_files, methods=["POST"]),
         Route("/api/health", health),
         Route("/api/model", set_model, methods=["POST"]),
         Route("/api/files", files),
         Route("/api/chats", chats_list),
         Route("/api/chats/{cid}", chat_by_id, methods=["GET", "DELETE"]),
+        Route("/api/backups", backups_list),
+        Route("/api/backups/restore", backups_restore, methods=["POST"]),
         Route("/api/preview/{name:path}", preview),
         Route("/api/download/{name:path}", download),
     ],
+    lifespan=lifespan,
 )
 
 

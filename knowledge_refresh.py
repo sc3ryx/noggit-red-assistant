@@ -1,0 +1,100 @@
+"""Automatic daily refresh of the Noggit knowledge base from the open web.
+
+Once a day (at 00:00 MSK) the app searches the internet for fresh Noggit Red
+material, appends new pages to knowledge/_auto_updates.md, and the regular
+search_knowledge tool picks them up. Also runs once at startup if the last
+refresh is older than 24 hours, so an app that is not running at midnight
+catches up on the next launch.
+"""
+
+import asyncio
+import datetime
+import re
+import time
+from pathlib import Path
+
+import web_tools
+
+KB_DIR = Path(__file__).resolve().parent / "knowledge"
+AUTO_FILE = KB_DIR / "_auto_updates.md"
+QUERIES = (
+    "Noggit Red tutorial guide map editing",
+    "Noggit 3.3.5 ADT errors fix",
+    "Noggit Red github issues",
+)
+FETCH_PER_QUERY = 2
+MAX_CHARS = 1500
+MSK = datetime.timezone(datetime.timedelta(hours=3))
+DAY_SECONDS = 86400.0
+
+
+def last_refresh_time() -> float:
+    try:
+        return AUTO_FILE.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _known_urls() -> set[str]:
+    try:
+        text = AUTO_FILE.read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    return set(re.findall(r"https?://\S+", text))
+
+
+async def refresh_once() -> str:
+    """Run one refresh pass: search, fetch new pages, append to _auto_updates.md."""
+    KB_DIR.mkdir(exist_ok=True)
+    known = _known_urls()
+    added: list[str] = []
+    parts: list[str] = []
+    for query in QUERIES:
+        try:
+            result = await web_tools.web_search.invoke(query=query)
+        except Exception:
+            continue
+        for item in (result.get("results") or [])[:FETCH_PER_QUERY]:
+            url = (item.get("url") or "").strip()
+            if not url or url in known:
+                continue
+            title = item.get("title") or url
+            try:
+                page = await web_tools.fetch_web_page.invoke(url=url)
+            except Exception:
+                continue
+            if not isinstance(page, dict) or page.get("error"):
+                continue
+            text = " ".join(str(page.get("text", "")).split())[:MAX_CHARS]
+            if not text:
+                continue
+            known.add(url)
+            added.append(url)
+            parts.append(f"### {title}\n{url}\n{text}\n")
+    if not parts:
+        return "No new sources found."
+    stamp = datetime.datetime.now(MSK).strftime("%Y-%m-%d %H:%M")
+    block = f"\n## Автообновление {stamp} MSK\n\n" + "\n".join(parts)
+    with AUTO_FILE.open("a", encoding="utf-8") as fh:
+        fh.write(block)
+    return f"Added {len(added)} new source(s) to the knowledge base."
+
+
+def seconds_until_next_msk_midnight(now: datetime.datetime | None = None) -> float:
+    msk_now = now or datetime.datetime.now(MSK)
+    if msk_now.tzinfo is None:
+        msk_now = msk_now.replace(tzinfo=MSK)
+    nxt = msk_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if nxt <= msk_now:
+        nxt += datetime.timedelta(days=1)
+    return max(1.0, (nxt - msk_now).total_seconds())
+
+
+async def kb_scheduler() -> None:
+    """Sleep until 00:00 MSK, refresh, repeat (runs as a background task)."""
+    while True:
+        await asyncio.sleep(seconds_until_next_msk_midnight())
+        try:
+            await refresh_once()
+        except Exception:
+            pass

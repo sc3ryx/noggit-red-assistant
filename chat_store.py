@@ -97,6 +97,29 @@ def append_and_save(
     save_chat(chat)
 
 
+def pop_last_assistant(chat: dict) -> bool:
+    """Drop the trailing assistant message (answer regeneration)."""
+    messages = chat["messages"]
+    if messages and messages[-1]["role"] == "assistant":
+        messages.pop()
+        chat["updated"] = time.time()
+        save_chat(chat)
+        return True
+    return False
+
+
+def truncate_from(chat: dict, index: int) -> int:
+    """Drop messages[index:] and later (used when a user message is edited)."""
+    messages = chat["messages"]
+    index = max(0, min(int(index), len(messages)))
+    removed = len(messages) - index
+    if removed:
+        chat["messages"] = messages[:index]
+        chat["updated"] = time.time()
+        save_chat(chat)
+    return removed
+
+
 def delete_chat(chat_id: str) -> bool:
     try:
         path = _chat_path(chat_id)

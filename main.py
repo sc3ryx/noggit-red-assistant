@@ -24,6 +24,7 @@ from diagram_tools import annotate_screenshot, draw_diagram
 from knowledge_tools import search_knowledge
 from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_terrain
 from vision_tools import describe_screenshot, look_at_screen
+from wdl_tools import wdl_check_against_adt, wdl_info, wdl_sync_from_adt
 from web_tools import fetch_web_page, search_youtube, web_search
 from workspace_tools import (
     extract_archive,
@@ -243,6 +244,7 @@ The user can attach files (notes, SQL, configs, scripts, archives up to 1 GB) in
 - list_backups / restore_backup - the backups folder (a copy is saved automatically before every file is overwritten); restore_backup puts an older version back (the current version is backed up first).
 - adt_info, adt_check, adt_adjust_terrain, adt_edit_doodads, adt_edit_wmos - inspect and edit WotLK 3.3.5 ADT map tiles (see 'Direct map (ADT) editing' below).
 - adt_batch_terrain, adt_batch_objects, adt_audit_map - whole-map operations over many tiles and WDT-based map audit (see 'Direct map (ADT) editing').
+- wdl_info, wdl_check_against_adt, wdl_sync_from_adt - the WDL (low-res world horizon map): inspect it, compare its heights with the map's ADTs ("\u0433\u043e\u0440\u0438\u0437\u043e\u043d\u0442 \u043f\u043e\u043b\u043e\u043c\u0430\u043b\u0441\u044f" / distant cliffs or water in wrong places after a terrain edit = stale WDL), and rebuild it from the ADTs. Always sync the WDL after batch terrain edits when the map has a .wdl - the result is saved as a NEW file (*_edited.wdl).
 - describe_screenshot - look at an attached screenshot through the local vision model (Ollama, qwen2.5vl:7b).
 When editing an attached file: read it, apply the requested changes, and save it under the same name (or a new name like 'file_edited.txt' if the user wants both versions kept). Warn the user if a file's content looks truncated or binary. If the user attaches an archive and asks to work with its contents, extract it first, then edit the extracted files. After saving, ALWAYS end your reply with a short list of the files you created or changed - the app attaches them to your message for download automatically.
 """
@@ -277,6 +279,9 @@ _agent_kwargs = dict(
         adt_batch_terrain,
         adt_batch_objects,
         adt_audit_map,
+        wdl_info,
+        wdl_check_against_adt,
+        wdl_sync_from_adt,
         list_backups,
         restore_backup,
         describe_screenshot,
