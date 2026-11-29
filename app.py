@@ -8,12 +8,13 @@ Run:  uv run --env-file .env python app.py   (or double-click start_assistant.ba
 """
 
 import asyncio
+import json
 import threading
 import webbrowser
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 import main
@@ -24,7 +25,7 @@ _page_lock = asyncio.Lock()
 _agent_session = None
 
 
-PAGE = """<!DOCTYPE html>
+PAGE = r"""<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
@@ -89,12 +90,40 @@ PAGE = """<!DOCTYPE html>
     max-width: 76%;
     padding: 12px 16px;
     border-radius: var(--radius);
-    white-space: pre-wrap;
     word-break: break-word;
-    line-height: 1.5;
+    line-height: 1.6;
     font-size: 14px;
     animation: fadeUp .3s ease both;
   }
+  .msg p { margin: 0 0 9px; }
+  .msg p:last-child { margin-bottom: 0; }
+  .msg ul { margin: 4px 0 9px; padding-left: 20px; }
+  .msg ul:last-child { margin-bottom: 0; }
+  .msg li { margin: 4px 0; }
+  .msg code {
+    background: #141417;
+    border: 1px solid var(--border-soft);
+    padding: 1px 6px;
+    border-radius: 6px;
+    font-size: 13px;
+  }
+  .msg b { color: #fff; font-weight: 700; }
+  .stages { margin-top: 2px; }
+  .stage {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12.5px;
+    color: var(--text-dim);
+    padding: 3px 0;
+    animation: fadeUp .25s ease both;
+  }
+  .stage .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent-soft);
+    animation: blink 1.1s infinite ease-in-out;
+    flex: none;
+  }
+  .stage.done { color: var(--text-faint); }
+  .stage.done .dot { background: #3d8b5f; animation: none; }
   .user {
     align-self: flex-end;
     background: linear-gradient(135deg, #fa5b0f 0%, #ff8205 100%);
@@ -124,7 +153,7 @@ PAGE = """<!DOCTYPE html>
   .att::before { content: "\u2193"; color: var(--accent-soft); font-weight: 700; }
   .att:hover { border-color: var(--accent); background: var(--bg-hover); transform: translateY(-1px); }
 
-  .typing { display: inline-flex; gap: 4px; align-items: center; padding: 4px 0; }
+  .typing { display: inline-flex; gap: 4px; align-items: center; padding: 2px 0 4px; }
   .typing span {
     width: 7px; height: 7px; border-radius: 50%;
     background: var(--text-faint);
@@ -132,6 +161,7 @@ PAGE = """<!DOCTYPE html>
   }
   .typing span:nth-child(2) { animation-delay: .2s; }
   .typing span:nth-child(3) { animation-delay: .4s; }
+  .stage-wrap { display: flex; align-items: center; gap: 10px; }
 
   #bar {
     border-top: 1px solid var(--border-soft);
@@ -336,6 +366,66 @@ fileinput.onchange = async () => {
   refreshFiles();
 };
 
+function esc(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function renderMd(t) {
+  let html = esc(t);
+  html = html.replace(/__([^_\n]+)__/g, '<u>$1</u>');
+  html = html.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  html = html.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>');
+  html = html.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  const lines = html.split('\n');
+  let out = '', inList = false;
+  for (const line of lines) {
+    const m = line.match(/^\s*(?:[-•*])\s+(.*)$/);
+    if (m) {
+      if (!inList) { out += '<ul>'; inList = true; }
+      out += '<li>' + m[1] + '</li>';
+    } else {
+      if (inList) { out += '</ul>'; inList = false; }
+      if (line.trim()) out += '<p>' + line + '</p>';
+    }
+  }
+  if (inList) out += '</ul>';
+  return out || '<p></p>';
+}
+
+function addStage(bot, name) {
+  let wrap = bot.querySelector('.stages');
+  if (!wrap) {
+    wrap = document.createElement('div');
+    wrap.className = 'stages';
+    bot.innerHTML = '';
+    bot.appendChild(wrap);
+  }
+  for (const st of wrap.querySelectorAll('.stage')) {
+    st.classList.remove('active');
+    st.classList.add('done');
+    st.querySelector('.dot').style.background = '';
+  }
+  const line = document.createElement('div');
+  line.className = 'stage active';
+  line.innerHTML = '<span class="dot"></span><span></span>';
+  line.querySelector('span:last-child').textContent = name;
+  wrap.appendChild(line);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function showReply(bot, text) {
+  const stages = bot.querySelector('.stages');
+  let body = bot.querySelector('.reply-body');
+  if (stages) stages.remove();
+  if (!body) {
+    body = document.createElement('div');
+    body.className = 'reply-body';
+    bot.appendChild(body);
+  }
+  body.innerHTML = renderMd(text);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
 async function doSend() {
   const text = input.value.trim();
   if (!text && !pending.length) return;
@@ -346,18 +436,50 @@ async function doSend() {
   chips.innerHTML = '';
   pending = [];
   send.disabled = true;
-  status.textContent = 'Агент думает... (локальная модель может думать долго)';
+  status.textContent = 'Агент работает... этапы видны в его сообщении';
   const bot = addMsg('<span class="typing"><span></span><span></span><span></span></span>', 'bot');
+  let gotText = false;
   try {
     const r = await fetch('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: text })
     });
-    const data = await r.json();
-    if (!r.ok) { bot.className = 'msg bot error'; bot.textContent = data.error || 'Ошибка запроса'; }
-    else {
-      bot.textContent = data.reply || '(пустой ответ)';
-      addAttachments(bot, data.attachments);
+    if (!r.ok || !r.body) {
+      const e = await r.json().catch(() => ({}));
+      bot.className = 'msg bot error';
+      bot.textContent = e.error || 'Ошибка запроса';
+    } else {
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '', reply = '', atts = [];
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, {stream: true});
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          let data;
+          try { data = JSON.parse(line); } catch (err) { continue; }
+          if (data.stage) { addStage(bot, data.stage); }
+          else if (data.delta) { gotText = true; reply += data.delta; showReply(bot, reply); }
+          else if (data.done) {
+            if (data.reply) { gotText = true; reply = data.reply; showReply(bot, reply); }
+            atts = data.attachments || [];
+          }
+          else if (data.error) {
+            bot.className = 'msg bot error';
+            bot.textContent = data.error;
+          }
+        }
+      }
+      if (!gotText && bot.querySelector('.stages')) {
+        bot.querySelector('.stages').remove();
+        bot.textContent = '(пустой ответ)';
+      }
+      addAttachments(bot, atts);
     }
   } catch (e) {
     bot.className = 'msg bot error';
@@ -415,33 +537,97 @@ def _snapshot() -> dict[str, float]:
     return {f["name"]: f["size_bytes"] for f in list_files()}
 
 
-async def chat(request: Request) -> JSONResponse:
-    global _agent_session
+STAGE_NAMES = {
+    "list_workspace_files": "Смотрю файлы рабочей папки",
+    "read_workspace_file": "Читаю файл",
+    "write_workspace_file": "Сохраняю изменения в файл",
+    "list_archive_contents": "Смотрю содержимое архива",
+    "extract_archive": "Распаковываю архив",
+    "search_knowledge": "Ищу в базе знаний",
+    "adt_info": "Изучаю файл карты",
+    "adt_check": "Проверяю карту на ошибки",
+    "adt_adjust_terrain": "Меняю рельеф",
+    "adt_edit_doodads": "Редактирую объекты (M2)",
+    "adt_edit_wmos": "Редактирую объекты (WMO)",
+    "get_hotkey": "Проверяю горячие клавиши",
+    "tile_from_world_coords": "Вычисляю координаты тайла",
+    "tiles_in_bbox": "Определяю затронутые тайлы",
+}
+
+
+def _stage_for_tool(name: str) -> str:
+    return STAGE_NAMES.get(name.split(".")[-1], "Выполняю действие")
+
+
+async def chat(request: Request) -> StreamingResponse:
     body = await request.json()
     message = (body.get("message") or "").strip()
-    async with _page_lock:
+
+    async def stream():
+        global _agent_session
+        queue: asyncio.Queue = asyncio.Queue()
         try:
-            if _agent_session is None:
-                _agent_session = await main.agent.start_session()
-            before = _snapshot()
-            attachments_now = [f["name"] for f in list_files()]
-            full_message = message
-            if attachments_now:
-                full_message = (
-                    message
-                    + f"\n\n(Workspace files currently present: {', '.join(attachments_now)})"
+            async with _page_lock:
+                if _agent_session is None:
+                    yield json.dumps({"stage": "Запускаю модель"}, ensure_ascii=False) + "\n"
+                    _agent_session = await main.agent.start_session()
+                before = _snapshot()
+                files_now = [f["name"] for f in list_files()]
+                full_message = message
+                if files_now:
+                    full_message = (
+                        message
+                        + f"\n\n(Workspace files currently present: {', '.join(files_now)})"
+                    )
+
+                async def on_event(event) -> None:
+                    kind = event.__class__.__name__
+                    if kind == "TurnStarted":
+                        queue.put_nowait({"stage": "Анализирую запрос"})
+                    elif kind == "EntryAdded":
+                        entry = event.entry
+                        if entry.__class__.__name__ == "ToolCallEntry":
+                            queue.put_nowait({"stage": _stage_for_tool(entry.name)})
+                    elif kind == "TextDelta":
+                        if event.text:
+                            queue.put_nowait({"delta": event.text})
+
+                task = asyncio.create_task(
+                    _agent_session.run(full_message, on_event=on_event)
                 )
-            state = await _agent_session.run(full_message)
-            if state.__class__.__name__ == "Completed":
-                after = _snapshot()
-                changed = [n for n in after if before.get(n) != after[n]]
-                return JSONResponse({"reply": state.text, "attachments": changed})
-            return JSONResponse(
-                {"error": f"Agent turn did not complete: {state.__class__.__name__}"},
-                status_code=502,
-            )
+
+                async def watcher():
+                    try:
+                        await task
+                    finally:
+                        queue.put_nowait(None)
+
+                watch = asyncio.create_task(watcher())
+                try:
+                    while True:
+                        item = await queue.get()
+                        if item is None:
+                            break
+                        yield json.dumps(item, ensure_ascii=False) + "\n"
+                    state = await task
+                    if state.__class__.__name__ == "Completed":
+                        after = _snapshot()
+                        changed = [n for n in after if before.get(n) != after[n]]
+                        yield json.dumps(
+                            {"done": True, "reply": state.text, "attachments": changed},
+                            ensure_ascii=False,
+                        ) + "\n"
+                    else:
+                        yield json.dumps(
+                            {"error": f"Агент не завершил обработку: {state.__class__.__name__}"},
+                            ensure_ascii=False,
+                        ) + "\n"
+                finally:
+                    watch.cancel()
         except Exception as exc:
-            return JSONResponse({"error": str(exc)}, status_code=500)
+            yield json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")
 
 
 async def files(request: Request) -> JSONResponse:

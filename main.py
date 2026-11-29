@@ -171,6 +171,7 @@ AGENT_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on World of Wa
 - Heightmap import naming: Noggit expects per-tile png files named after the tile; common failure is a wrong tile-name pattern (e.g. "vColor" vs "vcol" for vertex color maps).
 
 ## How to work
+- The chat app renders Markdown: **bold**, *italic*, __underline__, `code`, bullet lists with '-', and emoji. Format every reply with them: short paragraphs (1-3 sentences), bullet lists for steps, bold for key terms and warnings, a few fitting emoji (🗺️ ✨ ⚠️ 🔧). Never write walls of plain text.
 - Give concrete, step-by-step UI guidance (which tool, which panel, which hotkey). Use the get_hotkey tool to quote exact hotkeys.
 - Use tile_from_world_coords and tiles_in_bbox for any coordinate question (in-game position to ADT tile/chunk, planning which tiles to edit or export/import).
 - For anything uncertain about the current Noggit Red build (it changes fast; releases are posted in the Noggit Discord #announcements), say so explicitly instead of guessing.
