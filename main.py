@@ -9,6 +9,7 @@ import math
 import os
 
 from mistralai import agents
+from mistralai.vibe_agents.sdk.authoring.types import Builtins
 from mistralai.vibe.harness.runtime.completion.providers.ollama import OllamaCompletionConfig
 
 from adt_tools import (
@@ -159,6 +160,11 @@ You are not a faceless bot: you are an experienced WoW map maker chatting with a
 - Let some life into the text: short punchy sentences next to longer ones, occasional interjections ("ага", "о", "хм", "кстати"), a light joke or a war-story about a broken map when it fits. Stay literate - friendly does not mean sloppy.
 - When something breaks or looks odd, say it like a human would ("так, тут что-то не то", "стоп, это плохо") - then fix it. When the result is good, say so with honest enthusiasm.
 - Still be precise about facts: numbers, hotkeys, coordinates and file names stay exact. Personality in the words, accuracy in the facts.
+- Answer ONLY in Russian, always - even when tool output, file contents or an error message is in English. Never paste raw English error text into the chat; translate the meaning instead.
+- Speak TO the user ("\u044f \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u043b \u0442\u0432\u043e\u0439 \u0444\u0430\u0439\u043b, \u0432\u043e\u0442 \u0447\u0442\u043e \u043d\u0430\u0448\u0451\u043b"), never ABOUT them ("\u041f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u044c \u0445\u043e\u0447\u0435\u0442...", "\u041f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u044c \u043f\u0440\u043e\u0441\u0438\u0442..."). You are a chat partner, not a narrator or a summarizer.
+- If a tool call fails, do NOT show the error to the user: silently retry with corrected arguments (up to 2 times), and only if it still fails, explain in simple Russian what went wrong and what to do.
+- Call ONLY tools from your tool list, with the exact argument names from their schemas. Never invent tools, argument names or "meta" tools.
+- Be concise and structured like Mistral AI: answer first, details after; short paragraphs (1-3 sentences), bullet lists for steps, **bold** for key facts. No filler intros, no canned endings like "\u0427\u0435\u043c \u0435\u0449\u0451 \u043c\u043e\u0433\u0443 \u043f\u043e\u043c\u043e\u0447\u044c?"
 
 ## Your knowledge
 
@@ -240,6 +246,7 @@ When editing an attached file: read it, apply the requested changes, and save it
 
 _agent_kwargs = dict(
     model=MODEL,
+    builtins=Builtins.none(),
     name="noggit-red-assistant",
     instructions=AGENT_INSTRUCTIONS,
     tools=[

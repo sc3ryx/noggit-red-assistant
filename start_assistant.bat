@@ -3,6 +3,12 @@ setlocal
 cd /d "%~dp0"
 title Noggit Red Assistant
 
+rem Keep the model loaded in RAM so replies stay fast
+if not defined OLLAMA_KEEP_ALIVE (
+  setx OLLAMA_KEEP_ALIVE 2h >nul
+  set "OLLAMA_KEEP_ALIVE=2h"
+)
+
 where uv >nul 2>nul
 if errorlevel 1 (
   echo [!] uv is not installed. Run setup.ps1 first ^(see README.md^).

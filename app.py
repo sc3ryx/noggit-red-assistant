@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import threading
+import urllib.request
 import webbrowser
 from pathlib import Path
 
@@ -105,6 +106,20 @@ PAGE = r"""<!DOCTYPE html>
   .msg ul:last-child { margin-bottom: 0; }
   .msg li { margin: 4px 0; }
   .resp-time { display: block; margin-top: 10px; font-size: 12.5px; color: var(--text-faint); letter-spacing: .02em; }
+  .think { margin: 2px 0 10px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,.025); overflow: hidden; }
+  .think-head {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 9px 14px; background: none; border: none; cursor: pointer;
+    font-family: inherit; font-size: 13.5px; color: var(--text-dim); text-align: left;
+    transition: color .2s ease, background .2s ease;
+  }
+  .think-head:hover { color: var(--text); background: rgba(255,255,255,.02); }
+  .think-head .chev { display: inline-block; font-size: 11px; color: var(--text-faint); transition: transform .25s ease; }
+  .think.open .chev { transform: rotate(90deg); }
+  .think-body { display: none; padding: 2px 14px 12px; font-size: 13.5px; line-height: 1.55; color: var(--text-dim); }
+  .think.open .think-body { display: block; animation: fadeUp .3s ease both; }
+  .think-item { display: flex; gap: 10px; padding: 2px 0; }
+  .think-item .ts { color: var(--accent-soft); min-width: 56px; font-variant-numeric: tabular-nums; font-size: 12.5px; flex: none; }
   .msg code {
     background: #141417;
     border: 1px solid var(--border-soft);
@@ -115,14 +130,15 @@ PAGE = r"""<!DOCTYPE html>
   .msg b { color: #fff; font-weight: 700; }
   .reply-body { animation: fadeIn .35s ease both; }
   .user {
-    align-self: center;
-    margin-left: 48px;
+    align-self: flex-end;
+    margin-right: max(24px, calc((100% - min(760px, 88%)) / 2));
     background: var(--bg-panel-2);
     border: none;
     border-radius: 18px;
   }
   .bot {
-    align-self: center;
+    align-self: flex-start;
+    margin-left: max(24px, calc((100% - min(760px, 88%)) / 2));
     background: transparent;
     border: none;
     padding: 2px 0;
@@ -164,7 +180,8 @@ PAGE = r"""<!DOCTYPE html>
     background: #fff;
     border: 1px solid var(--border-soft);
   }
-  .file img.thumb { width: 28px; height: 28px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border); flex: none; }
+  .file img.thumb { width: 36px; height: 36px; border-radius: 9px; object-fit: cover; border: 1px solid var(--border); flex: none; background: var(--bg-hover); }
+  .exp-row img.thumb { width: 26px; height: 26px; border-radius: 7px; object-fit: cover; border: 1px solid var(--border); flex: none; background: var(--bg-hover); }
   .file .ico { font-size: 15px; flex: none; }
 
   .typing { display: inline-flex; gap: 4px; align-items: center; padding: 2px 0 4px; }
@@ -214,6 +231,34 @@ PAGE = r"""<!DOCTYPE html>
     padding: 14px 12px;
     animation: fadeRight .4s ease both;
   }
+  #modelsel {
+    width: 100%;
+    background: var(--bg-panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    font: inherit;
+    font-size: 13px;
+    margin-bottom: 2px;
+    cursor: pointer;
+  }
+  #modelsel:focus { outline: none; border-color: rgba(224, 82, 77, .55); }
+  #health { display: flex; align-items: center; gap: 8px; padding: 6px 11px 0; font-size: 12.5px; color: var(--text-dim); }
+  #health .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #7a7a83; transition: all .3s ease; }
+  #health.ok .dot { background: #3ecf6f; box-shadow: 0 0 8px rgba(62, 207, 111, .7); }
+  #health.warn .dot { background: #e0a94d; box-shadow: 0 0 8px rgba(224, 169, 77, .6); }
+  #health.down .dot { background: var(--accent); box-shadow: 0 0 8px rgba(224, 82, 77, .7); }
+  #send.stop { background: var(--bg-panel-2); color: var(--accent-soft); border: 1px solid rgba(224, 82, 77, .6); box-shadow: none; }
+  #dropzone {
+    position: fixed; inset: 0;
+    background: rgba(26, 26, 30, .85);
+    border: 2px dashed rgba(224, 82, 77, .7);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px; color: var(--accent-soft); font-weight: 600;
+    z-index: 60; pointer-events: none;
+  }
+  #dropzone[hidden] { display: none; }
   #newchat {
     display: flex;
     align-items: center;
@@ -516,6 +561,8 @@ PAGE = r"""<!DOCTYPE html>
       <div class="brand-name">Noggit Ассистент</div>
     </div>
     <button id="newchat" title="Начать новый чат">+ Новый чат</button>
+    <select id="modelsel" title="Модель агента (Ollama)"></select>
+    <span id="health" title=""><span class="dot"></span><span id="health-txt">Проверяю Ollama...</span></span>
     <h2>Чаты</h2>
     <div id="chatitems"></div>
     <span id="status"></span>
@@ -553,6 +600,8 @@ PAGE = r"""<!DOCTYPE html>
   </aside>
 </main>
 
+<div id="dropzone" hidden>Отпусти файлы, чтобы прикрепить</div>
+
 <div id="modal" hidden>
   <div id="modal-card">
     <div id="modal-head">
@@ -574,6 +623,7 @@ PAGE = r"""<!DOCTYPE html>
       <div id="export-list"></div>
       <div class="exp-foot">
         <button id="export-pick" class="exp-btn ghost">📂 Выбрать папку</button>
+        <button id="export-selall" class="exp-btn ghost">Выбрать всё</button>
         <input id="export-path" placeholder="или введите путь вручную, например D:\Games\maps\my_map">
         <button id="export-go" class="exp-btn primary">✅ Экспортировать</button>
       </div>
@@ -591,18 +641,21 @@ const fileinput = document.getElementById('fileinput');
 const chips = document.getElementById('chips');
 const modeThink = document.getElementById('mode-think');
 const modeFast = document.getElementById('mode-fast');
-let thoughtfulMode = true;
+let thoughtfulMode = localStorage.getItem('noggit_mode') !== 'fast';
 function setMode(think) {
   thoughtfulMode = think;
+  localStorage.setItem('noggit_mode', think ? 'think' : 'fast');
   modeThink.classList.toggle('sel', think);
   modeFast.classList.toggle('sel', !think);
 }
+setMode(thoughtfulMode);
 modeThink.onclick = () => setMode(true);
 modeFast.onclick = () => setMode(false);
 const chatitems = document.getElementById('chatitems');
 const newchat = document.getElementById('newchat');
 const filesEl = document.getElementById('files');
 const status = document.getElementById('status');
+const dropzone = document.getElementById('dropzone');
 let pending = [];
 let busy = false;
 let chatId = localStorage.getItem('noggit_chat_id') || null;
@@ -767,6 +820,7 @@ async function refreshFiles() {
       img.className = 'thumb';
       img.loading = 'lazy';
       img.src = '/api/download/' + encodeURIComponent(f.name);
+      img.onerror = () => { const ico = document.createElement('span'); ico.className = 'ico'; ico.textContent = iconFor(f.name); img.replaceWith(ico); };
       d.appendChild(img);
     } else {
       const ico = document.createElement('span');
@@ -789,16 +843,15 @@ async function refreshFiles() {
 }
 
 attach.onclick = () => fileinput.click();
-fileinput.onchange = async () => {
+async function uploadFiles(fileList) {
   status.textContent = 'Загрузка...';
-  for (const f of fileinput.files) {
+  for (const f of fileList) {
     const fd = new FormData();
     fd.append('file', f);
     const r = await fetch('/api/upload', { method: 'POST', body: fd });
     if (r.ok) { pending.push(f.name); }
     else { const e = await r.json().catch(() => ({})); addMsg('Ошибка загрузки: ' + (e.error || f.name), 'bot error'); }
   }
-  fileinput.value = '';
   chips.innerHTML = '';
   pending.forEach(n => {
     const c = document.createElement('span'); c.className = 'chip';
@@ -808,7 +861,24 @@ fileinput.onchange = async () => {
   });
   status.textContent = '';
   refreshFiles();
-};
+}
+
+fileinput.onchange = async () => { await uploadFiles(fileinput.files); fileinput.value = ''; };
+
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; dropzone.hidden = false; });
+window.addEventListener('dragleave', e => {
+  e.preventDefault();
+  dragDepth--;
+  if (dragDepth <= 0) { dragDepth = 0; dropzone.hidden = true; }
+});
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0;
+  dropzone.hidden = true;
+  if (!busy && e.dataTransfer && e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+});
 
 function esc(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -836,12 +906,38 @@ function renderMd(t) {
   return out || '<p></p>';
 }
 
-function showReply(bot, text) {
+function showReply(bot, text, stageLog) {
   const stages = bot.querySelector('.stages');
   const work = bot.querySelector('.working');
   let body = bot.querySelector('.reply-body');
   if (stages) stages.remove();
   if (work) work.remove();
+  if (stageLog && stageLog.length) {
+    const th = document.createElement('div');
+    th.className = 'think';
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'think-head';
+    head.innerHTML = '<span class="chev">\u25B8</span> \u0425\u043E\u0434 \u0440\u0430\u0431\u043E\u0442\u044B (' + stageLog.length + ')';
+    const tb = document.createElement('div');
+    tb.className = 'think-body';
+    for (const it of stageLog) {
+      const row = document.createElement('div');
+      row.className = 'think-item';
+      const ts = document.createElement('span');
+      ts.className = 'ts';
+      ts.textContent = it.t;
+      const nm = document.createElement('span');
+      nm.textContent = it.s;
+      row.appendChild(ts);
+      row.appendChild(nm);
+      tb.appendChild(row);
+    }
+    head.onclick = () => th.classList.toggle('open');
+    th.appendChild(head);
+    th.appendChild(tb);
+    bot.appendChild(th);
+  }
   if (!body) {
     body = document.createElement('div');
     body.className = 'reply-body';
@@ -859,7 +955,10 @@ function fmtElapsed(ms) {
   return m + ' мин ' + rest + ' с';
 }
 
+let activeAbort = null;
+
 async function doSend() {
+  if (busy) return;
   const t0 = performance.now();
   const text = input.value.trim();
   if (!text && !pending.length) return;
@@ -868,7 +967,10 @@ async function doSend() {
   fitInput();
   chips.innerHTML = '';
   pending = [];
-  send.disabled = true;
+  activeAbort = new AbortController();
+  send.classList.add('stop');
+  send.textContent = '\u2715';
+  send.title = 'Остановить';
   busy = true;
   status.textContent = 'Агент работает...';
   const bot = addMsg('', 'bot');
@@ -878,16 +980,18 @@ async function doSend() {
   work.className = 'working';
   work.innerHTML = '<span class="spin"></span><span class="txt">' + phrases[0] + '</span>';
   bot.appendChild(work);
-  const phraseTimer = setInterval(() => {
+  let phraseTimer = setInterval(() => {
     phraseIx = (phraseIx + 1) % phrases.length;
     const t = work.querySelector('.txt');
     if (t) t.textContent = phrases[phraseIx];
   }, 2400);
-  let gotText = false, errorText = '';
+  let gotText = false, errorText = '', reply = '', atts = [];
+  const stageLog = [];
   try {
     const r = await fetch('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, thoughtful: thoughtfulMode, chat_id: chatId })
+      body: JSON.stringify({ message: text, thoughtful: thoughtfulMode, chat_id: chatId }),
+      signal: activeAbort.signal
     });
     if (!r.ok || !r.body) {
       const e = await r.json().catch(() => ({}));
@@ -895,7 +999,7 @@ async function doSend() {
     } else {
       const reader = r.body.getReader();
       const dec = new TextDecoder();
-      let buf = '', reply = '', atts = [];
+      let buf = '';
       while (true) {
         const {done, value} = await reader.read();
         if (done) break;
@@ -907,7 +1011,13 @@ async function doSend() {
           if (!line) continue;
           let data;
           try { data = JSON.parse(line); } catch (err) { continue; }
-          if (data.delta) { gotText = true; reply += data.delta; }
+          if (data.stage) {
+            stageLog.push({ t: ((performance.now() - t0) / 1000).toFixed(1) + ' \u0441', s: data.stage });
+            if (phraseTimer) { clearInterval(phraseTimer); phraseTimer = null; }
+            const wt = work.querySelector('.txt');
+            if (wt) wt.textContent = data.stage;
+          }
+          else if (data.delta) { gotText = true; reply += data.delta; }
           else if (data.done) {
             if (data.reply) { gotText = true; reply = data.reply; }
             atts = data.attachments || [];
@@ -917,7 +1027,7 @@ async function doSend() {
         }
       }
       if (errorText) { bot.className = 'msg bot error'; bot.textContent = errorText; }
-      else if (gotText) { showReply(bot, reply); }
+      else if (gotText) { showReply(bot, reply, stageLog); }
       else { bot.textContent = '(пустой ответ)'; }
       if (gotText && !errorText) {
         const t = document.createElement('span');
@@ -928,13 +1038,21 @@ async function doSend() {
       addAttachments(bot, atts);
     }
   } catch (e) {
-    bot.className = 'msg bot error';
-    bot.textContent = 'Ошибка соединения: ' + e;
+    if (e && e.name === 'AbortError') {
+      if (gotText) { showReply(bot, reply + '\n\n\u270b _Ответ остановлен._', stageLog); }
+      else { bot.className = 'msg bot'; bot.textContent = '\u270b Остановлено.'; }
+    } else {
+      bot.className = 'msg bot error';
+      bot.textContent = 'Ошибка соединения: ' + e;
+    }
   }
   clearInterval(phraseTimer);
   const w = bot.querySelector('.working');
   if (w) w.remove();
-  send.disabled = false;
+  send.classList.remove('stop');
+  send.textContent = '\u2191';
+  send.title = 'Отправить';
+  activeAbort = null;
   busy = false;
   status.textContent = '';
   refreshFiles();
@@ -1026,7 +1144,57 @@ async function deleteChat(id) {
   if (id === chatId) { startEmptyChat(); } else { refreshChatList(); }
 }
 
-send.onclick = doSend;
+send.onclick = () => {
+  if (busy) { if (activeAbort) activeAbort.abort(); return; }
+  doSend();
+};
+
+const modelsel = document.getElementById('modelsel');
+function fillModelSelect(models, current) {
+  modelsel.innerHTML = '';
+  for (const m of models) {
+    const o = document.createElement('option');
+    o.value = m;
+    o.textContent = m;
+    if (m === current || (m.split(':')[0] === (current || '').split(':')[0])) o.selected = true;
+    modelsel.appendChild(o);
+  }
+}
+modelsel.onchange = async () => {
+  if (busy) { checkHealth(); return; }
+  status.textContent = 'Переключаю модель...';
+  try {
+    const r = await fetch('/api/model', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: modelsel.value })
+    });
+    const d = await r.json();
+    status.textContent = d.model ? 'Модель переключена: ' + d.model : (d.error || 'Не удалось переключить модель');
+  } catch (e) { status.textContent = 'Ошибка переключения модели'; }
+  setTimeout(checkHealth, 400);
+};
+
+async function checkHealth() {
+  try {
+    const r = await fetch('/api/health');
+    const d = await r.json();
+    const el = document.getElementById('health');
+    const tx = document.getElementById('health-txt');
+    el.classList.remove('ok', 'warn', 'down');
+    if (d.status === 'ok') {
+      el.classList.add('ok');
+      tx.textContent = 'Модель готова: ' + d.model;
+      el.title = d.vision_ok ? '' : 'Для зрения по скриншотам скачай: ollama pull qwen2.5vl:7b';
+    } else if (d.status === 'no_model') {
+      el.classList.add('warn');
+      tx.textContent = d.hint;
+    } else {
+      el.classList.add('down');
+      tx.textContent = d.hint;
+    }
+    if (d.models && d.models.length) fillModelSelect(d.models, d.model);
+  } catch (e) { }
+}
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); }
 });
@@ -1057,7 +1225,15 @@ async function openExport() {
     cb.checked = /_edited/i.test(n) || ADT_EXTS.includes(extOf(n));
     const nm = document.createElement('span');
     nm.className = 'n';
-    if (archIco(n)) { nm.innerHTML = archIconSvg() + ' ' + esc(n); }
+    if (isImg(n)) {
+      const img = document.createElement('img');
+      img.className = 'thumb';
+      img.loading = 'lazy';
+      img.src = '/api/download/' + encodeURIComponent(n);
+      img.onerror = () => img.remove();
+      nm.appendChild(img);
+      nm.appendChild(document.createTextNode(' ' + n));
+    } else if (archIco(n)) { nm.innerHTML = archIconSvg() + ' ' + esc(n); }
     else { nm.textContent = iconFor(n) + ' ' + n; }
     const sz = document.createElement('span');
     sz.className = 's';
@@ -1065,9 +1241,17 @@ async function openExport() {
     row.appendChild(cb); row.appendChild(nm); row.appendChild(sz);
     list.appendChild(row);
   }
+  document.getElementById('export-selall').textContent = 'Выбрать всё';
   document.getElementById('export-status').textContent = '';
   exportModal.hidden = false;
 }
+
+document.getElementById('export-selall').onclick = () => {
+  const boxes = [...document.querySelectorAll('#export-list input')];
+  const allChecked = boxes.length > 0 && boxes.every(cb => cb.checked);
+  boxes.forEach(cb => { cb.checked = !allChecked; });
+  document.getElementById('export-selall').textContent = allChecked ? 'Выбрать всё' : 'Снять всё';
+};
 
 document.getElementById('export-pick').onclick = async () => {
   const statusEl = document.getElementById('export-status');
@@ -1123,6 +1307,7 @@ document.getElementById('export-go').onclick = async () => {
 };
 
 refreshFiles();
+checkHealth();
 if (chatId) { openChat(chatId); } else { startEmptyChat(); }
 </script>
 </body>
@@ -1257,7 +1442,7 @@ async def chat(request: Request) -> StreamingResponse:
                         full_message = (
                             "(Earlier in this same chat, restored from saved history:\n"
                             + block
-                            + "\n— end of restored history. Continue naturally; do not repeat it.)\n\n"
+                            + "\n— end of restored history. Address the user directly as \u0442\u044b and in first person; never describe them in third person; do not repeat the history.)\n\n"
                             + full_message
                         )
                 if files_now:
@@ -1423,6 +1608,80 @@ async def download(request: Request) -> FileResponse | JSONResponse:
     return FileResponse(target, filename=target.name)
 
 
+async def _ollama_tags() -> list[str] | None:
+    host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+
+    def fetch():
+        with urllib.request.urlopen(host + "/api/tags", timeout=3) as r:
+            return json.load(r)
+
+    try:
+        data = await asyncio.to_thread(fetch)
+        return [m.get("name", "") for m in data.get("models", [])]
+    except Exception:
+        return None
+
+
+def _model_present(models: list[str], name: str) -> bool:
+    return any(m == name or m.startswith(name) for m in models)
+
+
+async def health(request: Request) -> JSONResponse:
+    if main.BACKEND != "ollama":
+        return JSONResponse(
+            {"status": "ok", "hint": "", "model": main.MODEL, "models": [main.MODEL], "vision_ok": True}
+        )
+    models = await _ollama_tags()
+    if models is None:
+        return JSONResponse(
+            {
+                "status": "down",
+                "hint": "Ollama не запущена - открой Ollama и подожди пару секунд.",
+                "model": main.MODEL,
+                "models": [],
+                "vision_ok": False,
+            }
+        )
+    vision = os.environ.get("NOGGIT_VISION_MODEL", "qwen2.5vl:7b")
+    vision_ok = _model_present(models, vision)
+    if not _model_present(models, main.MODEL):
+        return JSONResponse(
+            {
+                "status": "no_model",
+                "hint": f"Модель {main.MODEL} не скачана: ollama pull {main.MODEL}",
+                "model": main.MODEL,
+                "models": models,
+                "vision_ok": vision_ok,
+            }
+        )
+    return JSONResponse(
+        {"status": "ok", "hint": "", "model": main.MODEL, "models": models, "vision_ok": vision_ok}
+    )
+
+
+async def set_model(request: Request) -> JSONResponse:
+    body = await request.json()
+    model = (body.get("model") or "").strip()
+    if not model:
+        return JSONResponse({"error": "Не указана модель."}, status_code=400)
+    if main.BACKEND != "ollama":
+        main.MODEL = model
+        return JSONResponse({"model": model, "sessions_reset": False})
+    models = await _ollama_tags()
+    if models is None:
+        return JSONResponse({"error": "Ollama не запущена - не могу переключить модель."}, status_code=503)
+    if not _model_present(models, model):
+        return JSONResponse({"error": f"Модель {model} не скачана: ollama pull {model}"}, status_code=400)
+    main.MODEL = model
+    main._agent_kwargs["model"] = model
+    if main.COMPLETION is not None:
+        main.COMPLETION = main.COMPLETION.model_copy(update={"model": model})
+        main._agent_kwargs["completion"] = main.COMPLETION
+    main.agent = main.agents.Agent(**main._agent_kwargs)
+    _agent_sessions.clear()
+    return JSONResponse({"model": model, "sessions_reset": True})
+
+
 def open_browser() -> None:
     url = "http://127.0.0.1:8000"
     import os
@@ -1449,6 +1708,8 @@ app = Starlette(
         Route("/api/upload", upload, methods=["POST"]),
         Route("/api/chat", chat, methods=["POST"]),
         Route("/api/export", export_files, methods=["POST"]),
+        Route("/api/health", health),
+        Route("/api/model", set_model, methods=["POST"]),
         Route("/api/files", files),
         Route("/api/chats", chats_list),
         Route("/api/chats/{cid}", chat_by_id, methods=["GET", "DELETE"]),

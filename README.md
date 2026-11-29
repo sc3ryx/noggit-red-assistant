@@ -54,6 +54,21 @@ ollama pull qwen2.5vl:7b             # vision model, ~6 GB - lets the assistant 
 
 Keep Ollama running while using the assistant (green llama icon in the tray).
 
+`start_assistant.bat` also sets `OLLAMA_KEEP_ALIVE=2h` (once, via `setx`) so Ollama keeps
+the model in memory between replies - the assistant stays fast instead of reloading the
+model every message. Takes effect after Ollama is restarted.
+
+## Model picker, health and thinking process (in the app)
+
+- **Model picker** - the left sidebar has a dropdown to switch the model on the fly (only
+  downloaded models are listed); it also reloads the agent session.
+- **Health status** - a dot under the picker shows whether Ollama is running and whether the
+  model is downloaded (green = ok, yellow = model missing, red = Ollama down).
+- **Thinking process** - the agent's working steps are hidden by default; click
+  "Ход работы" above any reply to expand them.
+- **Stop button** - while the agent works, the send button turns into a stop button.
+- **Drag & drop** - drop files anywhere on the window to attach them.
+
 ## Screenshot vision (optional)
 
 With `qwen2.5vl:7b` pulled, ask things like "what is on this screenshot?" or "where do
