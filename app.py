@@ -559,8 +559,8 @@ PAGE = r"""<!DOCTYPE html>
   #quick button:disabled { opacity: .35; }
 
   #mode {
+    position: relative;
     display: inline-flex;
-    gap: 6px;
     width: max-content;
     margin-bottom: 9px;
   }
@@ -576,6 +576,21 @@ PAGE = r"""<!DOCTYPE html>
   }
   #mode button:hover { color: var(--text); transform: none; box-shadow: none; }
   #mode button.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
+  #mode-menu {
+    position: absolute; bottom: calc(100% + 8px); left: 0;
+    background: var(--bg-panel); border: 1px solid var(--border);
+    border-radius: 14px; box-shadow: 0 12px 34px rgba(0, 0, 0, .45);
+    padding: 6px; display: flex; flex-direction: column; gap: 2px;
+    min-width: 260px; z-index: 40; animation: fadeUp .18s ease both;
+  }
+  #mode-menu[hidden] { display: none; }
+  #mode-menu button {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+    text-align: left; width: 100%; border-radius: 10px; padding: 9px 12px;
+  }
+  #mode-menu button.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
+  .mode-desc { font-size: 11.5px; font-weight: 400; color: var(--text-faint); }
+  #mode-menu button.sel .mode-desc { color: var(--accent-soft); }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
   @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -620,9 +635,12 @@ PAGE = r"""<!DOCTYPE html>
           <button data-qa="unpack" title="Распаковать приложенный архив">📦 Распаковать архив</button>
           <button data-qa="screen" title="Агент снимет твой экран и подскажет, что нажать в Noggit">📷 Смотреть экран</button>
         </div>
-        <div id="mode" title="Вдумчивый: точнее понимает задачу и проверяет результат, но отвечает дольше. Быстрый: отвечает быстрее.">
-          <button id="mode-think" class="sel">🧠 Вдумчивый</button>
-          <button id="mode-fast">⚡ Быстрый</button>
+        <div id="mode">
+          <button id="mode-btn" title="Выбрать режим ответов">🧠 Вдумчивый ▾</button>
+          <div id="mode-menu" hidden>
+            <button id="mode-think" data-mode="think">🧠 Вдумчивый<span class="mode-desc">точнее понимает задачу и проверяет результат, но отвечает дольше</span></button>
+            <button id="mode-fast" data-mode="fast">⚡ Быстрый<span class="mode-desc">отвечает быстрее</span></button>
+          </div>
         </div>
         <div id="chips"></div>
         <div id="row">
@@ -695,18 +713,25 @@ const send = document.getElementById('send');
 const attach = document.getElementById('attach');
 const fileinput = document.getElementById('fileinput');
 const chips = document.getElementById('chips');
+const modeBtn = document.getElementById('mode-btn');
+const modeMenu = document.getElementById('mode-menu');
 const modeThink = document.getElementById('mode-think');
 const modeFast = document.getElementById('mode-fast');
 let thoughtfulMode = localStorage.getItem('noggit_mode') !== 'fast';
 function setMode(think) {
   thoughtfulMode = think;
   localStorage.setItem('noggit_mode', think ? 'think' : 'fast');
+  modeBtn.textContent = (think ? '🧠 Вдумчивый' : '⚡ Быстрый') + ' ▾';
   modeThink.classList.toggle('sel', think);
   modeFast.classList.toggle('sel', !think);
 }
 setMode(thoughtfulMode);
-modeThink.onclick = () => setMode(true);
-modeFast.onclick = () => setMode(false);
+modeBtn.onclick = (e) => { e.stopPropagation(); modeMenu.hidden = !modeMenu.hidden; };
+modeThink.onclick = () => { setMode(true); modeMenu.hidden = true; };
+modeFast.onclick = () => { setMode(false); modeMenu.hidden = true; };
+document.addEventListener('click', (e) => {
+  if (!modeMenu.hidden && !document.getElementById('mode').contains(e.target)) modeMenu.hidden = true;
+});
 const chatitems = document.getElementById('chatitems');
 const newchat = document.getElementById('newchat');
 const filesEl = document.getElementById('files');
@@ -734,9 +759,11 @@ function iconFor(n) {
 
 function archIconSvg() {
   return '<svg class="ico-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">'
-    + '<rect x="3" y="3" width="18" height="18" rx="4.5" fill="rgba(224,82,77,.16)" stroke="#e0524d" stroke-width="1.6"/>'
-    + '<path d="M12 4.5v3.5m0 2v3.5m0 2v3.5" stroke="#e0524d" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="2.6 2.4"/>'
-    + '<rect x="8.6" y="10.2" width="6.8" height="4.4" rx="1.4" fill="#e0524d"/>'
+    + '<rect x="5" y="3" width="14" height="4.2" rx="1.1" fill="#e0524d"/>'
+    + '<rect x="3.4" y="7.8" width="14" height="4.2" rx="1.1" fill="#4f8cff"/>'
+    + '<rect x="6.4" y="12.6" width="14" height="4.2" rx="1.1" fill="#3fbf6f"/>'
+    + '<rect x="4.4" y="17.4" width="14" height="4.2" rx="1.1" fill="#f2a33c"/>'
+    + '<rect x="10.1" y="1.6" width="3.8" height="20.8" rx="1.3" fill="#c33a36" stroke="rgba(255,255,255,.45)" stroke-width="1"/>'
     + '</svg>';
 }
 function archIco(n) { return ARCH_EXTS.includes(extOf(n)); }
@@ -1116,7 +1143,8 @@ async function doSend(opts) {
           let data;
           try { data = JSON.parse(line); } catch (err) { continue; }
           if (data.stage) {
-            stageLog.push({ t: ((performance.now() - t0) / 1000).toFixed(1) + ' \u0441', s: data.stage });
+            const stageLabel = data.detail ? data.stage + ' — ' + data.detail : data.stage;
+            stageLog.push({ t: ((performance.now() - t0) / 1000).toFixed(1) + ' \u0441', s: stageLabel });
             if (phraseTimer) { clearInterval(phraseTimer); phraseTimer = null; }
             const wt = work.querySelector('.txt');
             if (wt) wt.textContent = data.stage;
@@ -1557,6 +1585,27 @@ def _stage_for_tool(name: str) -> str:
     return STAGE_NAMES.get(name.split(".")[-1], "Выполняю действие")
 
 
+def _args_brief(arguments: object) -> str:
+    if not isinstance(arguments, dict) or not arguments:
+        return ""
+    preferred = ("path", "query", "url", "topic", "name", "text", "new_content")
+    parts = []
+    for key in preferred:
+        value = arguments.get(key)
+        if isinstance(value, str) and value.strip():
+            text = " ".join(value.split())
+            parts.append(text[:60] + ("…" if len(text) > 60 else ""))
+        if len(parts) == 2:
+            break
+    if not parts:
+        try:
+            text = json.dumps(arguments, ensure_ascii=False)
+        except Exception:
+            text = str(arguments)
+        parts = [text[:60] + ("…" if len(text) > 60 else "")]
+    return ", ".join(parts)
+
+
 THOUGHTFUL_SUFFIX = (
     "\n\n(THOUGHTFUL MODE: before acting, analyze what the user actually wants, step by step. "
     "Restate your understanding of the goal in one short line first. If the request is "
@@ -1642,14 +1691,36 @@ async def chat(request: Request) -> StreamingResponse:
                 if thoughtful:
                     full_message += THOUGHTFUL_SUFFIX
 
+                turn_counter = [0]
+
                 async def on_event(event) -> None:
                     kind = event.__class__.__name__
                     if kind == "TurnStarted":
-                        queue.put_nowait({"stage": "Анализирую запрос"})
+                        turn_counter[0] += 1
+                        queue.put_nowait({
+                            "stage": f"Шаг {turn_counter[0]}: анализирую запрос и составляю план",
+                            "detail": "",
+                        })
                     elif kind == "EntryAdded":
                         entry = event.entry
                         if entry.__class__.__name__ == "ToolCallEntry":
-                            queue.put_nowait({"stage": _stage_for_tool(entry.name)})
+                            queue.put_nowait({
+                                "stage": _stage_for_tool(entry.name),
+                                "detail": _args_brief(entry.arguments),
+                            })
+                    elif kind == "EntryCompleted":
+                        entry = event.entry
+                        if entry.__class__.__name__ == "ToolResultEntry":
+                            tool_name = (entry.name or "инструмент").split(".")[-1]
+                            outcome = (
+                                "ошибка, пробую по-другому"
+                                if entry.is_error
+                                else "готово, разбираю результат"
+                            )
+                            queue.put_nowait({
+                                "stage": f"{_stage_for_tool(tool_name)} — {outcome}",
+                                "detail": "",
+                            })
                     elif kind == "TextDelta":
                         if event.text:
                             queue.put_nowait({"delta": event.text})

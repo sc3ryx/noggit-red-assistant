@@ -1,138 +1,120 @@
-# Noggit Red Assistant (Windows, free)
+# Noggit Red Ассистент (Windows, бесплатно)
 
-Mistral Agents SDK agent - expert on the **Noggit Red** map editor (World of Warcraft 3.3.5a / modern client): project setup, sculpting, texturing (4 layers per chunk, Swap tool), object placement (M2/WMO), heightmap/WDL import, UID schemes, server extractors.
+Ассистент-эксперт по редактору карт **Noggit Red** (World of Warcraft 3.3.5a / современный клиент): настройка проекта, скульптинг рельефа, текстурирование, расстановка объектов (M2/WMO), импорт хайтмап и WDL, UID-схемы, экстракторы для сервера.
 
-**Fully free by default**: runs on a local model via [Ollama](https://ollama.com). No accounts, no API keys, no payments, works offline.
+**Полностью бесплатно**: работает на локальной модели через [Ollama](https://ollama.com). Без аккаунтов, без API-ключей, без оплаты, работает офлайн.
 
-## What is inside
+## Что внутри
 
-- `app.py` - **web app** (recommended): chat with the agent in your browser, attach files for it to read and edit, download results.
-- `main.py` - the `noggit-red-assistant` agent + Noggit Red instructions.
-- `workspace_tools.py` - file tools: the agent reads/edits files in the `workspace/` folder.
-- `setup.ps1` - one-command setup in PowerShell.
-- `start_assistant.bat` - double-click launcher.
-- Agent tools:
-  - `get_hotkey(topic)` - Noggit Red hotkeys: `camera`, `sculpting`, `texturing`, `objects`, `general`;
-  - `tile_from_world_coords(x, y)` - WoW world coordinates -> ADT tile and chunk;
-  - `tiles_in_bbox(min_x, max_x, min_y, max_y)` - ADT tiles covering an area;
-  - `search_knowledge` - search the built-in knowledge base (`knowledge/` folder):
-    Noggit Red guide, error/fix catalog, 9.2.7 & modern-client conversion, ADT format;
-  - `web_search` / `search_youtube` / `fetch_web_page` - free internet search (DuckDuckGo,
-    no API keys): fresh releases, modding forums, GitHub issues, YouTube videos about Noggit;
-  - `search_chat_history` - search all past conversations (chats are saved on disk and
-    survive restarts);
-  - `annotate_screenshot` / `draw_diagram` - visual hints: arrows, circles and labels
-    drawn on an attached screenshot, or a generated SVG scheme shown in the chat;
-  - chat modes: switch between `🧠 Вдумчивый` (precise, verified) and `⚡ Быстрый`
-    (faster) right above the input field;
-  - `adt_info` / `adt_check` - inspect a WotLK 3.3.5 ADT tile: textures, height range,
-    all M2/WMO placements; check for common client-crash causes;
-  - `adt_adjust_terrain` - real terrain editing: raise/lower (shift), dome, bowl,
-    flatten - by area, per chunk or the whole tile; result saved as a new `_edited.adt`;
-  - `adt_edit_doodads` / `adt_edit_wmos` - move/rotate/scale existing M2 and WMO
-    placements by unique_id (also saved as a new file; the original is never touched).
+- `app.py` — **веб-приложение** (рекомендуется): чат с агентом в браузере, прикрепление файлов до 1 ГБ (`.zip` / `.rar`), предпросмотр вложений, скачивание результатов прямо из чата.
+- `main.py` — агент `noggit-red-assistant` + подробная база инструкций по Noggit Red.
+- `workspace_tools.py` — файловые инструменты: агент читает и редактирует файлы в папке `workspace/`.
+- `adt_tools.py` — бинарное чтение и правка ADT-тайлов (WotLK 3.3.5, unsplit).
+- `map_batch_tools.py` — пакетные операции по всем тайлам карты и аудит карты по WDT.
+- `wdl_tools.py` — WDL (низкодетальная карта горизонта мира): просмотр, сверка с ADT, пересборка из ADT.
+- `web_tools.py` — бесплатный поиск в интернете (DuckDuckGo, без ключей).
+- `knowledge_tools.py` + `knowledge/` — встроенная база знаний по Noggit.
+- `knowledge_refresh.py` — автообновление базы знаний из интернета каждый день в 00:00 по МСК (и при запуске, если прошло больше суток).
+- `vision_tools.py` — зрение по скриншотам и просмотр экрана в реальном времени.
+- `diagram_tools.py` — стрелки/подписи на скриншотах и схемы.
+- `history_tools.py` — поиск по истории всех прошлых чатов.
+- `chat_store.py` — чаты сохраняются на диск и переживают перезапуск.
+- `setup.ps1` — установка в одну команду в PowerShell.
+- `start_assistant.bat` — запуск двойным кликом (выбор модели при первом запуске).
 
-The agent can directly edit attached map tiles (terrain height and object placement/
-rotation/scale in WotLK 3.3.5 ADTs) and send the edited files back in the chat.
-Adding/deleting objects, texture painting and water remain Noggit work - the agent gives
-exact step-by-step instructions for those instead.
+## Возможности приложения
 
-## Models
+- **Чат с агентом**: отвечает на «ты», Markdown (жирный, курсив, подчёркивание, эмодзи), время подготовки ответа, плавные анимации, тёмно-серая тема в духе Mistral AI.
+- **Вложения**: `.zip` / `.rar` до 1 ГБ, drag & drop, предпросмотр изображений и содержимого архивов, иконки архивов в стиле WinRAR.
+- **Режимы ответов**: одна кнопка с выпадающим меню — 🧠 Вдумчивый (точнее, с проверками) или ⚡ Быстрый. Выбор запоминается.
+- **Кнопки быстрых действий** над полем ввода: 🔍 Проверить карту, 🧭 Аудит карты, 📋 Что изменилось?, 📦 Распаковать архив, 📷 Смотреть экран.
+- **«Ход работы»**: маленькая кнопка-спойлер под ответом агента — раскрывает подробный список всех шагов: анализ запроса, каждый вызов инструмента с аргументами (какой файл, какой запрос), результат каждого шага, ошибки и повторы, автопроверка.
+- **Регенерация**: кнопка «🔄 Ещё вариант» под каждым ответом.
+- **Правка своих сообщений**: наведи мышь на своё сообщение → ✎ — чат обрезается до этого места, текст возвращается в поле ввода.
+- **Горячие клавиши**: Enter — отправить, Ctrl+N — новый чат, Esc — остановить генерацию.
+- **Бэкапы**: перед каждой перезаписью файла сохраняется копия в `backups/`; окно «🗄 Бэкапы» в левой панели — посмотреть список и восстановить любой файл в один клик.
+- **Экспорт-помощник**: кнопка 📥 Экспорт копирует изменённые файлы прямо в папку карты Noggit (выбор папки мышью в Chrome или ввод пути вручную).
+- **Выбор модели в интерфейсе**: выпадающий список слева; модели подписаны по-русски — «Лёгкая (7b) — быстрая», «Средняя (14b) — умнее», «Сложная (32b) — самая умная».
+- **Статус здоровья**: точка-индикатор показывает, запущена ли Ollama и скачана ли модель.
+- **Кнопка стоп**: во время работы кнопка отправки превращается в ✕.
 
-The default model is now `qwen2.5:14b-instruct` (~9 GB) - noticeably smarter about
-map-editing requests than 7b and still fast on 16+ GB of RAM. `start_assistant.bat`
-asks you to pick the model on first launch (7b / 14b / 32b) and offers to download it;
-later you can change it in `.env` (`NOGGIT_MODEL=...`).
+## Прямое редактирование карт (ADT)
 
-Other options (all free):
+Агент умеет напрямую править файлы карт WotLK 3.3.5 (несплитted ADT, как сохраняет Noggit Red):
+
+- `adt_info` / `adt_check` — структура тайла: текстуры, диапазон высот, все объекты M2/WMO; поиск частых причин краша клиента;
+- `adt_adjust_terrain` — рельеф: поднять/опустить (shift), купол, впадина, выровнять до высоты — по области, чанку или всему тайлу; результат в новый файл `*_edited.adt`;
+- `adt_edit_doodads` / `adt_edit_wmos` — перемещение/поворот/масштаб объектов по unique_id;
+- `adt_batch_terrain` / `adt_batch_objects` — те же операции сразу по всем тайлам (по маске файлов, область в мировых координатах работает через границы тайлов);
+- `adt_audit_map` — аудит карты по WDT: какие тайлы объявлены, какие на диске, чего не хватает, состояние каждого тайла;
+- `wdl_info` / `wdl_check_against_adt` / `wdl_sync_from_adt` — низкодетальная карта горизонта мира: если после правки рельефа на горизонте «поломались» дальние горы или вода — WDL устарел; агент найдёт расхождения и пересоберёт WDL из ADT (в новый файл `*_edited.wdl`);
+- `get_hotkey` — точные горячие клавиши Noggit Red (камера, скульптинг, текстуры, объекты);
+- `tile_from_world_coords` / `tiles_in_bbox` — мировые координаты → ADT-тайл и чанк.
+
+Оригиналы файлов агент никогда не перезаписывает — результат всегда в новом файле, который возвращается в чат для скачивания.
+
+Добавление/удаление объектов, покраска текстур и вода остаются работой Noggit — агент даёт точные пошаговые инструкции (и может смотреть на твой экран, подсказывая, куда нажать).
+
+## Модели
+
+Модель по умолчанию — `qwen2.5:14b-instruct` (~9 ГБ): заметно умнее 7b в задачах редактирования карт и быстрая на 16+ ГБ памяти. `start_assistant.bat` при первом запуске предлагает выбрать модель (7b / 14b / 32b) и скачивает её. Потом можно поменять в `.env` (`NOGGIT_MODEL=...`) или прямо в интерфейсе.
+
+Другие варианты (все бесплатные):
 
 ```
-ollama pull qwen2.5:7b-instruct      # ~4.7 GB, fastest
-ollama pull qwen2.5:32b-instruct     # ~20 GB, best, needs strong hardware
-ollama pull qwen2.5vl:7b             # vision model, ~6 GB - lets the assistant see your screenshots
+ollama pull qwen2.5:7b-instruct      # ~4.7 ГБ, самая быстрая
+ollama pull qwen2.5:32b-instruct     # ~20 ГБ, самая умная, нужно сильное железо
+ollama pull qwen2.5vl:7b             # модель зрения, ~6 ГБ — ассистент видит скриншоты
 ```
 
-Keep Ollama running while using the assistant (green llama icon in the tray).
+Держи Ollama запущенной во время работы (зелёная лама в трее). `start_assistant.bat` один раз ставит `OLLAMA_KEEP_ALIVE=2h`, чтобы Ollama не выгружала модель из памяти между ответами (вступает в силу после перезапуска Ollama).
 
-`start_assistant.bat` also sets `OLLAMA_KEEP_ALIVE=2h` (once, via `setx`) so Ollama keeps
-the model in memory between replies - the assistant stays fast instead of reloading the
-model every message. Takes effect after Ollama is restarted.
+## Быстрый старт (двойной клик)
 
-## Model picker, health and thinking process (in the app)
+1. Скачай или склонируй репозиторий.
+2. Установи Ollama (один раз):
+   - скачай и запусти https://ollama.com/download/OllamaSetup.exe
+   - рекомендую сразу модель зрения для скриншотов: `ollama pull qwen2.5vl:7b`
+   - держи Ollama запущенной (зелёная лама в трее).
+3. **Двойной клик по `start_assistant.bat`** — при первом запуске он установит зависимости, предложит выбрать модель (7b / 14b / 32b), скачает её при необходимости и откроет приложение в браузере (Chrome).
 
-- **Model picker** - the left sidebar has a dropdown to switch the model on the fly (only
-  downloaded models are listed); it also reloads the agent session.
-- **Health status** - a dot under the picker shows whether Ollama is running and whether the
-  model is downloaded (green = ok, yellow = model missing, red = Ollama down).
-- **Thinking process** - the agent's working steps are hidden by default; click
-  "Ход работы" above any reply to expand them.
-- **Stop button** - while the agent works, the send button turns into a stop button.
-- **Drag & drop** - drop files anywhere on the window to attach them.
+Приложение открывается на http://127.0.0.1:8000. Прикрепляй файлы кнопкой **+ Файлы** или перетаскивай в окно; изменённые/новые файлы появятся кнопками скачивания прямо под ответом агента и в панели **Файлы** справа. Файлы лежат в папке `workspace/` проекта.
 
-## Screenshot vision (optional)
+Примечание: для `.rar` нужен установленный WinRAR (приложение использует его `unrar.exe`). `.zip` работает из коробки.
 
-With `qwen2.5vl:7b` pulled, ask things like "what is on this screenshot?" or "where do
-I click to raise the terrain?" - the assistant looks at the attached image, explains it,
-and can draw arrows on it (`annotate_screenshot`).
-
-## Seeing your screen (live view of Noggit)
-
-The assistant can look at your screen itself: click the **📷 Смотреть экран** quick button
-(or just ask "что у меня на экране?" / "куда нажать, чтобы поднять рельеф?") - it takes a
-screenshot, analyzes it with the vision model and tells you exactly what to click in
-Noggit, with hotkeys. Requires `qwen2.5vl:7b` to be pulled.
-
-Honest limits: Noggit has no external API, so the agent cannot press buttons inside Noggit
-itself. Terrain and object edits are done by the agent directly in the ADT files (reload
-them in Noggit); texture painting and in-editor work are guided step by step while the
-agent watches your screen.
-
-## Quick start (double-click)
-
-1. Clone or download the repo.
-2. Install Ollama (one time):
-   - download and run https://ollama.com/download/OllamaSetup.exe
-   - recommended: also pull the vision model for screenshots (one time, ~6 GB): `ollama pull qwen2.5vl:7b`
-   - keep Ollama running (green llama icon in the system tray).
-3. **Double-click `start_assistant.bat`** - on first run it installs dependencies, asks you to choose the model (7b / 14b / 32b), downloads it if needed, then opens the app in your browser.
-
-The browser opens http://127.0.0.1:8000 automatically. Black interface, white text. Attach files with **+ Files** (`.zip` / `.rar`, up to 1 GB), chat in the box; edited/new files appear as download chips right under the agent's reply and in the **Files** panel. Files live in the project's `workspace/` folder.
-
-Note: `.rar` support needs WinRAR installed (the app uses its `unrar.exe`). `.zip` works out of the box.
-
-## Alternative: PowerShell setup
+## Альтернатива: установка через PowerShell
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File setup.ps1
 uv run --env-file .env python app.py
 ```
 
-Terminal chat also still works:
+Чат в терминале тоже работает:
 
 ```powershell
 uv run --env-file .env agents chat
 ```
 
-## Switching backends (.env)
+## Переключение бэкендов (.env)
 
 ```
-NOGGIT_BACKEND=ollama                        # default, free local model
-NOGGIT_MODEL=qwen2.5:14b-instruct            # any Ollama model, e.g. qwen2.5:32b-instruct
-NOGGIT_VISION_MODEL=qwen2.5vl:7b             # vision model for screenshots
-OLLAMA_HOST=http://localhost:11434           # custom Ollama address
+NOGGIT_BACKEND=ollama                        # по умолчанию, бесплатная локальная модель
+NOGGIT_MODEL=qwen2.5:14b-instruct            # любая модель Ollama, например qwen2.5:32b-instruct
 ```
 
-Mistral API (paid, since the free API tier was removed):
+## Зрение по скриншотам и экрану
 
-```
-NOGGIT_BACKEND=mistral
-NOGGIT_MODEL=mistral-small-latest
-MISTRAL_API_KEY=your_key
-```
+С моделью `qwen2.5vl:7b`:
 
-## Knowledge sources
+- прикрепи скриншот и спроси «что здесь не так?» / «куда нажать, чтобы поднять рельеф?» — ассистент опишет картинку и нарисует стрелки/подписи прямо на ней (`annotate_screenshot`);
+- кнопка **📷 Смотреть экран** — ассистент сам сделает скриншот, посмотрит, что открыто в Noggit, и скажет, какие кнопки и хоткеи нажать;
+- `draw_diagram` — сгенерирует схему/картинку-подсказку прямо в чате.
 
-- WoTLK Modding Wiki - Your First Map Edit (Noggit Red): https://wotlkdev.github.io/wiki/your_first_mod/your_first_map_edit
-- Modern Map Making (Marlamin): https://marlamin.github.io/modern-map-making/
-- WoW Modding: https://www.wowmodding.net/
-- Noggit Red releases: Noggit Discord, #announcements channel
+Честные ограничения: у Noggit нет внешнего API, поэтому агент не может сам нажимать кнопки внутри Noggit. Правки рельефа и объектов он делает напрямую в ADT-файлах (после этого перезагрузи карту в Noggit), а работа внутри редактора — под его пошаговым присмотром через просмотр экрана.
+
+## База знаний и автообновление
+
+- `knowledge/` — встроенная база: гайд по Noggit Red, каталог ошибок и исправлений, конвертация карт на 9.2.7/современный клиент, устройство формата ADT/WDL;
+- `web_search` / `search_youtube` / `fetch_web_page` — поиск в открытом интернете (DuckDuckGo, без ключей): свежие релизы, форумы, issues на GitHub, видео на YouTube;
+- **автообновление**: каждый день в 00:00 по МСК приложение само ищет новые материалы про Noggit и дописывает их в `knowledge/_auto_updates.md`; если приложение было выключено — догоняет при следующем запуске;
+- `search_chat_history` — поиск по всем прошлым чатам: ассистент помнит, что вы делали раньше, и не просит прислать файлы заново.
