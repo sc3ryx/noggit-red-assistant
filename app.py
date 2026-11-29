@@ -458,7 +458,7 @@ PAGE = r"""<!DOCTYPE html>
   }
   #sidebar h2 { color: var(--text); font-size: 13px; }
   #files {
-    display: flex; flex-wrap: wrap; align-content: flex-start;
+    display: flex; flex-wrap: wrap; align-content: flex-start; justify-content: center;
     gap: 6px; padding: 2px 8px;
     flex: 1 1 auto; min-height: 0; overflow-y: auto;
   }
@@ -567,6 +567,12 @@ PAGE = r"""<!DOCTYPE html>
   }
   #diag-close:hover,
   #bk-close:hover { background: var(--bg-hover); color: var(--accent-soft); }
+  #export-close {
+    border: 2px solid rgba(224, 82, 77, .7);
+    color: var(--accent-soft); font-weight: 700;
+    animation: redPulse 2.8s ease-in-out infinite;
+  }
+  #export-close:hover { background: var(--bg-hover); color: var(--accent-soft); }
   #modal.imgmode #modal-card { width: auto; max-width: 92vw; }
   #modal.imgmode #modal-body { padding: 10px; }
   #modal.imgmode #modal-body img {
@@ -622,6 +628,15 @@ PAGE = r"""<!DOCTYPE html>
   .exp-btn.primary { background: linear-gradient(135deg, var(--accent) 0%, var(--accent-soft) 100%); color: #fff; }
   .exp-btn.ghost { background: var(--bg-panel-2); color: var(--text-dim); }
   .exp-btn.ghost:hover { background: var(--bg-hover); color: var(--text); }
+  #export .exp-btn.ghost {
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-soft) 100%);
+    color: #fff;
+  }
+  #export .exp-btn.ghost:hover { background: linear-gradient(135deg, var(--accent-soft) 0%, var(--accent) 100%); color: #fff; }
+  #export-path {
+    border: 2px solid rgba(224, 82, 77, .55);
+    animation: redPulse 2.8s ease-in-out infinite;
+  }
   #export-status { display: block; margin-top: 10px; font-size: 12.5px; min-height: 16px; }
   #bk-list { display: flex; flex-direction: column; gap: 6px; }
   .bk-row {
@@ -681,14 +696,14 @@ PAGE = r"""<!DOCTYPE html>
   #sidebar .side-head { flex: none; }
   #exportrow { display: flex; justify-content: center; flex: none; margin: 0 0 10px; }
   #exportbtn {
-    background: rgba(224, 82, 77, .10); color: var(--text-dim);
+    background: rgba(224, 82, 77, .10); color: #fff;
     border: 2px solid rgba(224, 82, 77, .55); border-radius: 20px;
     animation: redPulse 2.8s ease-in-out infinite;
     padding: 6px 16px; font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
     box-shadow: none; flex: none; cursor: pointer;
     transition: all .18s ease;
   }
-  #exportbtn:hover { background: rgba(224, 82, 77, .18); color: var(--text); transform: none; box-shadow: none; }
+  #exportbtn:hover { background: rgba(224, 82, 77, .18); color: #fff; transform: none; box-shadow: none; }
 
   #quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
   #quick button {
