@@ -142,7 +142,7 @@ def _next_edited_path(target: Path) -> Path:
         candidate = target.with_name(f"{stem}_edited{n if n > 1 else ''}{suffix}")
         if not candidate.exists():
             return candidate
-    raise agents.ToolError(f"Cannot pick an output name for '{target.name}'.")
+    raise agents.ToolError(f"Не удалось подобрать имя для результата файла '{target.name}'.")
 
 
 @agents.tool(model_access="direct")
@@ -154,7 +154,7 @@ async def adt_check_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> dic
     to repair what this reports."""
     tiles = _load_tiles(pattern)
     if not tiles:
-        raise agents.ToolError(f"No .adt files in the workspace matching '{pattern}'.")
+        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'.")
 
     seams = []
     total_bad = 0
@@ -234,7 +234,7 @@ async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
     Verify afterwards with adt_check_seams (on the *_edited files) and test in the client."""
     tiles = _load_tiles(pattern)
     if not tiles:
-        raise agents.ToolError(f"No .adt files in the workspace matching '{pattern}'.")
+        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'.")
 
     pending: dict[Path, bytearray] = {}
     fixed_per_file: dict[str, int] = {}
@@ -304,7 +304,7 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
     before or after edits."""
     tiles = _load_tiles(pattern)
     if not tiles:
-        raise agents.ToolError(f"No .adt files in the workspace matching '{pattern}'.")
+        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'.")
 
     txs = [tx for ((tx, _ty), _path) in tiles]
     tys = [ty for ((_tx, ty), _path) in tiles]
@@ -335,7 +335,7 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
                         points.append(((tx - min_tx) * 128 * scale + gx * scale,
                                        (ty - min_ty) * 128 * scale + gy * scale, h))
     if h_min is math.inf or h_max is -math.inf:
-        raise agents.ToolError("No terrain heights found in the selected tiles.")
+        raise agents.ToolError("В выбранных тайлах не найдены данные рельефа.")
     span_h = (h_max - h_min) or 1.0
     for px, py, h in points:
         value = int(round(40 + 200 * (h - h_min) / span_h))

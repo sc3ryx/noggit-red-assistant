@@ -41,7 +41,7 @@ def resolve_in_workspace(relative_name: str) -> Path:
     path = (WORKSPACE_DIR / name).resolve()
     if WORKSPACE_DIR.resolve() not in path.parents and path != WORKSPACE_DIR.resolve():
         raise agents.ToolError(
-            f"Path '{relative_name}' is outside the workspace. Use a plain file name like 'notes.txt'."
+            f"Путь '{relative_name}' вне рабочей папки. Используй относительное имя, например 'unpacked/имя_архива/файл.adt' или 'notes.txt'."
         )
     return path
 
@@ -69,9 +69,9 @@ async def read_workspace_file(path: str) -> str:
     target = resolve_in_workspace(path)
     if not target.is_file():
         available = ", ".join(f["name"] for f in list_files()) or "(empty)"
-        raise agents.ToolError(f"File '{path}' not found. Workspace files: {available}")
+        raise agents.ToolError(f"Файл '{path}' не найден. Файлы рабочей папки: {available}")
     if target.stat().st_size > MAX_FILE_BYTES:
-        raise agents.ToolError(f"File '{path}' is too large to read as text (max 10 MB).")
+        raise agents.ToolError(f"Файл '{path}' слишком большой для чтения как текст (максимум 10 МБ).")
     return target.read_text(encoding="utf-8", errors="replace")
 
 
@@ -104,7 +104,7 @@ async def restore_backup(name: str) -> str:
             f"Invalid backup name '{name}'. Use list_backups and pass a name from the list."
         )
     if not backup_path.is_file():
-        raise agents.ToolError(f"Backup '{name}' not found.")
+        raise agents.ToolError(f"Бэкап '{name}' не найден.")
     rel_without_bak = rel.removesuffix(".bak")
     match = re.match(r"^(.*)\.\d{8}-\d{6}(?:_\d+)?(\.[^.]+)$", rel_without_bak)
     if not match:
@@ -143,7 +143,7 @@ class _SevenZipArchive:
         try:
             import py7zr
         except ImportError:
-            raise agents.ToolError("7z support needs the 'py7zr' package: uv add py7zr")
+            raise agents.ToolError("Для .7z нужен пакет 'py7zr': выполни uv add py7zr и перезапусти приложение.")
         try:
             self._archive = py7zr.SevenZipFile(path)
         except Exception as exc:
@@ -276,7 +276,7 @@ def _open_archive(target: Path):
             raise agents.ToolError(f"Не удалось открыть RAR-архив: {exc}")
     if suffix == ".7z":
         return _SevenZipArchive(target)
-    raise agents.ToolError(f"Unsupported archive type '{suffix}'. Use .zip, .rar or .7z.")
+    raise agents.ToolError(f"Неподдерживаемый тип архива '{suffix}'. Поддерживаются .zip, .rar и .7z.")
 
 
 def auto_unpack(target: Path, folder: str = "") -> tuple[str, int]:
@@ -284,7 +284,7 @@ def auto_unpack(target: Path, folder: str = "") -> tuple[str, int]:
     base = (folder or target.stem).strip() or "extracted"
     dest = (UNPACKED_DIR / base).resolve()
     if UNPACKED_DIR.resolve() not in dest.parents and dest != UNPACKED_DIR.resolve():
-        raise agents.ToolError(f"Invalid extraction folder '{base}'.")
+        raise agents.ToolError(f"Некорректное имя папки для распаковки: '{base}'.")
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)

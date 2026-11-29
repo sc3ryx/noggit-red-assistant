@@ -18,6 +18,7 @@ import zipfile
 import re
 import threading
 import time
+import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -484,8 +485,8 @@ PAGE = r"""<!DOCTYPE html>
   #export[hidden],
   #bkmodal[hidden],
   #diagmodal[hidden] { display: none; }
-  #diagmodal { right: 260px; }
-  @media (max-width: 860px) { #diagmodal { right: 0; } }
+  #diagmodal { justify-content: flex-start; padding-right: 260px; }
+  @media (max-width: 860px) { #diagmodal { padding-right: 0; } }
   #modal-card,
   #export-card,
   #bk-card,
@@ -537,6 +538,14 @@ PAGE = r"""<!DOCTYPE html>
     border-radius: 12px; padding: 14px; max-height: 56vh; overflow: auto;
   }
   #diag-tools { display: flex; gap: 8px; align-items: center; }
+  #diag-copy,
+  #diag-clear,
+  #diag-close {
+    border: 2px solid rgba(224, 82, 77, .7);
+    animation: redPulse 2.8s ease-in-out infinite;
+  }
+  #diag-close { color: var(--accent-soft); font-weight: 700; }
+  #diag-close:hover { background: var(--bg-hover); color: var(--accent-soft); }
   #modal-body img { max-width: 100%; border-radius: 12px; display: block; }
   #modal-body pre,
   #export-body pre {
@@ -705,7 +714,7 @@ PAGE = r"""<!DOCTYPE html>
     </div>
     <button id="newchat" title="Начать новый чат">+ Новый чат</button>
     <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
-    <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🔧 Лог</button>
+    <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🔧 Журнал диагностики</button>
     <div id="modelbox">
       <button id="model-btn" title="Модель агента (Ollama)">
         <span id="model-cur">Модель…</span>
@@ -810,7 +819,8 @@ PAGE = r"""<!DOCTYPE html>
       <span id="diag-title">🔧 Журнал диагностики</span>
       <span id="diag-tools">
         <button id="diag-copy" class="exp-btn ghost">Скопировать</button>
-        <button id="diag-close">✕</button>
+        <button id="diag-clear" class="exp-btn ghost" title="Очистить журнал">🧹 Очистить</button>
+        <button id="diag-close" title="Закрыть">✕</button>
       </span>
     </div>
     <div id="diag-body"><pre id="diag-pre">Загрузка...</pre></div>
@@ -1242,6 +1252,7 @@ async function doSend(opts) {
   const t0 = performance.now();
   let text;
   let bot;
+  let sendAtts = [];
   if (opts.regenerate) {
     text = '';
     if (opts.bot) opts.bot.remove();
@@ -1249,7 +1260,9 @@ async function doSend(opts) {
   } else {
     text = input.value.trim();
     if (!text && !pending.length) return;
-    addMsg(text, 'user');
+    sendAtts = pending.slice();
+    const u = addMsg(text, 'user');
+    addAttachments(u, sendAtts);
     input.value = '';
     fitInput();
     chips.innerHTML = '';
@@ -1281,7 +1294,7 @@ async function doSend(opts) {
   try {
     const r = await fetch('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, regenerate: !!opts.regenerate, thoughtful: thoughtfulMode, chat_id: chatId }),
+      body: JSON.stringify({ message: text, regenerate: !!opts.regenerate, thoughtful: thoughtfulMode, chat_id: chatId, attachments: sendAtts }),
       signal: activeAbort.signal
     });
     if (!r.ok || !r.body) {
@@ -1398,7 +1411,7 @@ async function openChat(id) {
     messagesEl.innerHTML = '';
     if (!chat.messages.length) { addMsg(WELCOME, 'bot'); }
     for (const m of chat.messages) {
-      if (m.role === 'user') { addMsg(m.text, 'user'); }
+      if (m.role === 'user') { const u = addMsg(m.text, 'user'); addAttachments(u, m.attachments); }
       else { const b = addMsg('', 'bot'); showReply(b, m.text || ''); addAttachments(b, m.attachments); }
     }
     refreshChatList();
@@ -1702,6 +1715,10 @@ async function openBackups() {
 const diagModal = document.getElementById('diagmodal');
 const diagPre = document.getElementById('diag-pre');
 document.getElementById('diag-close').onclick = () => { diagModal.hidden = true; };
+document.getElementById('diag-clear').onclick = async () => {
+  try { await fetch('/api/diagnostics/clear', { method: 'POST' }); } catch (e) {}
+  document.getElementById('diag-pre').textContent = 'Журнал очищен.';
+};
 diagModal.onclick = e => { if (e.target === diagModal) diagModal.hidden = true; };
 document.getElementById('diagbtn').onclick = async () => {
   diagModal.hidden = false;
@@ -2053,7 +2070,9 @@ async def chat(request: Request) -> StreamingResponse:
                         "",
                     )
                 elif message:
-                    chat_store.append_and_save(chat, "user", message, [])
+                    atts_in = body.get("attachments") or []
+                    atts_in = [str(a) for a in atts_in if isinstance(a, str)][:20]
+                    chat_store.append_and_save(chat, "user", message, atts_in)
                 session = _agent_sessions.get(cid)
                 fresh = session is None
                 if fresh:
@@ -2143,7 +2162,7 @@ async def chat(request: Request) -> StreamingResponse:
                     except (asyncio.TimeoutError, asyncio.CancelledError):
                         if not task.done():
                             task.cancel()
-                        _diag("WATCHDOG", f"нет итога за {HARD_AGENT_SECONDS} с — принудительная остановка")
+                        _diag("WATCHDOG", f"запрос={message[:150]!r} — нет итога за {HARD_AGENT_SECONDS} с, модель зависла; принудительная остановка")
                     finally:
                         queue.put_nowait(None)
 
@@ -2168,7 +2187,7 @@ async def chat(request: Request) -> StreamingResponse:
                     timed_out = state is None
                     if timed_out:
                         _agent_sessions.pop(cid, None)
-                        _diag("TIMEOUT", "сессия пересоздаётся")
+                        _diag("TIMEOUT", f"запрос={message[:150]!r} — модель не успела за {MAX_AGENT_SECONDS} с; сессия пересоздаётся")
                     elif state.__class__.__name__ == "Busy":
                         _agent_sessions.pop(cid, None)
                         _diag("BUSY", "сессия была занята, пересоздана")
@@ -2270,7 +2289,13 @@ async def chat(request: Request) -> StreamingResponse:
                         _agent_sessions.pop(cid, None)
                         _diag("ABORT", "запрос прерван, сессия пересоздаётся")
         except Exception as exc:
-            _diag("ERROR", str(exc)[:300])
+            _diag(
+                "ERROR",
+                f"запрос={message[:200]!r} режим={'вдумчивый' if thoughtful else 'быстрый'} "
+                f"ошибка={exc.__class__.__name__}: {str(exc)[:400]}",
+            )
+            for tb_line in traceback.format_exc().strip().splitlines()[-15:]:
+                _diag("ERROR-TRACE", tb_line)
             yield json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
@@ -2395,6 +2420,15 @@ async def diagnostics(request: Request) -> JSONResponse:
     except OSError:
         lines = []
     return JSONResponse({"lines": lines[-300:]})
+
+
+async def diagnostics_clear(request: Request) -> JSONResponse:
+    try:
+        DIAG_PATH.write_text("", encoding="utf-8")
+    except OSError:
+        pass
+    _diag("CLEAR", "журнал очищен кнопкой")
+    return JSONResponse({"cleared": True})
 
 
 async def chat_by_id(request: Request) -> JSONResponse:
@@ -2543,6 +2577,7 @@ app = Starlette(
         Route("/api/files", files),
         Route("/api/chats", chats_list),
         Route("/api/chats/{cid}", chat_by_id, methods=["GET", "DELETE"]),
+        Route("/api/diagnostics/clear", diagnostics_clear, methods=["POST"]),
         Route("/api/diagnostics", diagnostics),
         Route("/api/backups", backups_list),
         Route("/api/backups/restore", backups_restore, methods=["POST"]),

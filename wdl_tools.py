@@ -39,7 +39,7 @@ _ADT_NAME_RE = re.compile(r"^(?P<map>.+)_(?P<tx>\d{1,2})_(?P<ty>\d{1,2})\.adt$",
 def _resolve(path: str) -> Path:
     target = resolve_in_workspace(path)
     if not target.is_file():
-        raise agents.ToolError(f"File '{path}' not found in the workspace.")
+        raise agents.ToolError(f"Файл '{path}' не найден в рабочей папке. Проверь путь через list_workspace_files — распакованные архивы лежат в папке unpacked/.")
     return target
 
 
@@ -261,13 +261,13 @@ def _edited_wdl_path(target: Path, out: str | None) -> Path:
     if out:
         result = resolve_in_workspace(out)
         if result.exists():
-            raise agents.ToolError(f"Output file '{out}' already exists; pick another name.")
+            raise agents.ToolError(f"Файл результата '{out}' уже существует; выбери другое имя.")
         result.parent.mkdir(parents=True, exist_ok=True)
         return result
     result = target.with_name(target.stem + "_edited" + target.suffix)
     if result.exists():
         raise agents.ToolError(
-            f"Output file '{result.name}' already exists; pass a different 'out' name."
+            f"Файл результата '{result.name}' уже существует; передай другое имя в параметре 'out'."
         )
     return result
 
