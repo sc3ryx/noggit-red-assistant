@@ -1,6 +1,9 @@
 """Workspace file tools for the Noggit Red assistant."""
 
+import io
+import os
 import shutil
+import subprocess
 import time
 import zipfile
 from pathlib import Path
@@ -160,6 +163,93 @@ class _SevenZipArchive:
         self._archive.extractall(dest)
 
 
+_RAR_TOOL: list[tuple[str, str]] = []
+
+
+def _find_rar_tool() -> str:
+    """Find an unpacker executable: unrar, WinRAR or 7-Zip (Windows paths included)."""
+    if _RAR_TOOL:
+        return _RAR_TOOL[0][0]
+    candidates: list[str] = []
+    for name in ("unrar", "rar", "7z"):
+        exe = shutil.which(name)
+        if exe:
+            candidates.append(exe)
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    lad = os.environ.get("LOCALAPPDATA", "")
+    for base in (pf, pf86, lad):
+        if not base:
+            continue
+        b = Path(base)
+        candidates += [
+            str(b / "WinRAR" / "UnRAR.exe"),
+            str(b / "WinRAR" / "Rar.exe"),
+            str(b / "7-Zip" / "7z.exe"),
+        ]
+    for cand in candidates:
+        if Path(cand).exists():
+            kind = "7z" if cand.lower().endswith("7z.exe") else "unrar"
+            _RAR_TOOL.append((cand, kind))
+            return cand
+    return ""
+
+
+class _RarEntry:
+    def __init__(self, filename: str, file_size: int, is_directory: bool):
+        self.filename = filename
+        self.file_size = file_size
+        self._dir = is_directory
+
+    def is_dir(self) -> bool:
+        return self._dir
+
+
+class _RarToolArchive:
+    """RAR adapter backed by 7z.exe when no unrar executable exists."""
+
+    def __init__(self, path: Path, tool: str):
+        self.path = path
+        self.tool = tool
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def _run(self, args: list[str], binary: bool = False):
+        try:
+            proc = subprocess.run([self.tool, *args], capture_output=True, timeout=900)
+        except Exception as exc:
+            raise agents.ToolError(f"Не удалось распаковать RAR-архив: {exc}")
+        if proc.returncode != 0:
+            err = proc.stderr.decode("utf-8", "replace").strip() or proc.stdout.decode("utf-8", "replace").strip()
+            raise agents.ToolError(f"Не удалось распаковать RAR-архив: {err[:300]}")
+        return proc.stdout if binary else proc.stdout.decode("utf-8", "replace")
+
+    def infolist(self) -> list[_RarEntry]:
+        out = self._run(["l", "-ba", str(self.path)])
+        entries: list[_RarEntry] = []
+        for line in out.splitlines():
+            parts = line.split(None, 5)
+            if len(parts) < 6:
+                continue
+            try:
+                size = int(parts[3])
+            except ValueError:
+                continue
+            entries.append(_RarEntry(parts[5].strip(), size, "D" in parts[2].upper()))
+        return entries
+
+    def open(self, info: _RarEntry):
+        data = self._run(["e", "-so", str(self.path), info.filename], binary=True)
+        return io.BytesIO(data)
+
+    def extract_to(self, dest: Path) -> None:
+        self._run(["x", "-y", "-o" + str(dest), str(self.path)])
+
+
 def _open_archive(target: Path):
     suffix = target.suffix.lower()
     if suffix == ".zip":
@@ -168,13 +258,19 @@ def _open_archive(target: Path):
         try:
             import rarfile
         except ImportError:
-            raise agents.ToolError("RAR support needs the 'rarfile' package: uv add rarfile")
+            raise agents.ToolError("Поддержка RAR требует пакет 'rarfile': uv add rarfile")
+        tool = _find_rar_tool()
+        if not tool:
+            raise agents.ToolError(
+                "Не найден распаковщик RAR. Установи WinRAR или 7-Zip и перезапусти приложение."
+            )
+        if _RAR_TOOL[0][1] == "7z":
+            return _RarToolArchive(target, tool)
+        rarfile.UNRAR_TOOL = tool
         try:
             return rarfile.RarFile(target)
-        except rarfile.Error:
-            raise agents.ToolError(
-                "Cannot open RAR: install WinRAR (unrar.exe) or repack the archive as .zip."
-            )
+        except rarfile.Error as exc:
+            raise agents.ToolError(f"Не удалось открыть RAR-архив: {exc}")
     if suffix == ".7z":
         return _SevenZipArchive(target)
     raise agents.ToolError(f"Unsupported archive type '{suffix}'. Use .zip, .rar or .7z.")

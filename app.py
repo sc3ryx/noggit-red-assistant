@@ -9,6 +9,7 @@ Run:  uv run --env-file .env python app.py   (or double-click start_assistant.ba
 
 import asyncio
 import contextlib
+from datetime import datetime
 import json
 import os
 import shutil
@@ -159,7 +160,8 @@ PAGE = r"""<!DOCTYPE html>
     font-size: 12.5px;
     display: inline-flex; align-items: center; gap: 6px;
     background: var(--bg-panel-2);
-    border: 1px solid rgba(224, 82, 77, .38);
+    border: 1.5px solid rgba(224, 82, 77, .45);
+    animation: redPulse 2.8s ease-in-out infinite;
     color: var(--text);
     padding: 6px 13px;
     border-radius: 20px;
@@ -241,25 +243,38 @@ PAGE = r"""<!DOCTYPE html>
     padding: 14px 12px;
     animation: fadeRight .4s ease both;
   }
-  #modelsel {
-    appearance: none;
-    -webkit-appearance: none;
+  #modelbox { position: relative; width: 100%; margin-bottom: 2px; }
+  #model-btn {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
     width: 100%;
-    background: var(--bg-panel-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888a91' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center / 10px 6px;
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 9px 30px 9px 12px;
-    font: inherit;
-    font-size: 13px;
-    margin-bottom: 2px;
-    cursor: pointer;
-    transition: border-color .2s ease, box-shadow .2s ease;
+    background: var(--bg-panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 9px 12px; font: inherit; font-size: 13px;
+    cursor: pointer; transition: border-color .2s ease, background .2s ease;
   }
-  #modelsel:hover { border-color: rgba(224, 82, 77, .45); }
-  #modelsel:focus { outline: none; border-color: rgba(224, 82, 77, .55); box-shadow: 0 0 0 3px rgba(224, 82, 77, .12); }
-  #modelsel option { background: #232327; color: var(--text); padding: 8px; }
-  #modelsel option:checked { background: rgba(224, 82, 77, .3); }
+  #model-btn:hover { border-color: rgba(224, 82, 77, .45); }
+  #model-btn svg { flex: none; color: var(--text-dim); transition: transform .2s ease; }
+  #modelbox.open #model-btn svg { transform: rotate(180deg); }
+  #model-cur { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #model-menu {
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0;
+    background: var(--bg-panel); border: 1px solid var(--border);
+    border-radius: 14px; box-shadow: 0 12px 34px rgba(0, 0, 0, .45);
+    padding: 6px; display: flex; flex-direction: column; gap: 2px;
+    z-index: 55; max-height: 260px; overflow-y: auto;
+    animation: fadeUp .18s ease both;
+  }
+  #model-menu[hidden] { display: none; }
+  #model-menu button {
+    text-align: left; width: 100%;
+    background: transparent; color: var(--text);
+    border: none; border-radius: 10px; padding: 9px 12px;
+    font: inherit; font-size: 12.5px; cursor: pointer;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    transition: background .15s ease;
+  }
+  #model-menu button:hover { background: var(--bg-hover); }
+  #model-menu button.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
   #health { display: flex; align-items: center; gap: 8px; padding: 6px 11px 0; font-size: 12.5px; color: var(--text-dim); }
   #health .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #7a7a83; transition: all .3s ease; }
   @keyframes pulseGreen {
@@ -269,7 +284,7 @@ PAGE = r"""<!DOCTYPE html>
   #health.ok .dot { background: #3ecf6f; box-shadow: 0 0 8px rgba(62, 207, 111, .7); animation: pulseGreen 2.2s ease-in-out infinite; }
   #health.warn .dot { background: #e0a94d; box-shadow: 0 0 8px rgba(224, 169, 77, .6); }
   #health.down .dot { background: var(--accent); box-shadow: 0 0 8px rgba(224, 82, 77, .7); }
-  #send.stop { background: var(--bg-panel-2); color: var(--accent-soft); border: 1px solid rgba(224, 82, 77, .6); box-shadow: none; }
+  #send.stop { background: var(--bg-panel-2); color: var(--accent-soft); border: 1.5px solid rgba(224, 82, 77, .6); animation: redPulse 2.8s ease-in-out infinite; }
   #dropzone {
     position: fixed; inset: 0;
     background: rgba(26, 26, 30, .85);
@@ -284,15 +299,18 @@ PAGE = r"""<!DOCTYPE html>
     width: 38px; height: 38px; border-radius: 50%; padding: 0;
     display: flex; align-items: center; justify-content: center;
     background: var(--bg-panel); color: var(--accent-soft);
-    border: 1px solid rgba(224, 82, 77, .45);
+    border: 1.5px solid rgba(224, 82, 77, .45);
     cursor: pointer; z-index: 30;
     box-shadow: 0 4px 14px rgba(0, 0, 0, .3);
+    animation: redPulse 2.8s ease-in-out infinite;
     transition: background .2s ease, transform .2s ease, border-color .2s ease;
   }
   #tobottom svg { display: block; margin: 0 auto; }
   #tobottom:hover { background: var(--bg-hover); transform: translateX(-50%) translateY(-2px); }
   #tobottom[hidden] { display: none; }
-  #newchat {
+  #newchat,
+  #backupsbtn,
+  #diagbtn {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -307,7 +325,7 @@ PAGE = r"""<!DOCTYPE html>
     font-size: 14px;
     box-shadow: none;
   }
-  #newchat:hover { background: var(--bg-panel-2); color: var(--text); transform: none; box-shadow: none; }
+  #newchat:hover, #backupsbtn:hover, #diagbtn:hover { background: var(--bg-panel-2); color: var(--text); transform: none; box-shadow: none; }
   #chatitems { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
   .chat-item {
     padding: 9px 11px;
@@ -322,7 +340,7 @@ PAGE = r"""<!DOCTYPE html>
     animation: fadeUp .25s ease both;
   }
   .chat-item:hover { background: var(--bg-panel-2); }
-  .chat-item.active { background: var(--bg-panel-2); border-color: rgba(224, 82, 77, .5); }
+  .chat-item.active { background: var(--bg-panel-2); border-color: rgba(224, 82, 77, .5); animation: redPulse 2.8s ease-in-out infinite; }
   .chat-item .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-item .d {
     color: var(--text-dim); font-size: 11px; flex: none;
@@ -423,7 +441,7 @@ PAGE = r"""<!DOCTYPE html>
   .file {
     display: flex; align-items: center; gap: 8px;
     background: var(--bg-panel-2);
-    border: 1px solid rgba(224, 82, 77, .38);
+    border: 1.5px solid rgba(224, 82, 77, .45);
     border-radius: 12px;
     padding: 9px 12px;
     font-size: 13.5px;
@@ -455,10 +473,12 @@ PAGE = r"""<!DOCTYPE html>
   }
   #modal[hidden],
   #export[hidden],
-  #bkmodal[hidden] { display: none; }
+  #bkmodal[hidden],
+  #diagmodal[hidden] { display: none; }
   #modal-card,
   #export-card,
-  #bk-card {
+  #bk-card,
+  #diag-card {
     width: min(720px, 92vw);
     max-height: 82vh;
     background: var(--bg-panel);
@@ -471,29 +491,41 @@ PAGE = r"""<!DOCTYPE html>
   }
   #modal-head,
   #export-head,
-  #bk-head {
+  #bk-head,
+  #diag-head {
     display: flex; align-items: center; gap: 10px;
     padding: 14px 18px;
     border-bottom: 1px solid var(--border-soft);
   }
   #modal-title,
   #export-title,
-  #bk-title {
+  #bk-title,
+  #diag-title {
     flex: 1; font-size: 14px; font-weight: 600;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   #modal-close,
   #export-close,
-  #bk-close {
+  #bk-close,
+  #diag-close {
     background: var(--bg-panel-2); color: var(--text-dim);
     border: 1px solid var(--border);
     padding: 6px 12px; font-size: 15px; line-height: 1;
   }
   #modal-close:hover,
   #export-close:hover,
-  #bk-close:hover { background: var(--bg-hover); color: var(--text); }
+  #bk-close:hover,
+  #diag-close:hover { background: var(--bg-hover); color: var(--text); }
   #modal-body,
   #export-body { overflow: auto; padding: 18px; }
+  #diag-pre {
+    margin: 0; white-space: pre-wrap; word-break: break-word;
+    font-family: ui-monospace, Consolas, "Courier New", monospace;
+    font-size: 12.5px; line-height: 1.55; color: var(--text);
+    background: #141417; border: 1px solid var(--border-soft);
+    border-radius: 12px; padding: 14px; max-height: 56vh; overflow: auto;
+  }
+  #diag-tools { display: flex; gap: 8px; align-items: center; }
   #modal-body img { max-width: 100%; border-radius: 12px; display: block; }
   #modal-body pre,
   #export-body pre {
@@ -505,8 +537,9 @@ PAGE = r"""<!DOCTYPE html>
   .arch-list { display: flex; flex-direction: column; gap: 6px; }
   .arch-row {
     display: flex; justify-content: space-between; gap: 14px;
-    background: var(--bg-panel-2); border: 1px solid rgba(224, 82, 77, .38);
+    background: var(--bg-panel-2); border: 1.5px solid rgba(224, 82, 77, .45);
     border-radius: 10px; padding: 8px 12px; font-size: 13.5px;
+    animation: redPulse 2.8s ease-in-out infinite;
   }
   .arch-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .arch-row .s { color: var(--accent-soft); flex: none; }
@@ -572,7 +605,8 @@ PAGE = r"""<!DOCTYPE html>
   .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   #exportbtn {
     background: transparent; color: var(--accent-soft);
-    border: 1px solid rgba(224, 82, 77, .4); border-radius: 10px;
+    border: 1.5px solid rgba(224, 82, 77, .45); border-radius: 10px;
+    animation: redPulse 2.8s ease-in-out infinite;
     padding: 5px 10px; font-size: 12px; font-weight: 600;
     box-shadow: none; flex: none;
   }
@@ -626,6 +660,10 @@ PAGE = r"""<!DOCTYPE html>
   .mode-desc { font-size: 11.5px; font-weight: 400; color: var(--text-faint); }
   #mode-menu button.sel .mode-desc { color: var(--accent-soft); }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes redPulse {
+    0%, 100% { box-shadow: 0 0 4px rgba(224, 82, 77, .16); }
+    50% { box-shadow: 0 0 12px rgba(224, 82, 77, .5); }
+  }
 
   @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
   @keyframes fadeDown { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
@@ -651,7 +689,14 @@ PAGE = r"""<!DOCTYPE html>
     </div>
     <button id="newchat" title="Начать новый чат">+ Новый чат</button>
     <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
-    <select id="modelsel" title="Модель агента (Ollama)"></select>
+    <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🩺 Лог</button>
+    <div id="modelbox">
+      <button id="model-btn" title="Модель агента (Ollama)">
+        <span id="model-cur">Модель…</span>
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div id="model-menu" hidden></div>
+    </div>
     <span id="health" title=""><span class="dot"></span><span id="health-txt">Проверяю Ollama...</span></span>
     <h2>Чаты</h2>
     <div id="chatitems"></div>
@@ -741,6 +786,18 @@ PAGE = r"""<!DOCTYPE html>
       <div id="bk-list"></div>
       <span id="bk-status" class="empty"></span>
     </div>
+  </div>
+</div>
+<div id="diagmodal" hidden>
+  <div id="diag-card">
+    <div id="diag-head">
+      <span id="diag-title">🩺 Журнал диагностики</span>
+      <span id="diag-tools">
+        <button id="diag-copy" class="exp-btn ghost">Скопировать</button>
+        <button id="diag-close">✕</button>
+      </span>
+    </div>
+    <div id="diag-body"><pre id="diag-pre">Загрузка...</pre></div>
   </div>
 </div>
 
@@ -1359,9 +1416,14 @@ send.onclick = () => {
   doSend();
 };
 
-const modelsel = document.getElementById('modelsel');
+const modelBtn = document.getElementById('model-btn');
+const modelMenu = document.getElementById('model-menu');
+const modelCur = document.getElementById('model-cur');
+const modelBox = document.getElementById('modelbox');
+let currentModel = '';
 function modelLabel(m) {
-  if (/^qwen3:30b/i.test(m)) return 'Умная (30b) — самая умная, но шустрая';
+  if (/^qwen3:30b-a3b/i.test(m)) return '🧠 Умная (30b MoE) — умная и шустрая';
+  if (/^qwen3:30b/i.test(m)) return '🧠 Умная (30b) — самая умная, тяжёлая';
   if (/^qwen3:14b/i.test(m)) return 'Продвинутая (14b) — умная';
   if (/^qwen3:8b/i.test(m)) return 'Лёгкая (8b) — быстрая';
   if (/^qwen2\.5:7b/i.test(m)) return 'Лёгкая (7b) — быстрая';
@@ -1369,32 +1431,45 @@ function modelLabel(m) {
   if (/^qwen2\.5:32b/i.test(m)) return 'Сложная (32b) — медленная';
   return m;
 }
-function fillModelSelect(models, current) {
-  modelsel.innerHTML = '';
-  for (const m of models) {
-    const o = document.createElement('option');
-    o.value = m;
-    o.textContent = modelLabel(m);
-    if (m === current) o.selected = true;
-    modelsel.appendChild(o);
-  }
-  if (current && models.includes(current)) modelsel.value = current;
+function setModelCurrent(m) {
+  currentModel = m || '';
+  modelCur.textContent = currentModel ? modelLabel(currentModel) : 'Модель не найдена';
 }
-modelsel.onchange = async () => {
-  if (busy) { checkHealth(); return; }
-  const htxt = document.getElementById('health-txt');
-  htxt.textContent = 'Переключаю модель...';
+function fillModelSelect(models, current) {
+  modelMenu.innerHTML = '';
+  for (const m of models) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = modelLabel(m);
+    b.title = m;
+    if (m === current) b.classList.add('sel');
+    b.onclick = () => { modelMenu.hidden = true; modelBox.classList.remove('open'); selectModel(m); };
+    modelMenu.appendChild(b);
+  }
+  setModelCurrent(current && models.includes(current) ? current : (models[0] || ''));
+}
+modelBtn.onclick = (e) => {
+  e.stopPropagation();
+  modelMenu.hidden = !modelMenu.hidden;
+  modelBox.classList.toggle('open', !modelMenu.hidden);
+};
+document.addEventListener('click', (e) => {
+  if (!modelMenu.hidden && !modelBox.contains(e.target)) { modelMenu.hidden = true; modelBox.classList.remove('open'); }
+});
+async function selectModel(m) {
+  if (!m || busy) { setModelCurrent(currentModel); return; }
+  modelCur.textContent = 'Переключаю...';
   try {
     const r = await fetch('/api/model', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: modelsel.value })
+      body: JSON.stringify({ model: m })
     });
     const d = await r.json();
-    if (d.model) { modelsel.value = d.model; }
-    else { htxt.textContent = d.error || 'Не удалось переключить модель'; }
-  } catch (e) { htxt.textContent = 'Ошибка переключения модели'; }
+    if (d.model) { setModelCurrent(d.model); }
+    else { modelCur.textContent = d.error || 'Не удалось переключить модель'; }
+  } catch (e) { modelCur.textContent = 'Ошибка переключения модели'; }
   setTimeout(checkHealth, 400);
-};
+}
 
 async function checkHealth() {
   try {
@@ -1415,6 +1490,7 @@ async function checkHealth() {
       tx.textContent = d.hint;
     }
     if (d.models && d.models.length) fillModelSelect(d.models, d.model);
+    else if (d.model) setModelCurrent(d.model);
   } catch (e) { }
 }
 input.addEventListener('keydown', e => {
@@ -1594,6 +1670,29 @@ async function openBackups() {
   } catch (e) { list.innerHTML = '<span class="empty">Не удалось загрузить список бэкапов.</span>'; }
 }
 
+const diagModal = document.getElementById('diagmodal');
+const diagPre = document.getElementById('diag-pre');
+document.getElementById('diag-close').onclick = () => { diagModal.hidden = true; };
+diagModal.onclick = e => { if (e.target === diagModal) diagModal.hidden = true; };
+document.getElementById('diagbtn').onclick = async () => {
+  diagModal.hidden = false;
+  diagPre.textContent = 'Загружаю...';
+  try {
+    const r = await fetch('/api/diagnostics');
+    const d = await r.json();
+    const lines = d.lines || [];
+    diagPre.textContent = lines.length ? lines.join('\n') : 'Журнал пуст. Запусти запрос к агенту — этапы и ошибки появятся здесь.';
+  } catch (e) { diagPre.textContent = 'Не удалось загрузить журнал.'; }
+};
+document.getElementById('diag-copy').onclick = async () => {
+  const btn = document.getElementById('diag-copy');
+  try {
+    await navigator.clipboard.writeText(diagPre.textContent);
+    btn.textContent = 'Скопировано ✓';
+    setTimeout(() => { btn.textContent = 'Скопировать'; }, 1500);
+  } catch (e) { }
+};
+
 refreshFiles();
 checkHealth();
 if (chatId) { openChat(chatId); } else { startEmptyChat(); }
@@ -1693,6 +1792,17 @@ def _pack_changed(changed: list[str]) -> str | None:
 
 MAX_AGENT_TURNS = 30
 MAX_AGENT_SECONDS = 900
+HARD_AGENT_SECONDS = MAX_AGENT_SECONDS + 60
+DIAG_PATH = Path(__file__).resolve().parent / "diagnostics.log"
+
+
+def _diag(event: str, detail: str = "") -> None:
+    line = f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | {event}" + (f" | {detail}" if detail else "")
+    try:
+        with DIAG_PATH.open("a", encoding="utf-8", errors="replace") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
 
 STAGE_NAMES = {
     "list_workspace_files": "Смотрю файлы рабочей папки",
@@ -1887,6 +1997,7 @@ async def chat(request: Request) -> StreamingResponse:
     async def stream():
         nonlocal message
         queue: asyncio.Queue = asyncio.Queue()
+        _diag("REQUEST", f"режим={'вдумчивый' if thoughtful else 'быстрый'}" + (" | повтор" if regenerate else ""))
         try:
             async with _page_lock:
                 chat = chat_store.ensure_chat(requested_cid)
@@ -1910,6 +2021,7 @@ async def chat(request: Request) -> StreamingResponse:
                     yield json.dumps({"stage": stage}, ensure_ascii=False) + "\n"
                     _agent_sessions[cid] = await main.agent.start_session()
                     session = _agent_sessions[cid]
+                    _diag("SESSION", "новая сессия агента")
                 before = _snapshot()
                 files_now = [f["name"] for f in list_files()]
                 full_message = message
@@ -1978,16 +2090,26 @@ async def chat(request: Request) -> StreamingResponse:
 
                 async def watcher():
                     try:
-                        await task
+                        await asyncio.wait_for(asyncio.shield(task), timeout=HARD_AGENT_SECONDS)
+                    except (asyncio.TimeoutError, asyncio.CancelledError):
+                        if not task.done():
+                            task.cancel()
+                        _diag("WATCHDOG", f"нет итога за {HARD_AGENT_SECONDS} с — принудительная остановка")
                     finally:
                         queue.put_nowait(None)
 
                 watch = asyncio.create_task(watcher())
                 try:
+                    first_token = True
                     while True:
                         item = await queue.get()
                         if item is None:
                             break
+                        if "stage" in item:
+                            _diag("STAGE", (item["stage"] + " | " + item["detail"]) if item.get("detail") else item["stage"])
+                        elif "delta" in item and first_token:
+                            first_token = False
+                            _diag("FIRST_TOKEN", f"первый токен через {time.monotonic() - started_at:.0f} с")
                         yield json.dumps(item, ensure_ascii=False) + "\n"
                     state = None
                     try:
@@ -1995,6 +2117,12 @@ async def chat(request: Request) -> StreamingResponse:
                     except asyncio.CancelledError:
                         pass
                     timed_out = state is None
+                    if timed_out:
+                        _agent_sessions.pop(cid, None)
+                        _diag("TIMEOUT", "сессия пересоздаётся")
+                    elif state.__class__.__name__ == "Busy":
+                        _agent_sessions.pop(cid, None)
+                        _diag("BUSY", "сессия была занята, пересоздана")
                     if timed_out or state.__class__.__name__ == "Completed":
                         reply_text = (state.text if state is not None else partial_text[0]) or ""
                         if timed_out:
@@ -2065,6 +2193,7 @@ async def chat(request: Request) -> StreamingResponse:
                             except Exception:
                                 pass
                         chat_store.append_and_save(chat, "assistant", reply_text, changed)
+                        _diag("DONE", f"ответ {len(reply_text)} символов за {time.monotonic() - started_at:.0f} с")
                         yield json.dumps(
                             {
                                 "done": True,
@@ -2075,13 +2204,24 @@ async def chat(request: Request) -> StreamingResponse:
                             ensure_ascii=False,
                         ) + "\n"
                     else:
-                        yield json.dumps(
-                            {"error": f"Агент не завершил обработку: {state.__class__.__name__}"},
-                            ensure_ascii=False,
-                        ) + "\n"
+                        if state.__class__.__name__ == "Busy":
+                            yield json.dumps(
+                                {"error": "Прошлый запрос ещё не завершился, и сессия зависла. Я пересоздал сессию — отправь запрос ещё раз, теперь ответ придёт."},
+                                ensure_ascii=False,
+                            ) + "\n"
+                        else:
+                            yield json.dumps(
+                                {"error": f"Агент не завершил обработку: {state.__class__.__name__}"},
+                                ensure_ascii=False,
+                            ) + "\n"
                 finally:
                     watch.cancel()
+                    if not task.done():
+                        task.cancel()
+                        _agent_sessions.pop(cid, None)
+                        _diag("ABORT", "запрос прерван, сессия пересоздаётся")
         except Exception as exc:
+            _diag("ERROR", str(exc)[:300])
             yield json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
@@ -2198,6 +2338,14 @@ async def backups_restore(request: Request) -> JSONResponse:
 
 async def chats_list(request: Request) -> JSONResponse:
     return JSONResponse(chat_store.list_chats())
+
+
+async def diagnostics(request: Request) -> JSONResponse:
+    try:
+        lines = DIAG_PATH.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    return JSONResponse({"lines": lines[-300:]})
 
 
 async def chat_by_id(request: Request) -> JSONResponse:
@@ -2344,6 +2492,7 @@ app = Starlette(
         Route("/api/files", files),
         Route("/api/chats", chats_list),
         Route("/api/chats/{cid}", chat_by_id, methods=["GET", "DELETE"]),
+        Route("/api/diagnostics", diagnostics),
         Route("/api/backups", backups_list),
         Route("/api/backups/restore", backups_restore, methods=["POST"]),
         Route("/api/preview/{name:path}", preview),
