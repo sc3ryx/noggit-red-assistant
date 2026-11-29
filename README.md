@@ -14,7 +14,32 @@ Mistral Agents SDK agent - expert on the **Noggit Red** map editor (World of War
 - Agent tools:
   - `get_hotkey(topic)` - Noggit Red hotkeys: `camera`, `sculpting`, `texturing`, `objects`, `general`;
   - `tile_from_world_coords(x, y)` - WoW world coordinates -> ADT tile and chunk;
-  - `tiles_in_bbox(min_x, max_x, min_y, max_y)` - ADT tiles covering an area.
+  - `tiles_in_bbox(min_x, max_x, min_y, max_y)` - ADT tiles covering an area;
+  - `search_knowledge` - search the built-in knowledge base (`knowledge/` folder):
+    Noggit Red guide, error/fix catalog, 9.2.7 & modern-client conversion, ADT format;
+  - `adt_info` / `adt_check` - inspect a WotLK 3.3.5 ADT tile: textures, height range,
+    all M2/WMO placements; check for common client-crash causes;
+  - `adt_adjust_terrain` - real terrain editing: raise/lower (shift), dome, bowl,
+    flatten - by area, per chunk or the whole tile; result saved as a new `_edited.adt`;
+  - `adt_edit_doodads` / `adt_edit_wmos` - move/rotate/scale existing M2 and WMO
+    placements by unique_id (also saved as a new file; the original is never touched).
+
+The agent can directly edit attached map tiles (terrain height and object placement/
+rotation/scale in WotLK 3.3.5 ADTs) and send the edited files back in the chat.
+Adding/deleting objects, texture painting and water remain Noggit work - the agent gives
+exact step-by-step instructions for those instead.
+
+## Smarter model (optional)
+
+The default `qwen2.5:7b-instruct` runs on modest hardware. If your PC has RAM/VRAM to
+spare, a bigger model understands map-editing requests noticeably better:
+
+```
+ollama pull qwen2.5:14b-instruct     # ~9 GB, good
+ollama pull qwen2.5:32b-instruct     # ~20 GB, best, needs strong hardware
+```
+
+then set in `.env`: `NOGGIT_MODEL=qwen2.5:14b-instruct` (keep Ollama running).
 
 ## Quick start (double-click)
 

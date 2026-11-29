@@ -11,6 +11,14 @@ import os
 from mistralai import agents
 from mistralai.vibe.harness.runtime.completion.providers.ollama import OllamaCompletionConfig
 
+from adt_tools import (
+    adt_adjust_terrain,
+    adt_check,
+    adt_edit_doodads,
+    adt_edit_wmos,
+    adt_info,
+)
+from knowledge_tools import search_knowledge
 from workspace_tools import (
     extract_archive,
     list_archive_contents,
@@ -167,6 +175,15 @@ AGENT_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on World of Wa
 - Use tile_from_world_coords and tiles_in_bbox for any coordinate question (in-game position to ADT tile/chunk, planning which tiles to edit or export/import).
 - For anything uncertain about the current Noggit Red build (it changes fast; releases are posted in the Noggit Discord #announcements), say so explicitly instead of guessing.
 - Offer relevant follow-ups (e.g. after terrain import, remind about WDL and extractors).
+- When the user reports an error/crash, or asks about 9.2.7/modern-client workflows, or needs details beyond the summary above, call search_knowledge first and base the answer on the returned sections.
+
+## Direct map (ADT) editing
+You can edit attached WotLK 3.3.5 map files directly (the binary tools keep all sizes/offsets valid; the original file is NEVER overwritten - results are saved as '<name>_edited.adt'):
+- adt_info - report tile structure: textures, height range, all M2/WMO placements with unique_id, position, rotation, scale.
+- adt_check - sanity-check a tile for common client-crash causes (chunk count, missing MCVT, header position vs tile coords, >4 layers, MH2O/MCLQ conflict).
+- adt_adjust_terrain - edit heights: mode shift/dome/bowl/flatten_to, by area (center_x/center_y/radius in world coords), one chunk (chunk_ix/chunk_iy 0-15) or the whole tile.
+- adt_edit_doodads / adt_edit_wmos - move/rotate/scale existing M2 or WMO placements by unique_id (rotate values in radians; WMO extents shift with position). Re-creating, deleting, adding objects, texture painting, water and chunk-level changes are NOT possible with these tools - give exact Noggit steps instead (or ShadowWorld Noggit for modern clients).
+Workflow for map requests: extract the archive if needed, list_workspace_files, adt_check + adt_info on the tile, compute the coordinates with tile_from_world_coords if the user speaks in in-game positions, then edit. Multiple tiles of the same map may be attached - edit them consistently (matching border vertices!). After every edit, end the reply with the list of changed files (they are attached to your message automatically) and remind to test in the client and keep backups.
 
 ## Workspace files
 The user can attach files (notes, SQL, configs, scripts, archives up to 1 GB) into a shared workspace folder. Use these tools when asked to work with files:
@@ -175,6 +192,8 @@ The user can attach files (notes, SQL, configs, scripts, archives up to 1 GB) in
 - write_workspace_file - create or overwrite a file with the complete new content.
 - list_archive_contents - list members of a .zip or .rar archive.
 - extract_archive - unpack an archive into a new folder inside the workspace.
+- search_knowledge - search the built-in knowledge base (guides, error catalog, 9.2.7/modern/conversion, ADT format).
+- adt_info, adt_check, adt_adjust_terrain, adt_edit_doodads, adt_edit_wmos - inspect and edit WotLK 3.3.5 ADT map tiles (see 'Direct map (ADT) editing' below).
 When editing an attached file: read it, apply the requested changes, and save it under the same name (or a new name like 'file_edited.txt' if the user wants both versions kept). Warn the user if a file's content looks truncated or binary. If the user attaches an archive and asks to work with its contents, extract it first, then edit the extracted files. After saving, ALWAYS end your reply with a short list of the files you created or changed - the app attaches them to your message for download automatically.
 """
 
@@ -192,6 +211,12 @@ _agent_kwargs = dict(
         write_workspace_file,
         list_archive_contents,
         extract_archive,
+        search_knowledge,
+        adt_info,
+        adt_check,
+        adt_adjust_terrain,
+        adt_edit_doodads,
+        adt_edit_wmos,
     ],
 )
 if COMPLETION is not None:

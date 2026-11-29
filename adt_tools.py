@@ -1,0 +1,467 @@
+"""Binary ADT (WotLK 3.3.5 unsplit) inspection and editing tools.
+
+All edits only modify float/int fields in place (chunk sizes never change), so every
+offset in the file stays valid. Output is always written to a new file - the original
+is never overwritten. Only 3.3.5 unsplit ADTs are supported (the format Noggit Red
+saves); modern split ADTs (root/_tex/_obj) are rejected with a clear error.
+"""
+
+import struct
+from pathlib import Path
+
+from mistralai import agents
+
+from workspace_tools import WORKSPACE_DIR, resolve_in_workspace
+
+TILE_SIZE = 533.33333
+
+
+def _chunks(data: bytes):
+    offset = 0
+    while offset + 8 <= len(data):
+        magic = data[offset:offset + 4][::-1]
+        try:
+            name = magic.decode("ascii")
+        except UnicodeDecodeError:
+            return
+        size = struct.unpack_from("<I", data, offset + 4)[0]
+        if offset + 8 + size > len(data):
+            return
+        yield name, offset, size
+        if size == 0:
+            return
+        offset += 8 + size
+
+
+def _load_adt(path: Path) -> bytes:
+    data = path.read_bytes()
+    names = [name for name, _, _ in _chunks(data)]
+    if "MVER" not in names:
+        raise agents.ToolError(
+            f"'{path.name}' is not an ADT file (no MVER chunk)."
+        )
+    if "MCIN" not in names or "MCNK" not in names:
+        raise agents.ToolError(
+            f"'{path.name}' looks like a modern split ADT part; terrain editing tools "
+            "support only WotLK 3.3.5 unsplit ADTs (saved by Noggit Red)."
+        )
+    return data
+
+
+def _mcnks(data: bytes):
+    """Yield absolute MCNK offsets via MCIN - MCNK's own size field is often 0 in 3.3.5."""
+    for name, offset, size in _chunks(data):
+        if name == "MCIN":
+            for i in range(size // 16):
+                entry_offset = struct.unpack_from("<I", data, offset + 8 + i * 16)[0]
+                if entry_offset and entry_offset + 8 <= len(data):
+                    yield entry_offset
+            return
+    raise agents.ToolError("ADT has no MCIN chunk; not a WotLK 3.3.5 unsplit ADT.")
+
+
+_MCNK_SUBCHUNKS = {"MCVT", "MCNR", "MCLY", "MCRF", "MCAL", "MCSH", "MCSE", "MCLQ", "MTFX"}
+
+
+def _subchunks(data: bytes, mcnk_off: int):
+    header_start = mcnk_off + 8
+    offset = header_start + 0x80
+    while offset + 8 <= len(data):
+        magic = data[offset:offset + 4][::-1]
+        try:
+            name = magic.decode("ascii")
+        except UnicodeDecodeError:
+            return
+        if name not in _MCNK_SUBCHUNKS:
+            return
+        size = struct.unpack_from("<I", data, offset + 4)[0]
+        if offset + 8 + size > len(data):
+            return
+        yield name, offset, size
+        offset += 8 + size
+
+
+def _find_subchunk(data: bytes, mcnk_off: int, wanted: str):
+    for name, offset, size in _subchunks(data, mcnk_off):
+        if name == wanted:
+            return offset, size
+    return None, 0
+
+
+def _resolve(path: str) -> Path:
+    target = resolve_in_workspace(path)
+    if not target.is_file():
+        raise agents.ToolError(f"File '{path}' not found in the workspace.")
+    return target
+
+
+def _edited_path(target: Path, out: str | None) -> Path:
+    if out:
+        result = resolve_in_workspace(out)
+        if result.exists():
+            raise agents.ToolError(f"Output file '{out}' already exists; pick another name.")
+        result.parent.mkdir(parents=True, exist_ok=True)
+        return result
+    result = target.with_name(target.stem + "_edited" + target.suffix)
+    if result.exists():
+        raise agents.ToolError(
+            f"Output file '{result.name}' already exists; pass a different 'out' name."
+        )
+    return result
+
+
+@agents.tool(model_access="direct")
+async def adt_info(path: str) -> dict[str, object]:
+    """Report the structure of a WotLK 3.3.5 ADT map tile: textures, terrain height range,
+    and M2/WMO object placements. Use it before any edit and to inspect attached maps."""
+    target = _resolve(path)
+    data = _load_adt(target)
+
+    textures: list[str] = []
+    m2_objects: list[dict[str, object]] = []
+    wmo_objects: list[dict[str, object]] = []
+    height_min = None
+    height_max = None
+    mcnk_count = 0
+    no_height_chunks = 0
+
+    for name, offset, size in _chunks(data):
+        payload = data[offset + 8:offset + 8 + size]
+        if name == "MTEX":
+            textures = [s.decode("utf-8", "replace") for s in payload.split(b"\x00") if s]
+        elif name == "MDDF" and len(payload) % 36 == 0:
+            for i in range(len(payload) // 36):
+                entry = payload[i * 36:(i + 1) * 36]
+                name_id, unique_id = struct.unpack_from("<II", entry, 0)
+                pos = struct.unpack_from("<fff", entry, 8)
+                rot = struct.unpack_from("<fff", entry, 20)
+                scale, flags = struct.unpack_from("<HH", entry, 32)
+                m2_objects.append({
+                    "index": i, "name_id": name_id, "unique_id": unique_id,
+                    "position": [round(v, 2) for v in pos],
+                    "rotation": [round(v, 4) for v in rot],
+                    "scale": scale / 1024.0, "flags": flags,
+                })
+        elif name == "MODF" and len(payload) % 64 == 0:
+            for i in range(len(payload) // 64):
+                entry = payload[i * 64:(i + 1) * 64]
+                name_id, unique_id = struct.unpack_from("<II", entry, 0)
+                pos = struct.unpack_from("<fff", entry, 8)
+                rot = struct.unpack_from("<fff", entry, 20)
+                wmo_objects.append({
+                    "index": i, "name_id": name_id, "unique_id": unique_id,
+                    "position": [round(v, 2) for v in pos],
+                    "rotation": [round(v, 4) for v in rot],
+                })
+        elif name == "MCNK":
+            pass
+
+    for mcnk_off in _mcnks(data):
+        mcnk_count += 1
+        for sub_name, sub_off, _sub_size in _subchunks(data, mcnk_off):
+            if sub_name == "MCVT":
+                heights = struct.unpack_from("<145f", data, sub_off + 8)
+                chunk_min = min(heights)
+                chunk_max = max(heights)
+                if height_min is None or chunk_min < height_min:
+                    height_min = chunk_min
+                if height_max is None or chunk_max > height_max:
+                    height_max = chunk_max
+                break
+        else:
+            no_height_chunks += 1
+
+    return {
+        "file": target.relative_to(WORKSPACE_DIR).as_posix(),
+        "size_bytes": len(data),
+        "format": "WotLK 3.3.5 unsplit ADT",
+        "chunks_mcnk": mcnk_count,
+        "chunks_without_height_data": no_height_chunks,
+        "textures": textures,
+        "m2_doodad_placements": m2_objects[:200],
+        "wmo_placements": wmo_objects[:200],
+        "m2_placements_total": len(m2_objects),
+        "wmo_placements_total": len(wmo_objects),
+        "terrain_height_range": (
+            None if height_min is None else [round(height_min, 2), round(height_max, 2)]
+        ),
+    }
+
+
+@agents.tool(model_access="direct")
+async def adt_check(path: str) -> dict[str, object]:
+    """Sanity-check a WotLK 3.3.5 ADT for common corruption that crashes the client:
+    chunk count, missing height data, header position vs tile coordinates, layer counts,
+    water type flags. Run it on any ADT that crashes Noggit or the game."""
+    target = _resolve(path)
+    data = _load_adt(target)
+
+    warnings: list[str] = []
+    mcnk_count = 0
+    water_chunks_mh2o = 0
+    water_chunks_mclq = 0
+
+    tile_match = None
+    stem = target.stem
+    parts = stem.rsplit("_", 2)
+    if len(parts) == 3 and parts[1].lstrip("-").isdigit() and parts[2].lstrip("-").isdigit():
+        tile_match = (int(parts[1]), int(parts[2]))
+
+    mcnk_offsets = list(_mcnks(data))
+    for mcnk_off in mcnk_offsets:
+        mcnk_count += 1
+        flags, index_x, index_y, n_layers = struct.unpack_from("<IIII", data, mcnk_off + 8)
+        pos_x, pos_y, pos_z = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+        del pos_y, pos_z
+        cvt_off, _ = _find_subchunk(data, mcnk_off, "MCVT")
+        if cvt_off is None:
+            warnings.append(f"chunk [{index_x},{index_y}]: no MCVT height data")
+        if n_layers > 4:
+            warnings.append(f"chunk [{index_x},{index_y}]: {n_layers} texture layers (3.3.5 supports max 4)")
+        if flags & 0x4:
+            water_chunks_mclq += 1
+        if tile_match is not None and abs(pos_x - (32 - tile_match[1]) * TILE_SIZE) > TILE_SIZE:
+            warnings.append(
+                f"chunk [{index_x},{index_y}]: header position X={pos_x:.1f} does not match "
+                f"tile {tile_match[0]}_{tile_match[1]} coordinates (client crash risk)"
+            )
+
+    if mcnk_count != 256:
+        warnings.append(f"expected 256 MCNK chunks, found {mcnk_count}")
+    if water_chunks_mclq and "MH2O" in [n for n, _, _ in _chunks(data)]:
+        warnings.append(
+            "both MH2O and MCLQ water present; MCLQ flag mismatch can crash the client"
+        )
+
+    return {
+        "file": target.relative_to(WORKSPACE_DIR).as_posix(),
+        "chunks_mcnk": mcnk_count,
+        "water_mclq_flagged_chunks": water_chunks_mclq,
+        "warnings": warnings if warnings else ["no problems detected"],
+    }
+
+
+def _edit_mcnk_heights(
+    data: bytearray,
+    mcnk_off: int,
+    transform,
+) -> int:
+    cvt_off, _ = _find_subchunk(data, mcnk_off, "MCVT")
+    if cvt_off is None:
+        return 0
+    pos_x, pos_y, _pos_z = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+    changed = 0
+    for i in range(145):
+        value_off = cvt_off + 8 + i * 4
+        (value,) = struct.unpack_from("<f", data, value_off)
+        new_value = transform(value, pos_x, pos_y)
+        if new_value != value:
+            struct.pack_into("<f", data, value_off, new_value)
+            changed += 1
+    return changed
+
+
+@agents.tool(model_access="direct")
+async def adt_adjust_terrain(
+    path: str,
+    mode: str,
+    amount: float,
+    center_x: float | None = None,
+    center_y: float | None = None,
+    radius: float | None = None,
+    chunk_ix: int | None = None,
+    chunk_iy: int | None = None,
+    out: str | None = None,
+) -> str:
+    """Edit the terrain heights of a WotLK 3.3.5 ADT and save the result to a NEW file.
+
+    mode: "shift" (raise/lower everything by `amount` world units; amount<0 lowers),
+    "dome" (raise toward center, max `amount` at center fading to 0 at `radius`),
+    "bowl" (lower toward center), "flatten_to" (set heights to absolute Z=`amount`).
+    Scope: pass center_x/center_y + radius (world coords) for an area, or chunk_ix/chunk_iy
+    (0-15) for one chunk, or neither for the whole tile.
+    ALWAYS writes <name>_edited.adt (or `out`); never overwrites the original.
+    Verify with adt_check and test in the client. Terrain edits change heights of all
+    145 vertices of affected chunks.
+    """
+    target = _resolve(path)
+    data = bytearray(_load_adt(target))
+    mode = mode.strip().lower()
+
+    def in_scope(pos_x: float, pos_y: float) -> bool:
+        if center_x is not None and radius is not None and center_y is not None:
+            dist = ((pos_x - center_x) ** 2 + (pos_y - center_y) ** 2) ** 0.5
+            return dist <= radius
+        if chunk_ix is not None and chunk_iy is not None:
+            return True
+        return center_x is None and chunk_ix is None
+
+    def transform(value: float, pos_x: float, pos_y: float) -> float:
+        if mode == "shift":
+            return value + amount
+        if mode == "flatten_to":
+            return amount
+        if mode in ("dome", "bowl"):
+            if center_x is None or center_y is None or radius is None or radius <= 0:
+                raise agents.ToolError("modes 'dome'/'bowl' need center_x, center_y and radius")
+            dist = ((pos_x - center_x) ** 2 + (pos_y - center_y) ** 2) ** 0.5
+            factor = max(0.0, 1.0 - dist / radius)
+            return value + amount * factor if mode == "dome" else value - amount * factor
+        raise agents.ToolError(
+            f"unknown mode '{mode}'; use shift, dome, bowl or flatten_to"
+        )
+
+    changed_chunks = 0
+    changed_vertices = 0
+    for mcnk_off in _mcnks(data):
+        if chunk_ix is not None and chunk_iy is not None:
+            chunk_index_x, chunk_index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+            if chunk_index_x != chunk_ix or chunk_index_y != chunk_iy:
+                continue
+        pos_x, pos_y, _ = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+        if not in_scope(pos_x, pos_y):
+            continue
+        changed = _edit_mcnk_heights(data, mcnk_off, transform)
+        if changed:
+            changed_chunks += 1
+            changed_vertices += changed
+
+    if changed_vertices == 0:
+        raise agents.ToolError("nothing changed: no matching chunks with height data in scope")
+    result = _edited_path(target, out)
+    result.write_bytes(bytes(data))
+    return (
+        f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
+        f"({changed_chunks} chunks, {changed_vertices} vertices updated). "
+        "The original file was not modified. Verify with adt_check and test in the client."
+    )
+
+
+def _edit_objects(
+    data: bytearray,
+    chunk_name: str,
+    entry_size: int,
+    unique_id: int,
+    delta_pos: tuple[float, float, float] | None,
+    delta_rot: tuple[float, float, float] | None,
+    new_scale: float | None,
+) -> tuple[int, float]:
+    found = 0
+    first_pos = None
+    for name, offset, size in _chunks(bytes(data)):
+        if name != chunk_name or len(bytes(data[offset + 8:offset + 8 + size])) % entry_size:
+            continue
+        payload_start = offset + 8
+        count = size // entry_size
+        for i in range(count):
+            base = payload_start + i * entry_size
+            entry_unique_id = struct.unpack_from("<I", data, base + 4)[0]
+            if entry_unique_id != unique_id:
+                continue
+            found += 1
+            if first_pos is None:
+                first_pos = struct.unpack_from("<fff", data, base + 8)
+            if delta_pos is not None:
+                x, y, z = struct.unpack_from("<fff", data, base + 8)
+                struct.pack_into(
+                    "<fff", data, base + 8, x + delta_pos[0], y + delta_pos[1], z + delta_pos[2]
+                )
+                if chunk_name == "MODF":
+                    for field_off in (0x20, 0x2C):
+                        bx, by, bz = struct.unpack_from("<fff", data, base + field_off)
+                        struct.pack_into(
+                            "<fff", data, base + field_off,
+                            bx + delta_pos[0], by + delta_pos[1], bz + delta_pos[2],
+                        )
+            if delta_rot is not None:
+                a, b, c = struct.unpack_from("<fff", data, base + 20)
+                struct.pack_into(
+                    "<fff", data, base + 20, a + delta_rot[0], b + delta_rot[1], c + delta_rot[2]
+                )
+            if new_scale is not None and chunk_name == "MDDF":
+                scale_raw = int(round(new_scale * 1024))
+                if not 0 < scale_raw < 0x10000:
+                    raise agents.ToolError("scale must be within (0, 64)")
+                struct.pack_into("<H", data, base + 32, scale_raw)
+    if found == 0:
+        raise agents.ToolError(
+            f"no {'M2 doodad' if chunk_name == 'MDDF' else 'WMO'} placement with unique_id="
+            f"{unique_id}; run adt_info to list placements"
+        )
+    return found, first_pos[0] if first_pos else 0.0
+
+@agents.tool(model_access="direct")
+async def adt_edit_doodads(
+    path: str,
+    unique_id: int,
+    move_x: float = 0.0,
+    move_y: float = 0.0,
+    move_z: float = 0.0,
+    rotate_x: float = 0.0,
+    rotate_y: float = 0.0,
+    rotate_z: float = 0.0,
+    scale: float | None = None,
+    out: str | None = None,
+) -> str:
+    """Move/rotate/scale an existing M2 doodad placement in a WotLK 3.3.5 ADT by its
+    unique_id (find ids with adt_info); rotations in radians, scale 1.0 = normal.
+    Saves to a NEW file, never overwrites the original."""
+    target = _resolve(path)
+    data = bytearray(_load_adt(target))
+    found, _ = _edit_objects(
+        data, "MDDF", 36, unique_id,
+        (move_x, move_y, move_z) if (move_x or move_y or move_z) else None,
+        (rotate_x, rotate_y, rotate_z) if (rotate_x or rotate_y or rotate_z) else None,
+        scale,
+    )
+    result = _edited_path(target, out)
+    result.write_bytes(bytes(data))
+    what = []
+    if move_x or move_y or move_z:
+        what.append(f"moved by ({move_x}, {move_y}, {move_z})")
+    if rotate_x or rotate_y or rotate_z:
+        what.append(f"rotated by ({rotate_x}, {rotate_y}, {rotate_z}) rad")
+    if scale is not None:
+        what.append(f"scaled to {scale}")
+    return (
+        f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}': {found} M2 doodad "
+        f"placement(s) with unique_id={unique_id} " + "; ".join(what) + ". "
+        "The original file was not modified. Verify in the client."
+    )
+
+
+@agents.tool(model_access="direct")
+async def adt_edit_wmos(
+    path: str,
+    unique_id: int,
+    move_x: float = 0.0,
+    move_y: float = 0.0,
+    move_z: float = 0.0,
+    rotate_x: float = 0.0,
+    rotate_y: float = 0.0,
+    rotate_z: float = 0.0,
+    out: str | None = None,
+) -> str:
+    """Move/rotate an existing WMO placement in a WotLK 3.3.5 ADT by its unique_id
+    (find ids with adt_info); rotations in radians. Saves to a NEW file, never
+    overwrites the original."""
+    target = _resolve(path)
+    data = bytearray(_load_adt(target))
+    found, _ = _edit_objects(
+        data, "MODF", 64, unique_id,
+        (move_x, move_y, move_z) if (move_x or move_y or move_z) else None,
+        (rotate_x, rotate_y, rotate_z) if (rotate_x or rotate_y or rotate_z) else None,
+        None,
+    )
+    result = _edited_path(target, out)
+    result.write_bytes(bytes(data))
+    what = []
+    if move_x or move_y or move_z:
+        what.append(f"moved by ({move_x}, {move_y}, {move_z})")
+    if rotate_x or rotate_y or rotate_z:
+        what.append(f"rotated by ({rotate_x}, {rotate_y}, {rotate_z}) rad")
+    return (
+        f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}': {found} WMO "
+        f"placement(s) with unique_id={unique_id} " + "; ".join(what) + ". "
+        "The original file was not modified. Verify in the client."
+    )
