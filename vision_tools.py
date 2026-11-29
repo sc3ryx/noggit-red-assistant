@@ -58,13 +58,13 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
     (see the error hint if it is not installed)."""
     target = resolve_in_workspace(image)
     if not target.is_file():
-        raise agents.ToolError(f"File '{image}' not found in the workspace.")
+        raise agents.ToolError(f"Файл '{image}' не найден в рабочей папке.")
     if target.suffix.lower() not in IMAGE_SUFFIXES:
         raise agents.ToolError(
-            f"'{target.name}' is not an image (supported: png, jpg, webp, bmp, gif)."
+            f"'{target.name}' — не изображение (поддерживаются: png, jpg, webp, bmp, gif)."
         )
     if target.stat().st_size > MAX_IMAGE_BYTES:
-        raise agents.ToolError("Image is larger than 8 MB; save a smaller screenshot.")
+        raise agents.ToolError("Изображение больше 8 МБ — сохрани скриншот поменьше.")
 
     b64 = base64.b64encode(target.read_bytes()).decode("ascii")
     host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
@@ -88,20 +88,20 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
     except urllib.error.URLError as exc:
         reason = str(getattr(exc, "reason", exc))
         raise agents.ToolError(
-            f"Cannot reach the vision model at {host} ({reason}). "
-            "Make sure Ollama is running, then pull the vision model once: "
+            f"Не могу подключиться к модели зрения на {host} ({reason}). "
+            "Запусти Ollama и скачай модель зрения одной командой: "
             f"ollama pull {model}"
         ) from exc
     except TimeoutError:
         raise agents.ToolError(
-            "The vision model took too long to answer. Try a smaller screenshot "
-            "or a shorter question."
+            "Модель зрения отвечала слишком долго. "
+            "Попробуй скриншот поменьше или вопрос покороче."
         ) from None
 
     description = str(body.get("response", "")).strip()
     if not description:
         raise agents.ToolError(
-            f"The vision model '{model}' returned an empty answer; "
-            "try rephrasing the question."
+            f"Модель зрения '{model}' вернула пустой ответ — "
+            "попробуй переформулировать вопрос."
         )
     return {"image": target.name, "model": model, "description": description}

@@ -1663,6 +1663,25 @@ async def _run_leaked_tool(name: str, args: dict) -> str:
         return note
 
 
+def _mostly_latin(text: str) -> bool:
+    """True when a long reply drifted to English/Latin script with almost no Russian."""
+    if not text:
+        return False
+    cyr = len(re.findall(r"[а-яёА-ЯЁ]", text))
+    lat = len(re.findall(r"[a-zA-Z]", text))
+    return lat >= 40 and cyr < 15 and cyr < 0.2 * lat
+
+
+_LANG_NOTE = (
+    "(System note: your previous reply was written in English, but this app is "
+    "Russian-only - the user does not read English well. Rewrite the SAME answer "
+    "entirely in Russian: keep the meaning and structure, use **bold**, bullet "
+    "lists and a few emoji, address the user as ты in first person. "
+    "NEVER answer in English again, even if tool outputs or error messages are in "
+    "English - describe them in Russian. Output ONLY the rewritten Russian reply.)"
+)
+
+
 THOUGHTFUL_SUFFIX = (
     "\n\n(THOUGHTFUL MODE: before acting, analyze what the user actually wants, step by step. "
     "Restate your understanding of the goal in one short line first. If the request is "
@@ -1818,14 +1837,22 @@ async def chat(request: Request) -> StreamingResponse:
                                 "The app executed the tool for you. Tool result:\n"
                                 + result_note
                                 + "\n\nContinue the task from this result. Reply in Russian, in first "
-                                "person, address the user as \u0442\u044b. NEVER output tool calls as JSON "
+                                "person, address the user as ты. NEVER output tool calls as JSON "
                                 "text - call tools normally or write the final answer.)",
                                 on_event=on_event,
                             )
                             if follow.__class__.__name__ == "Completed":
                                 reply_text = follow.text or ""
-                            else:
-                                break
+                                continue
+                            break
+                        if _mostly_latin(reply_text):
+                            queue.put_nowait({
+                                "stage": "Перевожу ответ на русский",
+                                "detail": "",
+                            })
+                            follow = await session.run(_LANG_NOTE, on_event=on_event)
+                            if follow.__class__.__name__ == "Completed":
+                                reply_text = follow.text or ""
                         after = _snapshot()
                         changed = [n for n in after if before.get(n) != after[n]]
                         reply_text = reply_text + await _auto_check_changed(changed)
