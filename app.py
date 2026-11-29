@@ -140,7 +140,8 @@ PAGE = r"""<!DOCTYPE html>
   .reply-body { animation: fadeIn .35s ease both; }
   .user {
     align-self: flex-end;
-    margin-right: calc(max(24px, calc((100% - min(760px, 88%)) / 2)) + 56px);
+    margin-left: calc(max(24px, calc((100% - min(760px, 88%)) / 2)) + 56px);
+    margin-right: 0;
     background: var(--bg-panel-2);
     border: none;
     border-radius: 18px;
