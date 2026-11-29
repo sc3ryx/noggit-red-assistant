@@ -30,62 +30,237 @@ PAGE = """<!DOCTYPE html>
 <meta charset="utf-8">
 <title>Noggit Red Assistant</title>
 <style>
+  :root {
+    --bg: #1b1b1f;
+    --bg-panel: #202024;
+    --bg-panel-2: #26262b;
+    --bg-hover: #2c2c32;
+    --border: #303036;
+    --border-soft: #2a2a30;
+    --text: #f2f1ef;
+    --text-dim: #9a99a2;
+    --text-faint: #6d6c75;
+    --accent: #fa5b0f;
+    --accent-soft: #ff8205;
+    --error: #ff8a80;
+    --radius: 16px;
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #000; color: #fff; height: 100vh; display: flex; flex-direction: column; }
-  header { padding: 10px 18px; background: #0a0a0a; border-bottom: 1px solid #222; display: flex; align-items: center; gap: 10px; }
-  header h1 { font-size: 15px; margin: 0; font-weight: 600; color: #fff; }
-  header .status { font-size: 12px; color: #888; margin-left: auto; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #38383f; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #45454d; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  header {
+    padding: 14px 22px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-soft);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    animation: fadeDown .4s ease both;
+  }
+  .logo {
+    width: 34px; height: 34px;
+    border-radius: 11px;
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-soft) 100%);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 15px; color: #fff;
+    box-shadow: 0 4px 14px rgba(250, 91, 15, .35);
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .01em; }
+  header .status { font-size: 12.5px; color: var(--text-dim); margin-left: auto; transition: opacity .3s; }
+
   main { flex: 1; display: flex; min-height: 0; }
   #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  #messages { flex: 1; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
-  .msg { max-width: 78%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; word-break: break-word; line-height: 1.45; font-size: 14px; }
-  .user { align-self: flex-end; background: #1c1c1c; border: 1px solid #333; color: #fff; }
-  .bot { align-self: flex-start; background: #111; border: 1px solid #222; color: #fff; }
-  .bot.error { border-color: #5a1f1f; color: #ff9a9a; }
-  .atts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .att { font-size: 12px; background: #000; border: 1px solid #444; color: #fff; padding: 4px 10px; border-radius: 16px; text-decoration: none; }
-  .att:hover { border-color: #888; }
-  #bar { border-top: 1px solid #222; padding: 12px 18px; background: #0a0a0a; }
+  #messages { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+  .msg {
+    max-width: 76%;
+    padding: 12px 16px;
+    border-radius: var(--radius);
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.5;
+    font-size: 14px;
+    animation: fadeUp .3s ease both;
+  }
+  .user {
+    align-self: flex-end;
+    background: linear-gradient(135deg, #fa5b0f 0%, #ff8205 100%);
+    color: #fff;
+    border-bottom-right-radius: 6px;
+    box-shadow: 0 3px 12px rgba(250, 91, 15, .25);
+  }
+  .bot {
+    align-self: flex-start;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-soft);
+    border-bottom-left-radius: 6px;
+  }
+  .bot.error { border-color: #5a2620; color: var(--error); }
+  .atts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .att {
+    font-size: 12.5px;
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--bg-panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 6px 13px;
+    border-radius: 20px;
+    text-decoration: none;
+    transition: all .18s ease;
+  }
+  .att::before { content: "\u2193"; color: var(--accent-soft); font-weight: 700; }
+  .att:hover { border-color: var(--accent); background: var(--bg-hover); transform: translateY(-1px); }
+
+  .typing { display: inline-flex; gap: 4px; align-items: center; padding: 4px 0; }
+  .typing span {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--text-faint);
+    animation: blink 1.2s infinite ease-in-out;
+  }
+  .typing span:nth-child(2) { animation-delay: .2s; }
+  .typing span:nth-child(3) { animation-delay: .4s; }
+
+  #bar {
+    border-top: 1px solid var(--border-soft);
+    padding: 14px 22px 18px;
+    background: var(--bg-panel);
+    animation: fadeUp .4s ease both;
+  }
   #chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; min-height: 4px; }
-  .chip { font-size: 12px; background: #161616; border: 1px solid #333; padding: 3px 9px; border-radius: 20px; color: #ccc; }
+  .chip {
+    font-size: 12px;
+    background: var(--bg-panel-2);
+    border: 1px solid var(--border);
+    padding: 4px 11px;
+    border-radius: 20px;
+    color: var(--text-dim);
+    animation: fadeUp .25s ease both;
+  }
   #row { display: flex; gap: 10px; align-items: flex-end; }
-  #input { flex: 1; resize: none; background: #000; color: #fff; border: 1px solid #333; border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 14px; max-height: 130px; }
-  #input:focus { outline: none; border-color: #777; }
-  #input::placeholder { color: #666; }
-  button { background: #fff; color: #000; border: none; border-radius: 10px; padding: 10px 18px; font: inherit; font-size: 14px; cursor: pointer; font-weight: 600; }
-  button:disabled { opacity: .4; cursor: default; }
-  #attach { background: #111; color: #fff; border: 1px solid #333; font-weight: 400; }
-  #sidebar { width: 250px; border-left: 1px solid #222; background: #0a0a0a; overflow-y: auto; padding: 14px; }
-  #sidebar h2 { font-size: 13px; margin: 0 0 10px; color: #888; text-transform: uppercase; letter-spacing: .06em; }
-  #files { display: flex; flex-direction: column; gap: 6px; }
-  .file { display: flex; align-items: center; gap: 8px; background: #111; border: 1px solid #222; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
-  .file a { color: #fff; text-decoration: underline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-  .file .size { color: #777; font-size: 11px; }
-  .empty { color: #666; font-size: 12px; }
+  #input {
+    flex: 1;
+    resize: none;
+    background: var(--bg-panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px 16px;
+    font: inherit;
+    font-size: 14px;
+    max-height: 140px;
+    transition: border-color .2s ease, box-shadow .2s ease;
+  }
+  #input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(250, 91, 15, .15); }
+  #input::placeholder { color: var(--text-faint); }
+  button {
+    border: none;
+    border-radius: 14px;
+    padding: 12px 20px;
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+    font-weight: 600;
+    transition: all .18s ease;
+  }
+  button:disabled { opacity: .45; cursor: default; transform: none !important; }
+  #send {
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-soft) 100%);
+    color: #fff;
+    box-shadow: 0 3px 12px rgba(250, 91, 15, .25);
+  }
+  #send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 5px 16px rgba(250, 91, 15, .4); }
+  #send:active:not(:disabled) { transform: translateY(0); }
+  #attach { background: var(--bg-panel-2); color: var(--text); border: 1px solid var(--border); font-weight: 500; }
+  #attach:hover { background: var(--bg-hover); border-color: #3d3d44; }
+
+  #sidebar {
+    width: 260px;
+    border-left: 1px solid var(--border-soft);
+    background: var(--bg-panel);
+    overflow-y: auto;
+    padding: 18px 16px;
+    animation: fadeRight .4s ease both;
+  }
+  #sidebar h2 {
+    font-size: 12px;
+    margin: 0 0 12px;
+    color: var(--text-faint);
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    font-weight: 600;
+  }
+  #files { display: flex; flex-direction: column; gap: 8px; }
+  .file {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--bg-panel-2);
+    border: 1px solid var(--border-soft);
+    border-radius: 12px;
+    padding: 9px 12px;
+    font-size: 13px;
+    transition: all .18s ease;
+    animation: fadeUp .3s ease both;
+  }
+  .file:hover { background: var(--bg-hover); border-color: var(--border); }
+  .file a {
+    color: var(--text);
+    text-decoration: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+  }
+  .file a:hover { color: var(--accent-soft); }
+  .file .size { color: var(--text-faint); font-size: 11px; }
+  .empty { color: var(--text-faint); font-size: 12.5px; }
+
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @keyframes fadeDown { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+  @keyframes fadeRight { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: none; } }
+  @keyframes blink { 0%, 70%, 100% { opacity: .25; } 35% { opacity: 1; } }
+
+  @media (max-width: 860px) { #sidebar { display: none; } }
 </style>
 </head>
 <body>
-<header><h1>Noggit Red Assistant</h1><span class="status" id="status"></span></header>
+<header>
+  <div class="logo">N</div>
+  <h1>Noggit Red Ассистент</h1>
+  <span class="status" id="status"></span>
+</header>
 <main>
   <section id="chat">
     <div id="messages"></div>
     <div id="bar">
       <div id="chips"></div>
       <div id="row">
-        <button id="attach" title="Attach files">+ Files</button>
+        <button id="attach" title="Прикрепить файлы">+ Файлы</button>
         <input type="file" id="fileinput" multiple hidden>
-        <textarea id="input" rows="1" placeholder="Ask about Noggit Red... (Enter - send, Shift+Enter - new line)"></textarea>
-        <button id="send">Send</button>
+        <textarea id="input" rows="1" placeholder="Спросите о Noggit Red... (Enter — отправить, Shift+Enter — новая строка)"></textarea>
+        <button id="send">Отправить</button>
       </div>
     </div>
   </section>
   <aside id="sidebar">
-    <h2>Files</h2>
-    <div id="files"><span class="empty">No files yet.</span></div>
+    <h2>Файлы рабочей папки</h2>
+    <div id="files"></div>
   </aside>
 </main>
+
 <script>
-const messages = document.getElementById('messages');
+const messagesEl = document.getElementById('messages');
 const input = document.getElementById('input');
 const send = document.getElementById('send');
 const attach = document.getElementById('attach');
@@ -98,9 +273,10 @@ let pending = [];
 function addMsg(text, cls) {
   const div = document.createElement('div');
   div.className = 'msg ' + cls;
-  div.textContent = text;
-  messages.appendChild(div);
-  messages.scrollTop = messages.scrollHeight;
+  if (cls === 'bot' && text.includes('<span')) { div.innerHTML = text; }
+  else { div.textContent = text; }
+  messagesEl.appendChild(div);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
   return div;
 }
 
@@ -124,7 +300,7 @@ async function refreshFiles() {
   const files = await r.json();
   filesEl.innerHTML = '';
   if (!files.length) {
-    filesEl.innerHTML = '<span class="empty">No files yet.</span>';
+    filesEl.innerHTML = '<span class="empty">Файлов пока нет.</span>';
     return;
   }
   for (const f of files) {
@@ -136,7 +312,7 @@ async function refreshFiles() {
     a.download = f.name;
     const s = document.createElement('span');
     s.className = 'size';
-    s.textContent = f.size_bytes + ' B';
+    s.textContent = f.size_bytes + ' Б';
     d.appendChild(a);
     d.appendChild(s);
     filesEl.appendChild(d);
@@ -145,13 +321,13 @@ async function refreshFiles() {
 
 attach.onclick = () => fileinput.click();
 fileinput.onchange = async () => {
-  status.textContent = 'uploading...';
+  status.textContent = 'Загрузка...';
   for (const f of fileinput.files) {
     const fd = new FormData();
     fd.append('file', f);
     const r = await fetch('/api/upload', { method: 'POST', body: fd });
     if (r.ok) { pending.push(f.name); }
-    else { const e = await r.json().catch(() => ({})); addMsg('Upload failed: ' + (e.error || f.name), 'bot error'); }
+    else { const e = await r.json().catch(() => ({})); addMsg('Ошибка загрузки: ' + (e.error || f.name), 'bot error'); }
   }
   fileinput.value = '';
   chips.innerHTML = '';
@@ -163,28 +339,29 @@ fileinput.onchange = async () => {
 async function doSend() {
   const text = input.value.trim();
   if (!text && !pending.length) return;
-  const shown = pending.length ? text + '\\n[attached: ' + pending.join(', ') + ']' : text;
+  const shown = pending.length ? text + '\n[прикреплено: ' + pending.join(', ') + ']' : text;
   addMsg(shown, 'user');
   input.value = '';
+  input.style.height = 'auto';
   chips.innerHTML = '';
   pending = [];
   send.disabled = true;
-  status.textContent = 'agent is thinking... (local model may take a while)';
-  const bot = addMsg('', 'bot');
+  status.textContent = 'Агент думает... (локальная модель может думать долго)';
+  const bot = addMsg('<span class="typing"><span></span><span></span><span></span></span>', 'bot');
   try {
     const r = await fetch('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: text })
     });
     const data = await r.json();
-    if (!r.ok) { bot.className = 'msg bot error'; bot.textContent = data.error || 'Request failed'; }
+    if (!r.ok) { bot.className = 'msg bot error'; bot.textContent = data.error || 'Ошибка запроса'; }
     else {
-      bot.textContent = data.reply || '(empty reply)';
+      bot.textContent = data.reply || '(пустой ответ)';
       addAttachments(bot, data.attachments);
     }
   } catch (e) {
     bot.className = 'msg bot error';
-    bot.textContent = 'Connection error: ' + e;
+    bot.textContent = 'Ошибка соединения: ' + e;
   }
   send.disabled = false;
   status.textContent = '';
@@ -197,11 +374,11 @@ input.addEventListener('keydown', e => {
 });
 input.addEventListener('input', () => {
   input.style.height = 'auto';
-  input.style.height = Math.min(130, input.scrollHeight) + 'px';
+  input.style.height = Math.min(140, input.scrollHeight) + 'px';
 });
 
 refreshFiles();
-addMsg("Hi! I am your Noggit Red map-editing assistant. Attach files with '+ Files' (zip/rar up to 1 GB), then ask me to unpack, read or edit them. Edited files come back right in the chat.", 'bot');
+addMsg("Привет! Я ассистент по редактору карт Noggit Red. Прикрепите файлы кнопкой \"+ Файлы\" (zip/rar до 1 ГБ), а затем попросите их распаковать, прочитать или изменить — я могу менять рельеф и объекты в файлах карт (ADT). Изменённые файлы вернутся кнопками прямо в чате.", 'bot');
 </script>
 </body>
 </html>"""
