@@ -142,15 +142,17 @@ PAGE = r"""<!DOCTYPE html>
     font-size: 12.5px;
     display: inline-flex; align-items: center; gap: 6px;
     background: var(--bg-panel-2);
-    border: 1px solid var(--border);
+    border: 1px solid rgba(224, 82, 77, .38);
     color: var(--text);
     padding: 6px 13px;
     border-radius: 20px;
     text-decoration: none;
+    cursor: pointer;
     transition: all .18s ease;
   }
   .att::before { content: "\u2193"; color: var(--accent-soft); font-weight: 700; }
   .att:hover { border-color: var(--accent); background: var(--bg-hover); transform: translateY(-1px); }
+  .att .sz { color: var(--accent-soft); font-size: 11.5px; }
 
   .typing { display: inline-flex; gap: 4px; align-items: center; padding: 2px 0 4px; }
   .typing span {
@@ -235,14 +237,14 @@ PAGE = r"""<!DOCTYPE html>
   .file {
     display: flex; align-items: center; gap: 8px;
     background: var(--bg-panel-2);
-    border: 1px solid var(--border-soft);
+    border: 1px solid rgba(224, 82, 77, .38);
     border-radius: 12px;
     padding: 9px 12px;
     font-size: 13px;
     transition: all .18s ease;
     animation: fadeUp .3s ease both;
   }
-  .file:hover { background: var(--bg-hover); border-color: var(--border); }
+  .file:hover { background: var(--bg-hover); border-color: rgba(224, 82, 77, .75); }
   .file a {
     color: var(--text);
     text-decoration: none;
@@ -252,7 +254,7 @@ PAGE = r"""<!DOCTYPE html>
     flex: 1;
   }
   .file a:hover { color: var(--accent-soft); }
-  .file .size { color: var(--text-faint); font-size: 11px; }
+  .file .size { color: var(--accent-soft); font-size: 11px; }
   .empty { color: var(--text-faint); font-size: 12.5px; }
 
   #modal {
@@ -301,11 +303,20 @@ PAGE = r"""<!DOCTYPE html>
   .arch-list { display: flex; flex-direction: column; gap: 6px; }
   .arch-row {
     display: flex; justify-content: space-between; gap: 14px;
-    background: var(--bg-panel-2); border: 1px solid var(--border-soft);
+    background: var(--bg-panel-2); border: 1px solid rgba(224, 82, 77, .38);
     border-radius: 10px; padding: 8px 12px; font-size: 13px;
   }
   .arch-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .arch-row .s { color: var(--text-faint); flex: none; }
+  .arch-row .s { color: var(--accent-soft); flex: none; }
+
+  #think {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12.5px; color: var(--text-dim);
+    cursor: pointer; user-select: none;
+    margin-bottom: 9px;
+  }
+  #think input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+  #think.on { color: var(--accent-soft); }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
   @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -326,6 +337,9 @@ PAGE = r"""<!DOCTYPE html>
   <section id="chat">
     <div id="messages"></div>
     <div id="bar">
+      <label id="think" class="on" title="Агент анализирует запрос глубже: точнее понимает задачу и проверяет результат (ответ приходит дольше)">
+        <input type="checkbox" id="thoughtful" checked> 🧠 Вдумчивый режим
+      </label>
       <div id="chips"></div>
       <div id="row">
         <button id="attach" title="Прикрепить файлы">+ Файлы</button>
@@ -359,6 +373,9 @@ const send = document.getElementById('send');
 const attach = document.getElementById('attach');
 const fileinput = document.getElementById('fileinput');
 const chips = document.getElementById('chips');
+const thinkLabel = document.getElementById('think');
+const thoughtful = document.getElementById('thoughtful');
+thoughtful.onchange = () => thinkLabel.classList.toggle('on', thoughtful.checked);
 const filesEl = document.getElementById('files');
 const status = document.getElementById('status');
 let pending = [];
@@ -373,6 +390,8 @@ function addMsg(text, cls) {
   return div;
 }
 
+let fileSizes = {};
+
 function addAttachments(div, names) {
   if (!names || !names.length) return;
   const wrap = document.createElement('div');
@@ -380,7 +399,15 @@ function addAttachments(div, names) {
   for (const n of names) {
     const a = document.createElement('a');
     a.className = 'att';
-    a.textContent = n;
+    const label = document.createElement('span');
+    label.textContent = n;
+    a.appendChild(label);
+    if (fileSizes[n] !== undefined) {
+      const sz = document.createElement('span');
+      sz.className = 'sz';
+      sz.textContent = fmtSize(fileSizes[n]);
+      a.appendChild(sz);
+    }
     a.onclick = () => openPreview(n);
     wrap.appendChild(a);
   }
@@ -451,6 +478,8 @@ async function refreshFiles() {
   const r = await fetch('/api/files');
   const files = await r.json();
   filesEl.innerHTML = '';
+  fileSizes = {};
+  for (const f of files) fileSizes[f.name] = f.size_bytes;
   if (!files.length) {
     filesEl.innerHTML = '<span class="empty">Файлов пока нет.</span>';
     return;
@@ -562,7 +591,7 @@ async function doSend() {
   try {
     const r = await fetch('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text })
+      body: JSON.stringify({ message: text, thoughtful: thoughtful.checked })
     });
     if (!r.ok || !r.body) {
       const e = await r.json().catch(() => ({}));
@@ -679,9 +708,19 @@ def _stage_for_tool(name: str) -> str:
     return STAGE_NAMES.get(name.split(".")[-1], "Выполняю действие")
 
 
+THOUGHTFUL_SUFFIX = (
+    "\n\n(THOUGHTFUL MODE: before acting, analyze what the user actually wants, step by step. "
+    "Restate your understanding of the goal in one short line first. If the request is "
+    "ambiguous, ask one clarifying question instead of guessing. Work carefully and verify "
+    "your work (re-read edited files, run adt_check on edited maps) before answering. "
+    "Be precise and grammatically correct.)"
+)
+
+
 async def chat(request: Request) -> StreamingResponse:
     body = await request.json()
     message = (body.get("message") or "").strip()
+    thoughtful = bool(body.get("thoughtful"))
 
     async def stream():
         global _agent_session
@@ -699,6 +738,8 @@ async def chat(request: Request) -> StreamingResponse:
                         message
                         + f"\n\n(Workspace files currently present: {', '.join(files_now)})"
                     )
+                if thoughtful:
+                    full_message += THOUGHTFUL_SUFFIX
 
                 async def on_event(event) -> None:
                     kind = event.__class__.__name__
