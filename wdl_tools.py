@@ -43,6 +43,19 @@ def _resolve(path: str) -> Path:
     return target
 
 
+def _top_chunks(data: bytes, limit: int = 16) -> list[str]:
+    names: list[str] = []
+    try:
+        for name, _offset, _size in _chunks(data):
+            if name and name not in names:
+                names.append(name)
+            if len(names) >= limit:
+                break
+    except Exception:
+        pass
+    return names
+
+
 def _read_wdl(path: Path) -> tuple[int, bytearray, dict[tuple[int, int], int]]:
     data = path.read_bytes()
     version = None
@@ -53,8 +66,13 @@ def _read_wdl(path: Path) -> tuple[int, bytearray, dict[tuple[int, int], int]]:
         elif name == "MAOF" and size >= 4096 * 4:
             maof_off = offset + 8
     if maof_off is None:
+        chunks = ", ".join(_top_chunks(data)) or "(файл пуст или повреждён)"
         raise agents.ToolError(
-            f"'{path.name}' is not a WDL file (no MAOF chunk)."
+            f"Файл найден, но это не WDL формата 3.3.5: в нём нет чанка MAOF "
+            f"(найденные чанки: {chunks}). Такой WDL обычно от нового клиента WoW "
+            f"(Cataclysm…9.2.7) — wdl-инструменты его не читают и не изменяют. "
+            f"НЕ вызывай wdl-инструменты для этого файла снова: работай с ADT-файлами карты, "
+            f"а этот WDL оставь как есть (при экспорте просто не трогай его)."
         )
     offsets: dict[tuple[int, int], int] = {}
     for ty in range(64):
@@ -141,6 +159,26 @@ async def wdl_info(path: str) -> dict[str, object]:
     """Inspect a WDL (low-res horizon) file: version, tiles present, height ranges,
     hole bitmasks. Use it on .wdl files attached or unpacked into the workspace."""
     target = _resolve(path)
+    data = target.read_bytes()
+    version = None
+    maof_ok = False
+    for name, offset, size in _chunks(data):
+        if name == "MVER":
+            version = struct.unpack_from("<I", data, offset + 8)[0]
+        elif name == "MAOF" and size >= 4096 * 4:
+            maof_ok = True
+    if not maof_ok:
+        return {
+            "file": target.relative_to(WORKSPACE_DIR).as_posix(),
+            "unsupported_format": True,
+            "version": version,
+            "chunks": _top_chunks(data),
+            "hint": (
+                "Это WDL не формата 3.3.5 (нет чанка MAOF) — обычно такие файлы у клиентов "
+                "WoW от Cataclysm до 9.2.7. wdl-инструменты его не читают и не изменяют: "
+                "не вызывай их для этого файла. Работай с ADT-файлами карты, WDL оставь без изменений."
+            ),
+        }
     version, data, offsets = _read_wdl(target)
     tiles = []
     height_min = None

@@ -566,10 +566,10 @@ PAGE = r"""<!DOCTYPE html>
   }
   #diag-close:hover,
   #bk-close:hover { background: var(--bg-hover); color: var(--accent-soft); }
-  #modal.imgmode #modal-card { width: auto; max-width: min(340px, 92vw); }
+  #modal.imgmode #modal-card { width: auto; max-width: 92vw; }
   #modal.imgmode #modal-body { padding: 10px; }
-  #modal-body img {
-    max-width: 100%; max-height: 40vh; width: auto; object-fit: contain;
+  #modal.imgmode #modal-body img {
+    max-width: none; max-height: none; width: auto;
     border-radius: 14px; display: block; margin: 0 auto;
   }
   .msg img {
@@ -680,13 +680,14 @@ PAGE = r"""<!DOCTYPE html>
   #sidebar .side-head { flex: none; }
   #exportrow { display: flex; justify-content: center; flex: none; margin: 0 0 10px; }
   #exportbtn {
-    background: transparent; color: var(--text-dim);
-    border: 2px solid rgba(224, 82, 77, .55); border-radius: 10px;
+    background: rgba(224, 82, 77, .10); color: var(--text-dim);
+    border: 2px solid rgba(224, 82, 77, .55); border-radius: 20px;
     animation: redPulse 2.8s ease-in-out infinite;
-    padding: 5px 10px; font-size: 12px; font-weight: 600;
-    box-shadow: none; flex: none;
+    padding: 6px 16px; font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
+    box-shadow: none; flex: none; cursor: pointer;
+    transition: all .18s ease;
   }
-  #exportbtn:hover { background: rgba(224, 82, 77, .12); transform: none; box-shadow: none; }
+  #exportbtn:hover { background: rgba(224, 82, 77, .18); color: var(--text); transform: none; box-shadow: none; }
 
   #quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
   #quick button {
@@ -721,7 +722,7 @@ PAGE = r"""<!DOCTYPE html>
     box-shadow: none;
   }
   #mode button:hover { color: var(--text); transform: none; box-shadow: none; }
-  #mode button.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
+  #mode button.sel { background: transparent; color: var(--text-dim); }
   #mode-menu {
     position: absolute; bottom: calc(100% + 8px); left: 0;
     background: var(--bg-panel); border: 1px solid var(--border);
@@ -733,8 +734,9 @@ PAGE = r"""<!DOCTYPE html>
   #mode-menu button {
     display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
     text-align: left; width: 100%; border-radius: 10px; padding: 9px 12px;
+    color: var(--accent-soft); font-weight: 600;
   }
-  #mode-menu button.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
+  #mode-menu button.sel { background: transparent; color: var(--accent-soft); }
   .mode-desc { font-size: 11.5px; font-weight: 400; color: var(--text-faint); }
   #mode-menu button.sel .mode-desc { color: var(--accent-soft); }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
@@ -780,6 +782,13 @@ PAGE = r"""<!DOCTYPE html>
       <div id="model-menu" hidden></div>
     </div>
     <span id="health" title=""><span class="dot"></span><span id="health-txt">Проверяю Ollama...</span></span>
+    <div id="mode">
+      <button id="mode-btn" title="Выбрать режим ответов">🧠 Вдумчивый ▾</button>
+      <div id="mode-menu" hidden>
+        <button id="mode-think" data-mode="think">🧠 Вдумчивый<span class="mode-desc">точнее понимает задачу и проверяет результат, но отвечает дольше</span></button>
+        <button id="mode-fast" data-mode="fast">⚡ Быстрый<span class="mode-desc">отвечает быстрее</span></button>
+      </div>
+    </div>
     <h2>Чаты</h2>
     <div id="chatitems"></div>
     <span id="status">🐵 Noggit Ассистент ожидает запроса</span>
@@ -799,13 +808,6 @@ PAGE = r"""<!DOCTYPE html>
           <button data-qa="changes" title="Что появилось или изменилось в рабочей папке">📋 Что изменилось?</button>
           <button data-qa="unpack" title="Распаковать приложенный архив">📦 Распаковать архив</button>
           <button data-qa="screen" title="Агент снимет твой экран и подскажет, что нажать в Noggit">📷 Смотреть экран</button>
-        </div>
-        <div id="mode">
-          <button id="mode-btn" title="Выбрать режим ответов">🧠 Вдумчивый ▾</button>
-          <div id="mode-menu" hidden>
-            <button id="mode-think" data-mode="think">🧠 Вдумчивый<span class="mode-desc">точнее понимает задачу и проверяет результат, но отвечает дольше</span></button>
-            <button id="mode-fast" data-mode="fast">⚡ Быстрый<span class="mode-desc">отвечает быстрее</span></button>
-          </div>
         </div>
         <div id="chips"></div>
         <div id="row">
@@ -1152,11 +1154,20 @@ async function refreshFiles() {
   for (const f of files) {
     const d = document.createElement('div');
     d.className = 'file';
-    const ico = document.createElement('span');
-    ico.className = 'ico';
-    if (archIco(f.name)) { ico.innerHTML = archIconSvg(); }
-    else { ico.textContent = iconFor(f.name); }
-    d.appendChild(ico);
+    if (isImg(f.name)) {
+      const img = document.createElement('img');
+      img.className = 'thumb';
+      img.loading = 'lazy';
+      img.src = '/api/download/' + encodeURIComponent(f.name);
+      img.onerror = () => { const ic = document.createElement('span'); ic.className = 'ico'; ic.textContent = iconFor(f.name); img.replaceWith(ic); };
+      d.appendChild(img);
+    } else {
+      const ico = document.createElement('span');
+      ico.className = 'ico';
+      if (archIco(f.name)) { ico.innerHTML = archIconSvg(); }
+      else { ico.textContent = iconFor(f.name); }
+      d.appendChild(ico);
+    }
     const a = document.createElement('a');
     a.textContent = f.name;
     a.title = f.name;
