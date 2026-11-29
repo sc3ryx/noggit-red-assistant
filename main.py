@@ -59,8 +59,8 @@ def save_model(model: str) -> None:
         pass
 
 
-_DEFAULT_MODELS = {"ollama": "qwen2.5:14b-instruct", "mistral": "mistral-small-latest"}
-MODEL = load_saved_model() or os.environ.get("NOGGIT_MODEL") or _DEFAULT_MODELS.get(BACKEND, "qwen2.5:14b-instruct")
+_DEFAULT_MODELS = {"ollama": "qwen3-coder:30b", "mistral": "mistral-small-latest"}
+MODEL = load_saved_model() or os.environ.get("NOGGIT_MODEL") or _DEFAULT_MODELS.get(BACKEND, "qwen3-coder:30b")
 
 if BACKEND == "ollama":
     COMPLETION = OllamaCompletionConfig(

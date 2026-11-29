@@ -49,13 +49,13 @@ if errorlevel 1 (
 if not exist ".env" (
   echo.
   echo === First launch: choose the AI model ===
-  echo   1. qwen2.5:7b   - fastest, needs ~5 GB RAM/VRAM
-  echo   2. qwen2.5:14b  - smarter, needs ~10 GB ^(recommended^)
-  echo   3. qwen2.5:32b  - smartest, needs ~20 GB, slower
-  echo   4. qwen3-coder:30b - best for tool-based map file editing, needs ~20 GB
+  echo   1. qwen3-coder:30b - best for tool-based map file editing ^(recommended^), needs ~20 GB
+  echo   2. qwen3:30b-a3b   - smart general model, needs ~20 GB
+  echo   3. qwen2.5:14b     - faster, needs ~10 GB
+  echo   4. qwen2.5:7b      - fastest, needs ~5 GB
   echo.
   choice /c 1234 /n /m "Type 1, 2, 3 or 4 and press Enter: "
-  if errorlevel 4 (set "MODEL=qwen3-coder:30b") else if errorlevel 3 (set "MODEL=qwen2.5:32b-instruct") else if errorlevel 2 (set "MODEL=qwen2.5:14b-instruct") else (set "MODEL=qwen2.5:7b-instruct")
+  if errorlevel 4 (set "MODEL=qwen2.5:7b-instruct") else if errorlevel 3 (set "MODEL=qwen2.5:14b-instruct") else if errorlevel 2 (set "MODEL=qwen3:30b-a3b") else (set "MODEL=qwen3-coder:30b")
   > .env echo NOGGIT_BACKEND=ollama
   >> .env echo NOGGIT_MODEL=%MODEL%
   echo.
