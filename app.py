@@ -551,6 +551,10 @@ PAGE = r"""<!DOCTYPE html>
     animation: redPulse 2.8s ease-in-out infinite;
   }
   #diag-close { color: var(--accent-soft); font-weight: 700; }
+  .copied-check {
+    color: var(--accent-soft); font-weight: 700; margin-left: 2px;
+    text-shadow: 0 0 8px rgba(224, 82, 77, .5);
+  }
   #diag-close:hover { background: var(--bg-hover); color: var(--accent-soft); }
   #modal-body img { max-width: 100%; border-radius: 12px; display: block; }
   #modal-body pre,
@@ -1753,7 +1757,7 @@ document.getElementById('diag-copy').onclick = async () => {
   const btn = document.getElementById('diag-copy');
   try {
     await navigator.clipboard.writeText(diagPre.textContent);
-    btn.textContent = 'Скопировано ✓';
+    btn.innerHTML = 'Скопировано <span class="copied-check">✓</span>';
     setTimeout(() => { btn.textContent = 'Скопировать'; }, 1500);
   } catch (e) { }
 };
