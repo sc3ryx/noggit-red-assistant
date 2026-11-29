@@ -469,7 +469,8 @@ PAGE = r"""<!DOCTYPE html>
 
   #modal,
   #export,
-  #bkmodal {
+  #bkmodal,
+  #diagmodal {
     position: fixed; inset: 0;
     background: rgba(10, 10, 12, .65);
     backdrop-filter: blur(3px);
