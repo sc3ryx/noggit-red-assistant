@@ -12,6 +12,8 @@ from mistralai import agents
 from mistralai.vibe.harness.runtime.completion.providers.ollama import OllamaCompletionConfig
 
 from workspace_tools import (
+    extract_archive,
+    list_archive_contents,
     list_workspace_files,
     read_workspace_file,
     write_workspace_file,
@@ -167,11 +169,13 @@ AGENT_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on World of Wa
 - Offer relevant follow-ups (e.g. after terrain import, remind about WDL and extractors).
 
 ## Workspace files
-The user can attach files (notes, SQL, configs, scripts, README drafts) into a shared workspace folder. Use these tools when asked to work with files:
+The user can attach files (notes, SQL, configs, scripts, archives up to 1 GB) into a shared workspace folder. Use these tools when asked to work with files:
 - list_workspace_files - see what is there (always start with this when the user mentions files).
 - read_workspace_file - read a file's full text before editing it.
 - write_workspace_file - create or overwrite a file with the complete new content.
-When editing an attached file: read it, apply the requested changes, and save it under the same name (or a new name like 'file_edited.txt' if the user wants both versions kept). Warn the user if a file's content looks truncated or binary. After saving, tell the user which files changed - they download them from the Files panel.
+- list_archive_contents - list members of a .zip or .rar archive.
+- extract_archive - unpack an archive into a new folder inside the workspace.
+When editing an attached file: read it, apply the requested changes, and save it under the same name (or a new name like 'file_edited.txt' if the user wants both versions kept). Warn the user if a file's content looks truncated or binary. If the user attaches an archive and asks to work with its contents, extract it first, then edit the extracted files. After saving, ALWAYS end your reply with a short list of the files you created or changed - the app attaches them to your message for download automatically.
 """
 
 
@@ -186,6 +190,8 @@ _agent_kwargs = dict(
         list_workspace_files,
         read_workspace_file,
         write_workspace_file,
+        list_archive_contents,
+        extract_archive,
     ],
 )
 if COMPLETION is not None:

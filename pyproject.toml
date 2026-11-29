@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "mistralai-agents>=1.1.2,<1.2",
     "python-multipart>=0.0.34",
+    "rarfile>=4.5",
     "starlette>=1.10.0",
     "uvicorn>=0.55.0",
 ]

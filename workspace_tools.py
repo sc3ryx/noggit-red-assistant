@@ -1,5 +1,7 @@
 """Workspace file tools for the Noggit Red assistant."""
 
+import shutil
+import zipfile
 from pathlib import Path
 
 from mistralai import agents
@@ -7,7 +9,9 @@ from mistralai import agents
 WORKSPACE_DIR = Path(__file__).resolve().parent / "workspace"
 WORKSPACE_DIR.mkdir(exist_ok=True)
 
-MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_FILE_BYTES = 1 * 1024 * 1024 * 1024
+MAX_EXTRACT_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
+MAX_EXTRACT_FILES = 20_000
 
 
 def resolve_in_workspace(relative_name: str) -> Path:
@@ -54,3 +58,71 @@ async def write_workspace_file(path: str, new_content: str) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(new_content, encoding="utf-8")
     return f"Saved '{target.relative_to(WORKSPACE_DIR).as_posix()}' ({len(new_content.encode('utf-8'))} bytes)."
+
+
+def _open_archive(target: Path):
+    suffix = target.suffix.lower()
+    if suffix == ".zip":
+        return zipfile.ZipFile(target)
+    if suffix == ".rar":
+        try:
+            import rarfile
+        except ImportError:
+            raise agents.ToolError("RAR support needs the 'rarfile' package: uv add rarfile")
+        try:
+            return rarfile.RarFile(target)
+        except rarfile.Error:
+            raise agents.ToolError(
+                "Cannot open RAR: install WinRAR (unrar.exe) or repack the archive as .zip."
+            )
+    raise agents.ToolError(f"Unsupported archive type '{suffix}'. Use .zip or .rar.")
+
+
+@agents.tool(model_access="direct")
+async def list_archive_contents(path: str) -> list[dict[str, object]]:
+    """List members of a .zip or .rar archive in the workspace, with sizes."""
+    target = resolve_in_workspace(path)
+    if not target.is_file():
+        raise agents.ToolError(f"Archive '{path}' not found.")
+    with _open_archive(target) as archive:
+        return [
+            {"name": info.filename, "size_bytes": info.file_size}
+            for info in archive.infolist()
+        ]
+
+
+@agents.tool(model_access="direct")
+async def extract_archive(path: str, folder: str) -> str:
+    """Extract a .zip or .rar archive from the workspace into a new folder inside the workspace.
+
+    Returns the list of extracted files. Use list_archive_contents first if unsure what is inside.
+    """
+    target = resolve_in_workspace(path)
+    if not target.is_file():
+        raise agents.ToolError(f"Archive '{path}' not found.")
+    dest = resolve_in_workspace(folder)
+    if dest.exists():
+        raise agents.ToolError(f"Folder '{folder}' already exists; pick another name.")
+    dest.mkdir(parents=True)
+    extracted = 0
+    total = 0
+    with _open_archive(target) as archive:
+        members = archive.infolist()
+        if len(members) > MAX_EXTRACT_FILES:
+            raise agents.ToolError(f"Archive has too many files ({len(members)}).")
+        for info in members:
+            total += info.file_size
+            if total > MAX_EXTRACT_TOTAL_BYTES:
+                raise agents.ToolError("Archive unpacks to more than 2 GB; extract selectively.")
+        for info in members:
+            member_target = (dest / info.filename).resolve()
+            if dest.resolve() not in member_target.parents and member_target != dest.resolve():
+                continue
+            if info.is_dir() or info.filename.endswith("/"):
+                member_target.mkdir(parents=True, exist_ok=True)
+                continue
+            member_target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(info) as src, open(member_target, "wb") as out:
+                shutil.copyfileobj(src, out)
+            extracted += 1
+    return f"Extracted {extracted} files from '{path}' into '{folder}/'."

@@ -10,31 +10,31 @@ Mistral Agents SDK agent - expert on the **Noggit Red** map editor (World of War
 - `main.py` - the `noggit-red-assistant` agent + Noggit Red instructions.
 - `workspace_tools.py` - file tools: the agent reads/edits files in the `workspace/` folder.
 - `setup.ps1` - one-command setup in PowerShell.
+- `start_assistant.bat` - double-click launcher.
 - Agent tools:
   - `get_hotkey(topic)` - Noggit Red hotkeys: `camera`, `sculpting`, `texturing`, `objects`, `general`;
   - `tile_from_world_coords(x, y)` - WoW world coordinates -> ADT tile and chunk;
   - `tiles_in_bbox(min_x, max_x, min_y, max_y)` - ADT tiles covering an area.
 
-## Setup on Windows
+## Quick start (double-click)
 
-1. Clone or download the repo, open PowerShell in the folder.
-2. Run:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File setup.ps1
-```
-
-3. Install Ollama if the script says it is missing:
+1. Clone or download the repo.
+2. Install Ollama (one time):
    - download and run https://ollama.com/download/OllamaSetup.exe
    - then pull the model (one time, ~4.7 GB): `ollama pull qwen2.5:7b-instruct`
    - keep Ollama running (green llama icon in the system tray).
-4. Start:
+3. **Double-click `start_assistant.bat`** - on first run it installs dependencies, then opens the app in your browser.
+
+The browser opens http://127.0.0.1:8000 automatically. Black interface, white text. Attach files with **+ Files** (`.zip` / `.rar`, up to 1 GB), chat in the box; edited/new files appear as download chips right under the agent's reply and in the **Files** panel. Files live in the project's `workspace/` folder.
+
+Note: `.rar` support needs WinRAR installed (the app uses its `unrar.exe`). `.zip` works out of the box.
+
+## Alternative: PowerShell setup
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File setup.ps1
 uv run --env-file .env python app.py
 ```
-
-The browser opens http://127.0.0.1:8000 automatically. Attach files with **+ Files**, chat in the box, download edited files from the **Files** panel. Files live in the project's `workspace/` folder.
 
 Terminal chat also still works:
 
