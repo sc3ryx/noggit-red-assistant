@@ -485,8 +485,6 @@ PAGE = r"""<!DOCTYPE html>
   #export[hidden],
   #bkmodal[hidden],
   #diagmodal[hidden] { display: none; }
-  #diagmodal { justify-content: flex-start; padding-right: 260px; }
-  @media (max-width: 860px) { #diagmodal { padding-right: 0; } }
   #modal-card,
   #export-card,
   #bk-card,
