@@ -9,6 +9,20 @@ if not defined OLLAMA_KEEP_ALIVE (
   set "OLLAMA_KEEP_ALIVE=2h"
 )
 
+rem Speed settings for Ollama: flash attention + compact KV cache + sane context
+if not defined OLLAMA_FLASH_ATTENTION (
+  setx OLLAMA_FLASH_ATTENTION 1 >nul
+  set "OLLAMA_FLASH_ATTENTION=1"
+)
+if not defined OLLAMA_KV_CACHE_TYPE (
+  setx OLLAMA_KV_CACHE_TYPE q8_0 >nul
+  set "OLLAMA_KV_CACHE_TYPE=q8_0"
+)
+if not defined OLLAMA_CONTEXT_LENGTH (
+  setx OLLAMA_CONTEXT_LENGTH 16384 >nul
+  set "OLLAMA_CONTEXT_LENGTH=16384"
+)
+
 where uv >nul 2>nul
 if errorlevel 1 (
   echo [!] uv is not installed. Run setup.ps1 first ^(see README.md^).

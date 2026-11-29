@@ -2750,6 +2750,7 @@ async def set_model(request: Request) -> JSONResponse:
     main.agent = main.agents.Agent(**main._agent_kwargs)
     _agent_sessions.clear()
     main.save_model(model)
+    asyncio.ensure_future(_warmup_async())
     return JSONResponse({"model": model, "sessions_reset": True})
 
 
@@ -2773,7 +2774,33 @@ def open_browser() -> None:
     webbrowser.open(url)
 
 
+def _warmup_model() -> None:
+    """Load the selected model into memory before the first question arrives."""
+    if main.BACKEND != "ollama":
+        return
+    host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+    payload = json.dumps({"model": main.MODEL, "prompt": "", "keep_alive": "2h"}).encode("utf-8")
+    request = urllib.request.Request(
+        f"{host}/api/generate",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, timeout=600) as response:
+            response.read()
+        _diag("WARMUP", f"модель {main.MODEL} загружена в память за {time.monotonic() - t0:.0f} с — ответы пойдут быстрее")
+    except Exception as exc:
+        _diag("WARMUP", f"прогрев модели не удался ({exc}) — не критично")
+
+
+async def _warmup_async() -> None:
+    await asyncio.to_thread(_warmup_model)
+
+
 def _start_background() -> None:
+    asyncio.ensure_future(_warmup_async())
     asyncio.ensure_future(knowledge_refresh.kb_scheduler())
     if time.time() - knowledge_refresh.last_refresh_time() > knowledge_refresh.DAY_SECONDS:
         asyncio.ensure_future(knowledge_refresh.refresh_once())
