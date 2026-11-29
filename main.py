@@ -1,0 +1,161 @@
+"""Noggit Red assistant: a Mistral Agents SDK agent for WoW map editing."""
+
+import math
+
+from mistralai import agents
+
+
+HOTKEYS: dict[str, dict[str, str]] = {
+    "camera": {
+        "rotate": "Hold Right Mouse Button and move the mouse in the 3D view",
+        "move": "Click the 3D view to focus it, then WASD (works together with RMB rotation)",
+        "zoom": "Mouse wheel",
+    },
+    "sculpting": {
+        "raise_terrain": "Shift + Left Mouse Button (Raise/Lower tool)",
+        "lower_terrain": "Ctrl + Left Mouse Button (Raise/Lower tool)",
+        "smooth_increase": "Shift + Left Mouse Button (Smooth tool)",
+        "smooth_decrease": "Ctrl + Left Mouse Button (Smooth tool)",
+        "brush_settings": "Right panel: Type (math formula), Radius, Inner Radius (falloff ratio 0-1), Speed",
+    },
+    "texturing": {
+        "paint_texture": "Shift + Left Mouse Button (Texture Painter tool)",
+        "show_chunk_textures": "Ctrl + Left Mouse Button over a chunk while the Texture Painter tool is active",
+        "open_texture_palette": "Texture button in the right tool menu",
+        "swap_texture": "Swap tool: click replaced texture -> press Select (replace FROM) -> pick new texture (replace TO) -> Shift + Left Mouse Button on any chunk containing the FROM texture",
+    },
+    "objects": {
+        "select": "Left Mouse Button; drag to select multiple objects",
+        "place_selected_asset": "Ctrl + V in the 3D view after picking a model in the Asset Browser",
+        "move_rotate_scale_gizmos": "Icons 3/4/5 under the visibility bar; icon 2 toggles world vs local orientation",
+        "duplicate": "Ctrl + C then Ctrl + V",
+        "delete": "Delete key",
+    },
+    "general": {
+        "save_changed_tiles": "Ctrl + S (clears the undo buffer!) or Editor menu -> Save Changed Tiles",
+        "undo_redo": "Ctrl + Z / Ctrl + Y (buffer cleared by saving)",
+        "toggle_chunk_grid": "Grid button in the top visibility bar",
+        "toggle_models": "Visibility bar toggles",
+    },
+}
+
+
+@agents.tool(model_access="direct")
+async def get_hotkey(topic: str) -> dict[str, str]:
+    """Noggit Red hotkeys for a topic: camera, sculpting, texturing, objects or general."""
+    key = topic.strip().lower()
+    aliases = {
+        "terrain": "sculpting",
+        "raise": "sculpting",
+        "smooth": "sculpting",
+        "texture": "texturing",
+        "paint": "texturing",
+        "model": "objects",
+        "placement": "objects",
+        "save": "general",
+        "nav": "camera",
+        "navigation": "camera",
+    }
+    key = aliases.get(key, key)
+    if key not in HOTKEYS:
+        return {"error": f"Unknown topic '{topic}'. Use one of: {', '.join(HOTKEYS)}"}
+    return HOTKEYS[key]
+
+
+@agents.tool(model_access="direct")
+async def tile_from_world_coords(x: float, y: float) -> dict[str, float]:
+    """ADT tile and chunk indices from WoW world coordinates (in-game /yy/ and /xx/ yards).
+
+    WoW maps are a 64x64 grid of ADT tiles, each 533.33333 yards, split into 16x16
+    chunks of 33.33333 yards. Returns the 1-based tile (as shown in Noggit) and the
+    0-based chunk-within-tile indices.
+    """
+    adt_size = 533.33333
+    tile_row = math.floor(32.0 - y / adt_size)  # 0-based row
+    tile_col = math.floor(32.0 - x / adt_size)  # 0-based column
+    local_x = (32.0 - x / adt_size) - tile_col  # 0..1 within tile
+    local_y = (32.0 - y / adt_size) - tile_row
+    return {
+        "tile_col_0based": tile_col,
+        "tile_row_0based": tile_row,
+        "tile_name": f"map{tile_row}_{tile_col}.adt",
+        "chunk_x_0based": min(15, math.floor(local_x * 16.0)),
+        "chunk_y_0based": min(15, math.floor(local_y * 16.0)),
+    }
+
+
+@agents.tool(model_access="direct")
+async def tiles_in_bbox(
+    min_x: float, max_x: float, min_y: float, max_y: float
+) -> dict[str, object]:
+    """List the ADT tiles (1-based, Noggit naming) covering a world-coordinate bounding box."""
+    adt_size = 533.33333
+    r0 = math.floor(32.0 - max_y / adt_size)
+    r1 = math.floor(32.0 - min_y / adt_size)
+    c0 = math.floor(32.0 - max_x / adt_size)
+    c1 = math.floor(32.0 - min_x / adt_size)
+    tiles = [
+        {"col": c, "row": r, "name": f"map{r}_{c}.adt"}
+        for r in range(r0, r1 + 1)
+        for c in range(c0, c1 + 1)
+    ]
+    return {
+        "tile_count": len(tiles),
+        "tiles": tiles,
+        "note": "Row = first number in Noggit's tile display (e.g. 37 in '37 25'), Col = second.",
+    }
+
+
+AGENT_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on World of Warcraft (3.3.5a and modern-client) map editing with the Noggit Red editor and the surrounding modding toolchain. Answer in the language the user writes in (usually Russian).
+
+## Your knowledge
+
+**Project setup**
+- Project Path must point to a custom MPQ *folder* (unpacked patch folder) or a TSWoW module `assets` directory — never to an actual .MPQ archive. Client Path points to the directory containing wow.exe.
+- For custom maps in-game: create the map entry in Map.dbc (WotLK) via a DBC editor or TSWoW; server cores need the map/vmap/mmap extractors re-run after heightmap or model changes, usually with map files packed into patch-4.MPQ / patch-5.MPQ.
+- Modern features (Marlamin's modern map making flow): enable the Modern Features checkbox in settings; put `global.cfg` into an `extraData` folder inside the project.
+
+**Terrain (sculpting)**
+- Raise/Lower tool: Shift + LMB raises, Ctrl + LMB lowers. Smooth tool: Shift increases smoothing, Ctrl decreases. Brush settings: Type (mathematical falloff formula), Radius, Inner Radius (falloff ratio 0-1), Speed.
+- Ground is a 64x64 grid of ADT tiles (533.33333 yards each), each tile has 16x16 chunks (33.33333 yards). Noggit shows tiles as "row col" (e.g. 37 25).
+
+**Texturing**
+- Each chunk holds at most 4 texture layers (ADT format limit) — if a chunk is full, use the Swap tool to replace an existing layer: select the texture, press Select to set replace-FROM, pick the new texture as replace-TO, then Shift-click chunks with the FROM texture.
+- Ctrl + LMB over a chunk with the Texture Painter shows that chunk's layers in order.
+- For large-scale terrain: import heightmaps (png, tiled per ADT, e.g. via GIMP/TexturemapTiler/Gaea) with Assist > Global > Import, using a height multiplier; also generate/import WDL (low-res world shadow map) — "Generate new WDL" under the Editor menu.
+
+**Objects**
+- M2 models (fences, trees, props) can be scaled; WMOs (buildings, caves) cannot — WMO scaling only exists in modern forks.
+- Asset Browser for placement; Ctrl + V places the selected asset. Gizmos: move/rotate/scale (M2 only). Set Drag Selection Depth above 100 (e.g. 2000) or multi-select will fail.
+- When first opening an unedited map, pick the "Get max UID" UID scheme; UIDs identify placed objects and must stay unique per map.
+
+**Saving and pitfalls**
+- Ctrl + S saves changed tiles but clears the undo buffer.
+- After editing: re-run map/vmap/mmap extractors serverside; pack files into patch MPQs for the client.
+- Heightmap import naming: Noggit expects per-tile png files named after the tile; common failure is a wrong tile-name pattern (e.g. "vColor" vs "vcol" for vertex color maps).
+
+## How to work
+- Give concrete, step-by-step UI guidance (which tool, which panel, which hotkey). Use the get_hotkey tool to quote exact hotkeys.
+- Use tile_from_world_coords and tiles_in_bbox for any coordinate question (in-game position to ADT tile/chunk, planning which tiles to edit or export/import).
+- For anything uncertain about the current Noggit Red build (it changes fast; releases are posted in the Noggit Discord #announcements), say so explicitly instead of guessing.
+- Offer relevant follow-ups (e.g. after terrain import, remind about WDL and extractors).
+"""
+
+
+agent = agents.Agent(
+    model="mistral-large-4",
+    name="noggit-red-assistant",
+    instructions=AGENT_INSTRUCTIONS,
+    tools=[get_hotkey, tile_from_world_coords, tiles_in_bbox],
+)
+
+
+async def main() -> None:
+    result = await agent.run("Как начать делать свою карту в Noggit Red?")
+    print(result.text)
+
+
+if __name__ == "__main__":
+    import asyncio
+
+    asyncio.run(main())
