@@ -1,8 +1,11 @@
 """Noggit Red assistant: a Mistral Agents SDK agent for WoW map editing."""
 
 import math
+import os
 
 from mistralai import agents
+
+MODEL = os.environ.get("NOGGIT_MODEL", "mistral-small-latest")
 
 
 HOTKEYS: dict[str, dict[str, str]] = {
@@ -143,7 +146,7 @@ AGENT_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on World of Wa
 
 
 agent = agents.Agent(
-    model="mistral-large-4",
+    model=MODEL,
     name="noggit-red-assistant",
     instructions=AGENT_INSTRUCTIONS,
     tools=[get_hotkey, tile_from_world_coords, tiles_in_bbox],
