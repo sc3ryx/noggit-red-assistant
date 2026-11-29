@@ -297,6 +297,57 @@ PAGE = r"""<!DOCTYPE html>
   #model-menu button.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
   .m-sub { font-size: 10.5px; font-weight: 400; color: var(--text-faint); }
   #model-menu button.sel .m-sub { color: var(--accent-soft); }
+  #backendbox { position: relative; width: 100%; margin-bottom: 2px; }
+  #backend-btn {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: 100%;
+    background: var(--bg-panel-2); color: var(--text);
+    border: 2px solid rgba(224, 82, 77, .55); border-radius: 12px;
+    animation: redPulse 2.8s ease-in-out infinite;
+    padding: 9px 12px; font: inherit; font-size: 13px;
+    cursor: pointer; transition: border-color .2s ease, background .2s ease;
+  }
+  #backend-btn:hover { border-color: rgba(224, 82, 77, .75); }
+  #backend-btn svg { flex: none; color: var(--text-dim); transition: transform .2s ease; }
+  #backendbox.open #backend-btn svg { transform: rotate(180deg); }
+  #backend-cur { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #backend-menu {
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0;
+    background: var(--bg-panel-2); border: 2px solid rgba(224, 82, 77, .55);
+    border-radius: 12px; box-shadow: 0 12px 34px rgba(0, 0, 0, .45);
+    padding: 6px; display: flex; flex-direction: column; gap: 3px;
+    z-index: 55;
+    animation: fadeUp .18s ease both;
+  }
+  #backend-menu[hidden] { display: none; }
+  #backend-menu button.be-opt {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+    text-align: left; width: 100%;
+    background: transparent; color: var(--text);
+    border: none; border-radius: 10px; padding: 9px 12px;
+    font: inherit; font-size: 12.5px; cursor: pointer;
+    transition: background .15s ease;
+  }
+  #backend-menu button.be-opt:hover { background: var(--bg-hover); }
+  #backend-menu button.be-opt.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
+  #backend-menu button.be-opt.sel .m-sub { color: var(--accent-soft); }
+  #groq-keyrow { display: flex; gap: 6px; padding: 8px 6px 4px; border-top: 1px solid var(--border); margin-top: 4px; }
+  #groq-key {
+    flex: 1; min-width: 0;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    color: var(--text); padding: 7px 9px; font: inherit; font-size: 12px;
+    outline: none; transition: border-color .2s ease;
+  }
+  #groq-key:focus { border-color: rgba(224, 82, 77, .6); }
+  #groq-save {
+    flex: none;
+    background: rgba(224, 82, 77, .16); color: var(--accent-soft);
+    border: 1px solid rgba(224, 82, 77, .45); border-radius: 8px;
+    padding: 7px 10px; font: inherit; font-size: 12px; cursor: pointer;
+    transition: background .15s ease, border-color .15s ease;
+  }
+  #groq-save:hover { background: rgba(224, 82, 77, .26); border-color: rgba(224, 82, 77, .7); }
+  #groq-hint { padding: 2px 8px 6px; font-size: 10.5px; color: var(--text-faint); }
   #health { display: flex; align-items: center; gap: 8px; padding: 4px 6px 2px; font-size: 12.5px; color: var(--text-dim); }
   #health .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #7a7a83; transition: all .3s ease; }
   @keyframes pulseGreen {
@@ -817,11 +868,26 @@ PAGE = r"""<!DOCTYPE html>
     <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
     <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🔧 Журнал диагностики</button>
     <div id="modelbox">
-      <button id="model-btn" title="Модель агента (Ollama)">
+      <button id="model-btn" title="Модель агента">
         <span id="model-cur">Модель…</span>
         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
       <div id="model-menu" hidden></div>
+    </div>
+    <div id="backendbox">
+      <button id="backend-btn" title="Где работает агент: локально (Ollama) или онлайн (Groq)">
+        <span id="backend-cur">🖥 Ollama</span>
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div id="backend-menu" hidden>
+        <button id="be-ollama" class="be-opt" data-be="ollama">🖥 Ollama (локально)<span class="m-sub">бесплатно, работает офлайн</span></button>
+        <button id="be-groq" class="be-opt" data-be="groq">🚀 Groq (онлайн)<span class="m-sub">очень быстро, нужен бесплатный ключ</span></button>
+        <div id="groq-keyrow">
+          <input id="groq-key" type="password" placeholder="Ключ Groq (gsk_...)" autocomplete="off">
+          <button id="groq-save">Сохранить</button>
+        </div>
+        <div id="groq-hint">Бесплатный ключ: console.groq.com</div>
+      </div>
     </div>
     <div id="mode">
       <button id="mode-btn" title="Выбрать режим ответов">🧠 Вдумчивый ▾</button>
@@ -834,7 +900,7 @@ PAGE = r"""<!DOCTYPE html>
     <div id="chatitems"></div>
     <span id="busywarn" hidden></span>
     <span id="status">🐵 Noggit Ассистент ожидает запроса</span>
-    <span id="health" title=""><span class="dot"></span><span id="health-txt">Проверяю Ollama...</span></span>
+    <span id="health" title=""><span class="dot"></span><span id="health-txt">Проверяю...</span></span>
   </aside>
   <section id="chat">
     <div id="messages"></div>
@@ -1654,6 +1720,9 @@ const modelCur = document.getElementById('model-cur');
 const modelBox = document.getElementById('modelbox');
 let currentModel = '';
 function modelLabel(m) {
+  if (/^openai\/gpt-oss-120b$/i.test(m)) return '\ud83d\ude80 \u0423\u043c\u043d\u0430\u044f \u0438 \u0431\u044b\u0441\u0442\u0440\u0430\u044f (Groq)';
+  if (/^openai\/gpt-oss-20b$/i.test(m)) return '\ud83d\ude80 \u041b\u0451\u0433\u043a\u0430\u044f (Groq)';
+  if (/^qwen\/qwen3-32b$/i.test(m)) return '\ud83d\ude80 Qwen3 32b (Groq)';
   if (/^qwen3-coder/i.test(m)) return '🧑‍💻 Кодер (30b) — лучшая для правки файлов';
   if (/^qwen3:30b-a3b/i.test(m)) return '🧠 Умная (30b MoE) — умная и шустрая';
   if (/^qwen3:30b/i.test(m)) return '🧠 Умная (30b) — самая умная, тяжёлая';
@@ -1695,6 +1764,61 @@ modelBtn.onclick = (e) => {
 document.addEventListener('click', (e) => {
   if (!modelMenu.hidden && !modelBox.contains(e.target)) { modelMenu.hidden = true; modelBox.classList.remove('open'); }
 });
+
+const backendBtn = document.getElementById('backend-btn');
+const backendMenu = document.getElementById('backend-menu');
+const backendBox = document.getElementById('backendbox');
+const backendCur = document.getElementById('backend-cur');
+const groqKeyInput = document.getElementById('groq-key');
+let currentBackend = localStorage.getItem('noggit_backend') || 'ollama';
+function backendLabel(b) { return b === 'groq' ? '\ud83d\ude80 Groq' : '\ud83d\udda5 Ollama'; }
+function setBackendLabel(b) {
+  currentBackend = b;
+  localStorage.setItem('noggit_backend', b);
+  backendCur.textContent = backendLabel(b) + ' \u25be';
+  document.getElementById('be-ollama').classList.toggle('sel', b !== 'groq');
+  document.getElementById('be-groq').classList.toggle('sel', b === 'groq');
+}
+backendBtn.onclick = (e) => { e.stopPropagation(); backendMenu.hidden = !backendMenu.hidden; };
+document.addEventListener('click', (e) => {
+  if (!backendMenu.hidden && !backendBox.contains(e.target)) backendMenu.hidden = true;
+});
+groqKeyInput.addEventListener('click', e => e.stopPropagation());
+groqKeyInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); switchBackend('groq'); } });
+async function switchBackend(b) {
+  if (busy) { showBusyWarn('\u26a0\ufe0f \u0414\u043e\u0436\u0434\u0438\u0441\u044c \u043e\u0442\u0432\u0435\u0442\u0430 \u0430\u0433\u0435\u043d\u0442\u0430 \u2014 \u043f\u043e\u0442\u043e\u043c \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0438.'); setBackendLabel(currentBackend); return; }
+  const key = b === 'groq' ? groqKeyInput.value.trim() : '';
+  backendCur.textContent = '\u041f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u044e...';
+  try {
+    const r = await fetch('/api/backend', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ backend: b, key })
+    });
+    const d = await r.json();
+    if (d.backend) {
+      setBackendLabel(d.backend);
+      backendMenu.hidden = true;
+      if (key) groqKeyInput.value = '';
+      await checkHealth();
+    } else {
+      setBackendLabel(currentBackend);
+      showBusyWarn('\u26a0\ufe0f ' + (d.error || '\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0438\u0442\u044c.'));
+    }
+  } catch (e) {
+    setBackendLabel(currentBackend);
+    showBusyWarn('\u26a0\ufe0f \u041e\u0448\u0438\u0431\u043a\u0430 \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u044f \u0431\u044d\u043a\u0435\u043d\u0434\u0430.');
+  }
+}
+document.getElementById('be-ollama').onclick = () => switchBackend('ollama');
+document.getElementById('be-groq').onclick = () => switchBackend('groq');
+document.getElementById('groq-save').onclick = (e) => { e.stopPropagation(); switchBackend('groq'); };
+(async () => {
+  try {
+    const r = await fetch('/api/backend');
+    const d = await r.json();
+    setBackendLabel(d.backend || 'ollama');
+  } catch (e) { setBackendLabel('ollama'); }
+})();
 async function selectModel(m) {
   if (!m || busy) { setModelCurrent(currentModel); return; }
   modelCur.textContent = 'Переключаю...';
@@ -1721,6 +1845,9 @@ async function checkHealth() {
       el.classList.add('ok');
       tx.textContent = 'Модель готова: ' + modelLabel(d.model);
       el.title = d.vision_ok ? '' : 'Для зрения по скриншотам скачай: ollama pull qwen2.5vl:7b';
+    } else if (d.status === 'no_key') {
+      el.classList.add('warn');
+      tx.textContent = d.hint;
     } else if (d.status === 'no_model') {
       el.classList.add('warn');
       tx.textContent = d.hint;
@@ -2225,7 +2352,53 @@ def _ollama_translate_sync(text: str, model: str, host: str) -> str:
     return out.replace("/no_think", "").strip()
 
 
+def _groq_translate_sync(text: str, model: str, key: str) -> str:
+    sys_prompt = (
+        "Ты переводчик. Переведи текст пользователя на русский. "
+        "Сохрани разметку Markdown (**жирный**, списки) и эмодзи. "
+        "Выведи ТОЛЬКО перевод, без пояснений и без кавычек."
+    )
+    payload = json.dumps({
+        "model": model,
+        "messages": [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": text},
+        ],
+        "stream": False,
+        "temperature": 0.2,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        main.GROQ_BASE_URL + "/chat/completions",
+        data=payload,
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
+    )
+    with urllib.request.urlopen(req, timeout=60) as r:
+        data = json.load(r)
+    choices = data.get("choices") or [{}]
+    out = ((choices[0].get("message") or {}).get("content")) or ""
+    return out.strip()
+
+
+async def _groq_translate(text: str) -> str | None:
+    key = main.groq_api_key()
+    if not key:
+        return None
+
+    def run():
+        return _groq_translate_sync(text, main.MODEL, key)
+
+    try:
+        out = await asyncio.to_thread(run)
+        if out:
+            return out
+    except Exception as exc:
+        _diag("RU-GUARD", f"перевод через Groq не удался ({exc}) — показываю ответ без перевода")
+    return None
+
+
 async def _ollama_translate(text: str) -> str | None:
+    if main.BACKEND == "groq":
+        return await _groq_translate(text)
     host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 
     def run():
@@ -2818,10 +2991,106 @@ def _model_present(models: list[str], name: str) -> bool:
     return any(m == name or m.startswith(name) for m in models)
 
 
+async def _groq_models() -> tuple[list[str], str | None]:
+    """Live Groq model list (curated first) + an error marker for health."""
+    key = main.groq_api_key()
+    if not key:
+        return list(main._GROQ_MODELS), "no_key"
+
+    def fetch():
+        req = urllib.request.Request(
+            main.GROQ_BASE_URL + "/models",
+            headers={"Authorization": "Bearer " + key},
+        )
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.load(r)
+
+    try:
+        data = await asyncio.to_thread(fetch)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            return list(main._GROQ_MODELS), "bad_key"
+        return list(main._GROQ_MODELS), f"net_{exc.code}"
+    except Exception:
+        return list(main._GROQ_MODELS), None
+    ids = [m.get("id") for m in data.get("data", []) if isinstance(m.get("id"), str)]
+    if not ids:
+        return list(main._GROQ_MODELS), None
+    extra = [
+        i for i in ids
+        if i not in main._GROQ_MODELS
+        and any(t in i.lower() for t in ("gpt-oss", "qwen3", "llama-3.3"))
+    ]
+    return [m for m in main._GROQ_MODELS if m in ids] + extra, None
+
+
+async def _groq_health() -> JSONResponse:
+    models, error = await _groq_models()
+    body = {
+        "backend": "groq",
+        "model": main.MODEL,
+        "models": models,
+        "vision_ok": False,
+    }
+    if error == "no_key":
+        body.update({
+            "status": "no_key",
+            "hint": "Groq выбран, но нет ключа. Получи бесплатный ключ на console.groq.com и вставь его в меню Ollama/Groq слева.",
+        })
+        return JSONResponse(body)
+    if error == "bad_key":
+        body.update({
+            "status": "no_key",
+            "hint": "Groq не принял ключ (401). Проверь или замени его в меню Ollama/Groq слева.",
+        })
+        return JSONResponse(body)
+    if error is not None:
+        body.update({
+            "status": "down",
+            "hint": f"Не могу связаться с Groq (ошибка {error}). Проверь интернет или лимиты (~1000 запросов в день).",
+        })
+        return JSONResponse(body)
+    body.update({"status": "ok", "hint": ""})
+    return JSONResponse(body)
+
+
+async def backend_info(request: Request) -> JSONResponse:
+    return JSONResponse({
+        "backend": main.BACKEND,
+        "has_key": bool(main.groq_api_key()),
+        "groq_models": list(main._GROQ_MODELS),
+        "model": main.MODEL,
+    })
+
+
+async def set_backend(request: Request) -> JSONResponse:
+    body = await request.json()
+    backend = (body.get("backend") or "").strip().lower()
+    if backend not in ("ollama", "groq"):
+        return JSONResponse({"error": "Неизвестный бэкенд."}, status_code=400)
+    if backend == "groq":
+        key = (body.get("key") or "").strip()
+        if key:
+            main.save_groq_key(key)
+        if not main.groq_api_key():
+            return JSONResponse({
+                "error": "Нет ключа Groq. Получи бесплатный ключ на console.groq.com и вставь его в поле ниже."
+            }, status_code=400)
+    if main.BACKEND == backend:
+        return JSONResponse({"backend": backend, "model": main.MODEL, "sessions_reset": False})
+    main.apply_backend(backend)
+    main.agent = main.agents.Agent(**main._agent_kwargs)
+    _agent_sessions.clear()
+    _diag("BACKEND", f"переключено на {backend}, модель {main.MODEL}")
+    return JSONResponse({"backend": backend, "model": main.MODEL, "sessions_reset": True})
+
+
 async def health(request: Request) -> JSONResponse:
+    if main.BACKEND == "groq":
+        return await _groq_health()
     if main.BACKEND != "ollama":
         return JSONResponse(
-            {"status": "ok", "hint": "", "model": main.MODEL, "models": [main.MODEL], "vision_ok": True}
+            {"status": "ok", "hint": "", "backend": main.BACKEND, "model": main.MODEL, "models": [main.MODEL], "vision_ok": True}
         )
     models = await _ollama_tags()
     if models is None:
@@ -2831,6 +3100,7 @@ async def health(request: Request) -> JSONResponse:
                 "hint": "Ollama не запущена - открой Ollama и подожди пару секунд.",
                 "model": main.MODEL,
                 "models": [],
+                "backend": main.BACKEND,
                 "vision_ok": False,
             }
         )
@@ -2843,11 +3113,12 @@ async def health(request: Request) -> JSONResponse:
                 "hint": f"Модель {main.MODEL} не скачана: ollama pull {main.MODEL}",
                 "model": main.MODEL,
                 "models": models,
+                "backend": main.BACKEND,
                 "vision_ok": vision_ok,
             }
         )
     return JSONResponse(
-        {"status": "ok", "hint": "", "model": main.MODEL, "models": models, "vision_ok": vision_ok}
+        {"status": "ok", "hint": "", "backend": main.BACKEND, "model": main.MODEL, "models": models, "vision_ok": vision_ok}
     )
 
 
@@ -2856,6 +3127,19 @@ async def set_model(request: Request) -> JSONResponse:
     model = (body.get("model") or "").strip()
     if not model:
         return JSONResponse({"error": "Не указана модель."}, status_code=400)
+    if main.BACKEND == "groq":
+        if not main.groq_api_key():
+            return JSONResponse({"error": "Нет ключа Groq — вставь его в меню Ollama/Groq слева (ключ бесплатный, console.groq.com)."}, status_code=400)
+        main.MODEL = model
+        main._agent_kwargs["model"] = model
+        if main.COMPLETION is not None:
+            main.COMPLETION = main.COMPLETION.model_copy(update={"model": model})
+            main._agent_kwargs["completion"] = main.COMPLETION
+        main.agent = main.agents.Agent(**main._agent_kwargs)
+        _agent_sessions.clear()
+        main.save_model(model)
+        _diag("MODEL", f"выбрана Groq-модель {model}")
+        return JSONResponse({"model": model, "sessions_reset": True})
     if main.BACKEND != "ollama":
         main.MODEL = model
         main.save_model(model)
@@ -2943,6 +3227,8 @@ app = Starlette(
         Route("/api/chat/truncate", chat_truncate, methods=["POST"]),
         Route("/api/export", export_files, methods=["POST"]),
         Route("/api/health", health),
+        Route("/api/backend", backend_info),
+        Route("/api/backend", set_backend, methods=["POST"]),
         Route("/api/model", set_model, methods=["POST"]),
         Route("/api/files", files),
         Route("/api/chats", chats_list),

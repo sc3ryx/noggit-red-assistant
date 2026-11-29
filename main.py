@@ -3,6 +3,7 @@
 Backends (NOGGIT_BACKEND in .env):
 - "ollama" (default): free local model, requires Ollama running (https://ollama.com)
 - "mistral": Mistral API (paid), model via NOGGIT_MODEL (default mistral-small-latest)
+- "groq": Groq API (free online tier, very fast), key in groq_key.txt / NOGGIT_GROQ_API_KEY
 """
 
 import math
@@ -12,6 +13,7 @@ from pathlib import Path
 from mistralai import agents
 from mistralai.vibe_agents.sdk.authoring.types import Builtins
 from mistralai.vibe.harness.runtime.completion.providers.ollama import OllamaCompletionConfig
+from mistralai.vibe.harness.runtime.completion.providers.openai import OpenAICompletionConfig
 
 from adt_tools import (
     adt_adjust_terrain,
@@ -39,9 +41,62 @@ from workspace_tools import (
     write_workspace_file,
 )
 
-BACKEND = os.environ.get("NOGGIT_BACKEND", "ollama").strip().lower()
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+_GROQ_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3-32b"]
 
 _MODEL_FILE = Path(__file__).resolve().parent / "model.txt"
+_BACKEND_FILE = Path(__file__).resolve().parent / "backend.txt"
+_GROQ_KEY_FILE = Path(__file__).resolve().parent / "groq_key.txt"
+
+
+def load_saved_backend() -> str:
+    """Last backend picked in the UI (backend.txt) wins over NOGGIT_BACKEND."""
+    try:
+        value = _BACKEND_FILE.read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        value = ""
+    return value if value in ("ollama", "groq") else ""
+
+
+def save_backend(backend: str) -> None:
+    try:
+        _BACKEND_FILE.write_text(backend, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def load_groq_key() -> str:
+    try:
+        return _GROQ_KEY_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def save_groq_key(key: str) -> None:
+    key = (key or "").strip()
+    try:
+        _GROQ_KEY_FILE.write_text(key, encoding="utf-8")
+    except OSError:
+        pass
+    if key:
+        os.environ["NOGGIT_GROQ_API_KEY"] = key
+
+
+def groq_api_key() -> str:
+    key = os.environ.get("NOGGIT_GROQ_API_KEY", "").strip()
+    if not key:
+        key = os.environ.get("GROQ_API_KEY", "").strip()
+    return key
+
+
+BACKEND = load_saved_backend() or os.environ.get("NOGGIT_BACKEND", "ollama").strip().lower()
+if BACKEND not in ("ollama", "groq", "mistral"):
+    BACKEND = "ollama"
+
+if BACKEND == "groq" and not groq_api_key():
+    key = load_groq_key()
+    if key:
+        os.environ["NOGGIT_GROQ_API_KEY"] = key
 
 
 def load_saved_model() -> str:
@@ -59,17 +114,54 @@ def save_model(model: str) -> None:
         pass
 
 
-_DEFAULT_MODELS = {"ollama": "qwen3-coder:30b", "mistral": "mistral-small-latest"}
+_DEFAULT_MODELS = {
+    "ollama": "qwen3-coder:30b",
+    "mistral": "mistral-small-latest",
+    "groq": "openai/gpt-oss-120b",
+}
 MODEL = load_saved_model() or os.environ.get("NOGGIT_MODEL") or _DEFAULT_MODELS.get(BACKEND, "qwen3-coder:30b")
+if BACKEND == "groq" and MODEL not in _GROQ_MODELS:
+    MODEL = _DEFAULT_MODELS["groq"]
 
-if BACKEND == "ollama":
-    COMPLETION = OllamaCompletionConfig(
-        model=MODEL,
-        base_url=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
-        context_window=int(os.environ.get("NOGGIT_CONTEXT_WINDOW", "32768")),
-    )
-else:
-    COMPLETION = None
+
+def _build_completion():
+    if BACKEND == "ollama":
+        return OllamaCompletionConfig(
+            model=MODEL,
+            base_url=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
+            context_window=int(os.environ.get("NOGGIT_CONTEXT_WINDOW", "32768")),
+        )
+    if BACKEND == "groq":
+        return OpenAICompletionConfig(
+            model=MODEL,
+            base_url=GROQ_BASE_URL,
+            api_key_env_var="NOGGIT_GROQ_API_KEY",
+            timeout=120.0,
+        )
+    return None
+
+
+COMPLETION = _build_completion()
+
+
+def apply_backend(backend: str) -> None:
+    """Switch Ollama/Groq at runtime: rebuild MODEL and the completion config."""
+    global BACKEND, MODEL, COMPLETION
+    backend = (backend or "").strip().lower()
+    if backend not in ("ollama", "groq"):
+        backend = "ollama"
+    BACKEND = backend
+    MODEL = _DEFAULT_MODELS.get(backend, "qwen3-coder:30b")
+    if backend == "groq" and not groq_api_key():
+        key = load_groq_key()
+        if key:
+            os.environ["NOGGIT_GROQ_API_KEY"] = key
+    COMPLETION = _build_completion()
+    _agent_kwargs["model"] = MODEL
+    if COMPLETION is not None:
+        _agent_kwargs["completion"] = COMPLETION
+    save_backend(backend)
+    save_model(MODEL)
 
 
 HOTKEYS: dict[str, dict[str, str]] = {

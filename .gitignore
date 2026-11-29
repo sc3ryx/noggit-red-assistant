@@ -21,3 +21,9 @@ diagnostics.log
 diagnostics.log
 model.txt
 model.txt.tmp
+
+# Local backend preferences and secrets
+backend.txt
+backend.txt.tmp
+groq_key.txt
+groq_key.txt.tmp
