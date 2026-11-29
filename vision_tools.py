@@ -4,6 +4,7 @@ Free, runs on the user's machine. Requires the vision model to be pulled once:
     ollama pull qwen2.5vl:7b
 """
 
+import asyncio
 import base64
 import json
 import os
@@ -17,7 +18,54 @@ from mistralai import agents
 from workspace_tools import WORKSPACE_DIR, resolve_in_workspace
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+DIAG_PATH = Path(__file__).resolve().parent / "diagnostics.log"
+
+
+def _vdiag(kind: str, msg: str) -> None:
+    try:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(DIAG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(f"{stamp} | {kind} | {msg}\n")
+    except Exception:
+        pass
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+
+def _pull_vision_model(host: str, model: str) -> bool:
+    """Download the vision model through Ollama (blocking; run in a thread)."""
+    payload = json.dumps({"model": model, "stream": True}).encode("utf-8")
+    request = urllib.request.Request(
+        f"{host}/api/pull",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    _vdiag("VISION", f"скачиваю модель зрения {model} — это один раз, файл около 6 ГБ")
+    last_pct = -1
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            for line in response:
+                try:
+                    evt = json.loads(line.decode("utf-8", "replace"))
+                except Exception:
+                    continue
+                if evt.get("error"):
+                    _vdiag("VISION_ERROR", f"скачивание не удалось: {evt['error']}")
+                    return False
+                total = evt.get("total") or 0
+                done = evt.get("completed") or 0
+                status = str(evt.get("status") or "")
+                pct = int(done * 100 / total) if total and done else -1
+                if pct >= 0 and pct - last_pct >= 10:
+                    last_pct = pct
+                    _vdiag("VISION", f"скачивание {model}: {pct}%")
+                elif pct < 0 and status and status not in ("pulling manifest",):
+                    _vdiag("VISION", f"скачивание {model}: {status}")
+    except Exception as exc:
+        _vdiag("VISION_ERROR", f"скачивание не удалось: {exc}")
+        return False
+    _vdiag("VISION", f"модель зрения {model} скачана, повторяю анализ скриншота")
+    return True
 
 
 @agents.tool(model_access="direct")
@@ -76,21 +124,42 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
         "stream": False,
     }).encode("utf-8")
 
-    request = urllib.request.Request(
-        f"{host}/api/generate",
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
+    def _generate() -> dict:
+        request = urllib.request.Request(
+            f"{host}/api/generate",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
         with urllib.request.urlopen(request, timeout=300) as response:
-            body = json.loads(response.read().decode("utf-8", "replace"))
+            return json.loads(response.read().decode("utf-8", "replace"))
+
+    try:
+        body = await asyncio.to_thread(_generate)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise agents.ToolError(
+                f"Ollama вернула ошибку {exc.code} для модели зрения '{model}' "
+                f"на {host}. Попробуй ещё раз или перезапусти Ollama."
+            ) from exc
+        pulled = await asyncio.to_thread(_pull_vision_model, host, model)
+        if not pulled:
+            raise agents.ToolError(
+                f"Модель зрения '{model}' не скачана, и автоскачивание не удалось "
+                "(проверь интернет и запущенную Ollama — подробности в журнале диагностики). "
+                f"Либо скачай сам одной командой: ollama pull {model}"
+            ) from exc
+        try:
+            body = await asyncio.to_thread(_generate)
+        except Exception as exc2:
+            raise agents.ToolError(
+                f"Модель зрения скачана, но не ответила ({exc2}). Попробуй ещё раз."
+            ) from exc2
     except urllib.error.URLError as exc:
         reason = str(getattr(exc, "reason", exc))
         raise agents.ToolError(
-            f"Не могу подключиться к модели зрения на {host} ({reason}). "
-            "Запусти Ollama и скачай модель зрения одной командой: "
-            f"ollama pull {model}"
+            f"Не могу подключиться к Ollama на {host} ({reason}). "
+            "Похоже, программа Ollama не запущена — открой её и попробуй ещё раз."
         ) from exc
     except TimeoutError:
         raise agents.ToolError(

@@ -458,6 +458,11 @@ PAGE = r"""<!DOCTYPE html>
     font-weight: 600;
   }
   #sidebar h2 { color: var(--text); font-size: 13px; }
+  .files-title { display: flex; align-items: center; gap: 8px; }
+  .files-title .h-ico {
+    flex: none; color: var(--accent-soft);
+    filter: drop-shadow(0 0 5px rgba(224, 82, 77, .45));
+  }
   #files {
     display: flex; flex-wrap: wrap; align-content: flex-start; justify-content: center;
     gap: 6px; padding: 2px 8px;
@@ -845,7 +850,7 @@ PAGE = r"""<!DOCTYPE html>
   </section>
   <aside id="sidebar">
     <div class="side-head">
-      <h2>📁 Файлы рабочей папки</h2>
+      <h2 class="files-title"><svg class="h-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6c.7 0 1.35.3 1.8.84L12.2 7.3H18.5A2.5 2.5 0 0 1 21 9.8v6.7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5v-9Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M3 10.5h18" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity=".55"/></svg>Файлы рабочей папки</h2>
     </div>
     <div id="exportrow">
       <button id="exportbtn" title="Скопировать файлы в папку с картой Noggit">📤 Экспорт</button>
