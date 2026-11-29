@@ -2152,6 +2152,45 @@ def _mostly_latin(text: str) -> bool:
     return lat >= 40 and cyr < 25 and cyr < 0.25 * lat
 
 
+def _ollama_translate_sync(text: str, model: str, host: str) -> str:
+    sys_prompt = (
+        "/no_think Ты переводчик. Переведи текст пользователя на русский. "
+        "Сохрани разметку Markdown (**жирный**, списки) и эмодзи. "
+        "Выведи ТОЛЬКО перевод, без пояснений и без кавычек."
+    )
+    payload = json.dumps({
+        "model": model,
+        "messages": [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": text},
+        ],
+        "stream": False,
+        "options": {"temperature": 0.2, "num_ctx": 8192},
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        host + "/api/chat", data=payload, headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req, timeout=150) as r:
+        data = json.load(r)
+    out = (data.get("message") or {}).get("content", "") or ""
+    return out.replace("/no_think", "").strip()
+
+
+async def _ollama_translate(text: str) -> str | None:
+    host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+
+    def run():
+        return _ollama_translate_sync(text, main.MODEL, host)
+
+    try:
+        out = await asyncio.to_thread(run)
+        if out:
+            return out
+    except Exception as exc:
+        _diag("RU-GUARD", f"прямой перевод не удался ({exc}) — пробую через агента")
+    return None
+
+
 _LANG_NOTE = (
     "(System note: your previous reply was written in English, but this app is "
     "Russian-only - the user does not read English well. Rewrite the SAME answer "
@@ -2439,39 +2478,42 @@ async def chat(request: Request) -> StreamingResponse:
                         if not timed_out and _mostly_latin(_main_text(reply_text)):
                             _diag("RU-GUARD", "ответ написан не по-русски — перевожу на русский")
                             yield json.dumps({"stage": "Перевожу ответ на русский", "detail": ""}, ensure_ascii=True) + "\n"
-                            lang_task = asyncio.create_task(session.run(_LANG_NOTE, on_event=on_event))
-                            lang_deadline = time.monotonic() + FOLLOWUP_SECONDS
-                            lang_silent = 0
-                            while not lang_task.done():
-                                try:
-                                    item = await asyncio.wait_for(queue.get(), timeout=5)
-                                except asyncio.TimeoutError:
-                                    lang_silent += 5
-                                    if time.monotonic() > lang_deadline:
-                                        lang_task.cancel()
-                                        _diag("RU-GUARD-TIMEOUT", f"перевод не уложился в {FOLLOWUP_SECONDS} с — показываю ответ без перевода")
-                                        break
-                                    if lang_silent >= 30:
-                                        lang_silent = 0
-                                        _diag("WAIT", "перевод: модель молчит, продолжаю ждать")
-                                    continue
-                                yield json.dumps(item, ensure_ascii=True) + "\n"
-                            while not queue.empty():
-                                try:
-                                    item = queue.get_nowait()
-                                except asyncio.QueueEmpty:
-                                    break
-                                yield json.dumps(item, ensure_ascii=True) + "\n"
-                            lang_state = None
-                            if lang_task.done():
-                                try:
-                                    lang_state = lang_task.result()
-                                except (asyncio.CancelledError, Exception):
-                                    lang_state = None
-                            else:
+                            lang_task = asyncio.create_task(_ollama_translate(reply_text))
+                            lang_fallback = None
+                            translated = None
+                            try:
+                                translated = await asyncio.wait_for(lang_task, timeout=FOLLOWUP_SECONDS)
+                            except asyncio.TimeoutError:
                                 lang_task.cancel()
-                            if lang_state is not None and lang_state.__class__.__name__ == "Completed" and (lang_state.text or "").strip():
-                                reply_text = lang_state.text or ""
+                                _diag("RU-GUARD-TIMEOUT", f"перевод не уложился в {FOLLOWUP_SECONDS} с — показываю ответ без перевода")
+                            if not translated:
+                                lang_fallback = asyncio.create_task(session.run(_LANG_NOTE, on_event=on_event))
+                                lang_deadline = time.monotonic() + FOLLOWUP_SECONDS
+                                while not lang_fallback.done():
+                                    try:
+                                        item = await asyncio.wait_for(queue.get(), timeout=5)
+                                    except asyncio.TimeoutError:
+                                        if time.monotonic() > lang_deadline:
+                                            lang_fallback.cancel()
+                                            _diag("RU-GUARD-TIMEOUT", f"резервный перевод не уложился в {FOLLOWUP_SECONDS} с — показываю ответ без перевода")
+                                            break
+                                        continue
+                                    yield json.dumps(item, ensure_ascii=True) + "\n"
+                                while not queue.empty():
+                                    try:
+                                        item = queue.get_nowait()
+                                    except asyncio.QueueEmpty:
+                                        break
+                                    yield json.dumps(item, ensure_ascii=True) + "\n"
+                                if lang_fallback.done():
+                                    try:
+                                        lang_state = lang_fallback.result()
+                                        if lang_state.__class__.__name__ == "Completed" and (lang_state.text or "").strip():
+                                            translated = lang_state.text
+                                    except (asyncio.CancelledError, Exception):
+                                        pass
+                            if translated and translated.strip():
+                                reply_text = translated
                             else:
                                 reply_text = reply_text + "\n\n_(Перевод на русский не успел выполниться — модель была слишком медленной. Напиши «переведи», и я переведу этот ответ.)_"
                         after = _snapshot()

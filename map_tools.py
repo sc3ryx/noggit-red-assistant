@@ -47,13 +47,18 @@ def _workspace_adts(pattern: str) -> list[Path]:
     )
 
 
-def _load_tiles(pattern: str) -> dict:
+def _load_tiles(pattern: str, errors: list | None = None) -> dict:
     tiles = {}
     for path in _workspace_adts(pattern):
         coords = _tile_coords(path)
         if coords is None:
             continue
-        data = _load_adt(path)
+        try:
+            data = _load_adt(path)
+        except Exception as exc:
+            if errors is not None:
+                errors.append(f"{path.name}: {exc}")
+            continue
         chunks = {}
         for mcnk_off in _mcnks(data):
             _flags, index_x, index_y, _n = struct.unpack_from("<IIII", data, mcnk_off + 8)
@@ -302,9 +307,13 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
     attaches it to the reply automatically. Pass a filename pattern ("*.adt" = every
     non-edited tile in the workspace). Use it to show the user what the map looks like
     before or after edits."""
-    tiles = _load_tiles(pattern)
+    skipped: list[str] = []
+    tiles = _load_tiles(pattern, skipped)
     if not tiles:
-        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'.")
+        detail = ("; ".join(skipped[:3])) if skipped else "нет подходящих файлов"
+        raise agents.ToolError(
+            f"В рабочей папке нет .adt-файлов по шаблону '{pattern}', которые можно показать ({detail})."
+        )
 
     txs = [tx for ((tx, _ty), _path) in tiles]
     tys = [ty for ((_tx, ty), _path) in tiles]
@@ -383,4 +392,5 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
     return (
         f"Превью сохранено: {out_path.name} ({img.width}x{img.height}, тайлов: {len(tiles)}, "
         f"объектов отмечено: {object_count}). Высоты: от {round(h_min, 1)} до {round(h_max, 1)}."
+        + (f" Пропущено неподдерживаемых файлов: {len(skipped)} (например, {skipped[0]})." if skipped else "")
     )

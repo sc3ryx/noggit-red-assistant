@@ -38,12 +38,12 @@ def _load_adt(path: Path) -> bytes:
     names = [name for name, _, _ in _chunks(data)]
     if "MVER" not in names:
         raise agents.ToolError(
-            f"'{path.name}' is not an ADT file (no MVER chunk)."
+            f"'{path.name}' — это не файл ADT (нет чанка MVER)."
         )
     if "MCIN" not in names or "MCNK" not in names:
         raise agents.ToolError(
-            f"'{path.name}' looks like a modern split ADT part; terrain editing tools "
-            "support only WotLK 3.3.5 unsplit ADTs (saved by Noggit Red)."
+            f"'{path.name}' — современный split-ADT (root/_tex/_obj); инструменты рельефа "
+            "работают только с WotLK 3.3.5 unsplit-ADT (какие сохраняет Noggit Red)."
         )
     return data
 
@@ -57,7 +57,7 @@ def _mcnks(data: bytes):
                 if entry_offset and entry_offset + 8 <= len(data):
                     yield entry_offset
             return
-    raise agents.ToolError("ADT has no MCIN chunk; not a WotLK 3.3.5 unsplit ADT.")
+    raise agents.ToolError("В ADT нет чанка MCIN — это не WotLK 3.3.5 unsplit-ADT.")
 
 
 _MCNK_SUBCHUNKS = {"MCVT", "MCNR", "MCLY", "MCRF", "MCAL", "MCSH", "MCSE", "MCLQ", "MTFX"}
