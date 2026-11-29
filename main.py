@@ -7,6 +7,7 @@ Backends (NOGGIT_BACKEND in .env):
 
 import math
 import os
+from pathlib import Path
 
 from mistralai import agents
 from mistralai.vibe_agents.sdk.authoring.types import Builtins
@@ -40,15 +41,34 @@ from workspace_tools import (
 
 BACKEND = os.environ.get("NOGGIT_BACKEND", "ollama").strip().lower()
 
+_MODEL_FILE = Path(__file__).resolve().parent / "model.txt"
+
+
+def load_saved_model() -> str:
+    """Last model picked in the UI - it wins over NOGGIT_MODEL so the choice survives restarts."""
+    try:
+        return _MODEL_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def save_model(model: str) -> None:
+    try:
+        _MODEL_FILE.write_text(model, encoding="utf-8")
+    except OSError:
+        pass
+
+
+_DEFAULT_MODELS = {"ollama": "qwen2.5:14b-instruct", "mistral": "mistral-small-latest"}
+MODEL = load_saved_model() or os.environ.get("NOGGIT_MODEL") or _DEFAULT_MODELS.get(BACKEND, "qwen2.5:14b-instruct")
+
 if BACKEND == "ollama":
-    MODEL = os.environ.get("NOGGIT_MODEL", "qwen2.5:14b-instruct")
     COMPLETION = OllamaCompletionConfig(
         model=MODEL,
         base_url=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
         context_window=int(os.environ.get("NOGGIT_CONTEXT_WINDOW", "32768")),
     )
 else:
-    MODEL = os.environ.get("NOGGIT_MODEL", "mistral-small-latest")
     COMPLETION = None
 
 

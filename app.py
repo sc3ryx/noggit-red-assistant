@@ -2432,6 +2432,7 @@ async def set_model(request: Request) -> JSONResponse:
         return JSONResponse({"error": "Не указана модель."}, status_code=400)
     if main.BACKEND != "ollama":
         main.MODEL = model
+        main.save_model(model)
         return JSONResponse({"model": model, "sessions_reset": False})
     models = await _ollama_tags()
     if models is None:
@@ -2445,6 +2446,7 @@ async def set_model(request: Request) -> JSONResponse:
         main._agent_kwargs["completion"] = main.COMPLETION
     main.agent = main.agents.Agent(**main._agent_kwargs)
     _agent_sessions.clear()
+    main.save_model(model)
     return JSONResponse({"model": model, "sessions_reset": True})
 
 
