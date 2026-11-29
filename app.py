@@ -142,7 +142,7 @@ PAGE = r"""<!DOCTYPE html>
   .user {
     align-self: flex-end;
     margin-left: calc(max(24px, calc((100% - min(760px, 88%)) / 2)) + 56px);
-    margin-right: 0;
+    margin-right: max(24px, calc((100% - min(760px, 88%)) / 2));
     background: var(--bg-panel-2);
     border: none;
     border-radius: 18px;
