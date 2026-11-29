@@ -348,6 +348,24 @@ PAGE = r"""<!DOCTYPE html>
   }
   #groq-save:hover { background: rgba(224, 82, 77, .26); border-color: rgba(224, 82, 77, .7); }
   #groq-hint { padding: 2px 8px 6px; font-size: 10.5px; color: var(--text-faint); }
+  #upring {
+    position: fixed; right: 26px; bottom: 140px;
+    width: 58px; height: 58px; z-index: 95;
+    background: var(--bg-panel-2);
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .4);
+    animation: fadeUp .18s ease both;
+  }
+  #upring[hidden] { display: none; }
+  #upring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+  #upring .up-bg { fill: none; stroke: var(--border); stroke-width: 4; }
+  #upring .up-fg {
+    fill: none; stroke: rgb(224, 82, 77); stroke-width: 4; stroke-linecap: round;
+    stroke-dasharray: 119.4; stroke-dashoffset: 119.4;
+    transition: stroke-dashoffset .2s ease;
+  }
+  #upring-txt { font-size: 11.5px; font-weight: 600; color: var(--text); }
   #health { display: flex; align-items: center; gap: 8px; padding: 4px 6px 2px; font-size: 12.5px; color: var(--text-dim); }
   #health .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #7a7a83; transition: all .3s ease; }
   @keyframes pulseGreen {
@@ -997,6 +1015,14 @@ PAGE = r"""<!DOCTYPE html>
   </div>
 </div>
 
+<div id="upring" hidden>
+  <svg viewBox="0 0 58 58" aria-hidden="true">
+    <circle class="up-bg" cx="29" cy="29" r="19"></circle>
+    <circle class="up-fg" cx="29" cy="29" r="19"></circle>
+  </svg>
+  <span id="upring-txt">0%</span>
+</div>
+
 <script>
 const messagesEl = document.getElementById('messages');
 const input = document.getElementById('input');
@@ -1309,22 +1335,59 @@ function renderChips() {
 }
 
 attach.onclick = () => fileinput.click();
-async function uploadOne(f) {
-  pending.push(f.name);
-  renderChips();
-  try {
+const upring = document.getElementById('upring');
+const upringTxt = document.getElementById('upring-txt');
+const upFg = upring.querySelector('.up-fg');
+const UP_CIRC = 2 * Math.PI * 19;
+upFg.style.strokeDasharray = UP_CIRC;
+let upTotal = 0, upLoaded = 0, upActive = 0;
+function hideUpRing() { upring.hidden = true; upTotal = 0; upLoaded = 0; }
+function upRingUpdate() {
+  if (upTotal <= 0) return;
+  const pct = Math.min(100, Math.round(upLoaded / upTotal * 100));
+  upFg.style.strokeDashoffset = UP_CIRC * (1 - pct / 100);
+  upringTxt.textContent = pct + '%';
+  if (pct >= 100) setTimeout(() => { if (upActive <= 0) hideUpRing(); }, 600);
+}
+function uploadOne(f) {
+  return new Promise((resolve) => {
+    pending.push(f.name);
+    renderChips();
+    upActive++;
+    upTotal += (f.size || 0);
+    upring.hidden = false;
+    upRingUpdate();
     const fd = new FormData();
     fd.append('file', f);
-    const r = await fetch('/api/upload', { method: 'POST', body: fd });
-    if (r.ok) {
-      const d = await r.json().catch(() => ({}));
-      if (d.unpacked) addMsg('📦 ' + f.name + ' распакован в папку ' + d.unpacked + ' (' + d.unpacked_files + ' файлов). Файлы готовы — агент увидит их сам.', 'bot');
-      else if (d.unpacked_error) addMsg('⚠️ Не удалось распаковать ' + f.name + ': ' + d.unpacked_error, 'bot');
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload');
+    let last = 0;
+    if (xhr.upload) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) { upLoaded += e.loaded - last; last = e.loaded; upRingUpdate(); }
+      };
     }
-    else { const e = await r.json().catch(() => ({})); addMsg('Ошибка загрузки: ' + (e.error || f.name), 'bot error'); }
-  } catch (err) {
-    addMsg('⚠️ Не удалось загрузить ' + f.name + ' — сервер не ответил. Попробуй ещё раз.', 'bot error');
-  }
+    xhr.onload = () => {
+      upActive--;
+      try {
+        const d = JSON.parse(xhr.responseText || '{}');
+        if (xhr.status === 200) {
+          if (d.unpacked) addMsg('📦 ' + f.name + ' распакован в папку ' + d.unpacked + ' (' + d.unpacked_files + ' файлов). Файлы готовы — агент увидит их сам.', 'bot');
+          else if (d.unpacked_error) addMsg('⚠️ Не удалось распаковать ' + f.name + ': ' + d.unpacked_error, 'bot');
+        }
+        else { addMsg('Ошибка загрузки: ' + (d.error || f.name), 'bot error'); }
+      } catch (e) { addMsg('Ошибка загрузки: ' + f.name, 'bot error'); }
+      if (upActive <= 0) setTimeout(() => { if (upActive <= 0) hideUpRing(); }, 600);
+      resolve();
+    };
+    xhr.onerror = () => {
+      upActive--;
+      addMsg('⚠️ Не удалось загрузить ' + f.name + ' — сервер не ответил. Попробуй ещё раз.', 'bot error');
+      if (upActive <= 0) setTimeout(() => { if (upActive <= 0) hideUpRing(); }, 600);
+      resolve();
+    };
+    xhr.send(fd);
+  });
 }
 
 async function uploadFiles(fileList) {
@@ -2798,10 +2861,26 @@ async def chat(request: Request) -> StreamingResponse:
                                 ensure_ascii=False,
                             ) + "\n"
                         else:
-                            yield json.dumps(
-                                {"error": f"Агент не завершил обработку: {state.__class__.__name__}"},
-                                ensure_ascii=False,
-                            ) + "\n"
+                            err = getattr(state, "error", None)
+                            err_msg = (getattr(err, "message", "") or "").strip() if err is not None else ""
+                            err_code = getattr(err, "code", None) if err is not None else None
+                            if err_msg:
+                                _diag("FAILED", f"код={err_code}: {err_msg[:500]}")
+                                hint = ""
+                                low = err_msg.lower()
+                                if "413" in err_msg or "too large" in low:
+                                    hint = " — запрос не влез в бесплатный лимит Groq, попробуй ещё раз или вернись к Ollama."
+                                elif err_code == "completion_rate_limited" or "429" in err_msg or "rate limit" in low:
+                                    hint = " — лимит запросов Groq, подожди минуту и повтори."
+                                yield json.dumps(
+                                    {"error": f"Агент не завершил обработку ({err_code}): {err_msg[:280]}{hint}"},
+                                    ensure_ascii=False,
+                                ) + "\n"
+                            else:
+                                yield json.dumps(
+                                    {"error": f"Агент не завершил обработку: {state.__class__.__name__}"},
+                                    ensure_ascii=False,
+                                ) + "\n"
                 finally:
                     watch.cancel()
                     if not task.done():
