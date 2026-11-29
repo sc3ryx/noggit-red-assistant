@@ -444,6 +444,7 @@ PAGE = r"""<!DOCTYPE html>
     letter-spacing: .08em;
     font-weight: 600;
   }
+  #sidebar h2 { color: var(--text); font-size: 13px; }
   #files { display: flex; flex-direction: column; gap: 8px; padding: 0 8px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .file {
     display: flex; align-items: center; gap: 8px;
@@ -752,7 +753,7 @@ PAGE = r"""<!DOCTYPE html>
   </section>
   <aside id="sidebar">
     <div class="side-head">
-      <h2>Файлы рабочей папки</h2>
+      <h2>📁 Файлы рабочей папки</h2>
       <button id="exportbtn" title="Скопировать файлы в папку с картой Noggit">📤 Экспорт</button>
     </div>
     <div id="files"></div>
