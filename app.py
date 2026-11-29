@@ -54,6 +54,7 @@ PAGE = r"""<!DOCTYPE html>
   body {
     margin: 0;
     font-family: "Segoe UI", system-ui, sans-serif;
+    font-size: 16px;
     background: var(--bg);
     color: var(--text);
     display: flex;
@@ -83,7 +84,7 @@ PAGE = r"""<!DOCTYPE html>
     box-shadow: 0 4px 14px rgba(224, 82, 77, .35);
     flex: none;
   }
-  #status { font-size: 12px; color: var(--text-dim); display: block; padding: 8px 6px 2px; min-height: 18px; }
+  #status { font-size: 12.5px; color: var(--text-dim); display: block; padding: 8px 6px 2px; min-height: 18px; }
 
   main { flex: 1; display: flex; min-height: 0; }
   #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -93,23 +94,23 @@ PAGE = r"""<!DOCTYPE html>
     padding: 12px 16px;
     border-radius: var(--radius);
     word-break: break-word;
-    line-height: 1.7;
-    font-size: 15px;
+    line-height: 1.6;
+    font-size: 16px;
     letter-spacing: .005em;
     animation: fadeUp .3s ease both;
   }
-  .msg p { margin: 0 0 16px; }
+  .msg p { margin: 0 0 10px; }
   .msg p:last-child { margin-bottom: 0; }
-  .msg ul { margin: 6px 0 16px; padding-left: 22px; }
+  .msg ul { margin: 4px 0 10px; padding-left: 22px; }
   .msg ul:last-child { margin-bottom: 0; }
-  .msg li { margin: 6px 0; }
-  .resp-time { display: block; margin-top: 10px; font-size: 12px; color: var(--text-faint); letter-spacing: .02em; }
+  .msg li { margin: 4px 0; }
+  .resp-time { display: block; margin-top: 10px; font-size: 12.5px; color: var(--text-faint); letter-spacing: .02em; }
   .msg code {
     background: #141417;
     border: 1px solid var(--border-soft);
     padding: 1px 6px;
     border-radius: 6px;
-    font-size: 13px;
+    font-size: 13.5px;
   }
   .msg b { color: #fff; font-weight: 700; }
   .reply-body { animation: fadeIn .35s ease both; }
@@ -225,7 +226,7 @@ PAGE = r"""<!DOCTYPE html>
     border-radius: 10px;
     padding: 9px 11px;
     font-weight: 500;
-    font-size: 13.5px;
+    font-size: 14px;
     box-shadow: none;
   }
   #newchat:hover { background: var(--bg-panel-2); color: var(--text); transform: none; box-shadow: none; }
@@ -245,7 +246,7 @@ PAGE = r"""<!DOCTYPE html>
   .chat-item:hover { background: var(--bg-panel-2); }
   .chat-item.active { background: var(--bg-panel-2); border-color: rgba(224, 82, 77, .5); }
   .chat-item .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chat-item .d { color: var(--text-faint); font-size: 10.5px; flex: none; }
+  .chat-item .d { color: var(--text-faint); font-size: 11px; flex: none; }
   .chat-item .x {
     color: var(--text-faint);
     flex: none;
@@ -259,7 +260,7 @@ PAGE = r"""<!DOCTYPE html>
   .chat-item .x:hover { color: var(--accent-soft); background: var(--bg-hover); }
   #chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; min-height: 4px; }
   .chip {
-    font-size: 12px;
+    font-size: 12.5px;
     background: var(--bg-panel-2);
     border: 1px solid var(--border);
     padding: 4px 11px;
@@ -288,7 +289,7 @@ PAGE = r"""<!DOCTYPE html>
     border-radius: 16px;
     padding: 12px 16px;
     font: inherit;
-    font-size: 15px;
+    font-size: 16px;
     max-height: 140px;
     transition: border-color .2s ease, box-shadow .2s ease;
   }
@@ -302,7 +303,7 @@ PAGE = r"""<!DOCTYPE html>
     border-radius: 14px;
     padding: 12px 20px;
     font: inherit;
-    font-size: 14px;
+    font-size: 15px;
     cursor: pointer;
     font-weight: 600;
     transition: all .18s ease;
@@ -342,7 +343,7 @@ PAGE = r"""<!DOCTYPE html>
     border: 1px solid rgba(224, 82, 77, .38);
     border-radius: 12px;
     padding: 9px 12px;
-    font-size: 13px;
+    font-size: 13.5px;
     transition: all .18s ease;
     animation: fadeUp .3s ease both;
   }
@@ -356,8 +357,8 @@ PAGE = r"""<!DOCTYPE html>
     flex: 1;
   }
   .file a:hover { color: var(--accent-soft); }
-  .file .size { color: var(--accent-soft); font-size: 11px; }
-  .empty { color: var(--text-faint); font-size: 12.5px; }
+  .file .size { color: var(--accent-soft); font-size: 11.5px; }
+  .empty { color: var(--text-faint); font-size: 13px; }
 
   #modal,
   #export {
@@ -407,7 +408,7 @@ PAGE = r"""<!DOCTYPE html>
   #modal-body pre,
   #export-body pre {
     margin: 0; white-space: pre-wrap; word-break: break-word;
-    font-size: 12.5px; line-height: 1.55; color: var(--text);
+    font-size: 13px; line-height: 1.6; color: var(--text);
     background: #141417; border: 1px solid var(--border-soft);
     border-radius: 12px; padding: 14px;
   }
@@ -415,7 +416,7 @@ PAGE = r"""<!DOCTYPE html>
   .arch-row {
     display: flex; justify-content: space-between; gap: 14px;
     background: var(--bg-panel-2); border: 1px solid rgba(224, 82, 77, .38);
-    border-radius: 10px; padding: 8px 12px; font-size: 13px;
+    border-radius: 10px; padding: 8px 12px; font-size: 13.5px;
   }
   .arch-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .arch-row .s { color: var(--accent-soft); flex: none; }
@@ -427,7 +428,7 @@ PAGE = r"""<!DOCTYPE html>
     border: 1px solid var(--border);
     border-radius: 10px;
     padding: 8px 12px;
-    font-size: 13px;
+    font-size: 13.5px;
     cursor: pointer;
     transition: border-color .18s ease;
   }
@@ -444,7 +445,7 @@ PAGE = r"""<!DOCTYPE html>
     transition: border-color .2s ease;
   }
   #export-path:focus { outline: none; border-color: rgba(224, 82, 77, .55); }
-  .exp-btn { padding: 9px 16px; font-size: 13px; }
+  .exp-btn { padding: 9px 16px; font-size: 14px; }
   .exp-btn.primary { background: linear-gradient(135deg, var(--accent) 0%, var(--accent-soft) 100%); color: #fff; }
   .exp-btn.ghost { background: var(--bg-panel-2); color: var(--text-dim); }
   .exp-btn.ghost:hover { background: var(--bg-hover); color: var(--text); }
@@ -465,7 +466,7 @@ PAGE = r"""<!DOCTYPE html>
     border: 1px solid var(--border);
     border-radius: 20px;
     padding: 6px 13px;
-    font-size: 12.5px;
+    font-size: 13.5px;
     font-weight: 500;
     box-shadow: none;
   }
@@ -484,7 +485,7 @@ PAGE = r"""<!DOCTYPE html>
     border: none;
     border-radius: 20px;
     padding: 7px 14px;
-    font-size: 12.5px;
+    font-size: 13.5px;
     font-weight: 500;
     box-shadow: none;
   }
