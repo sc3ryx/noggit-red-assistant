@@ -264,11 +264,12 @@ PAGE = r"""<!DOCTYPE html>
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     width: 100%;
     background: var(--bg-panel-2); color: var(--text);
-    border: 1px solid var(--border); border-radius: 12px;
+    border: 2px solid rgba(224, 82, 77, .55); border-radius: 12px;
+    animation: redPulse 2.8s ease-in-out infinite;
     padding: 9px 12px; font: inherit; font-size: 13px;
     cursor: pointer; transition: border-color .2s ease, background .2s ease;
   }
-  #model-btn:hover { border-color: rgba(224, 82, 77, .45); }
+  #model-btn:hover { border-color: rgba(224, 82, 77, .75); }
   #model-btn svg { flex: none; color: var(--text-dim); transition: transform .2s ease; }
   #modelbox.open #model-btn svg { transform: rotate(180deg); }
   #model-cur { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -644,12 +645,12 @@ PAGE = r"""<!DOCTYPE html>
   .regen:hover { color: var(--text); border-color: rgba(224, 82, 77, .55); }
   .msg { position: relative; }
   .msg-meta {
-    position: absolute; left: 4px; bottom: -19px;
-    display: inline-flex; align-items: center; gap: 6px;
+    display: flex; align-items: center; gap: 6px;
+    margin-top: 7px; margin-bottom: -2px;
     opacity: 0; transition: opacity .18s ease;
-    pointer-events: none; z-index: 2;
+    pointer-events: none;
   }
-  .msg.user .msg-meta { left: auto; right: 4px; }
+  .msg.user .msg-meta { justify-content: flex-end; }
   .msg:hover .msg-meta { opacity: 1; }
   .msg-time {
     font-size: 11px; letter-spacing: .03em; white-space: nowrap;
@@ -706,8 +707,8 @@ PAGE = r"""<!DOCTYPE html>
 
   #mode {
     position: relative;
-    display: inline-flex;
-    width: max-content;
+    display: flex;
+    width: 100%;
     margin-bottom: 9px;
   }
   #mode button {
@@ -715,9 +716,11 @@ PAGE = r"""<!DOCTYPE html>
     color: var(--text-dim);
     border: 2px solid rgba(224, 82, 77, .55);
     animation: redPulse 2.8s ease-in-out infinite;
-    border-radius: 20px;
-    padding: 7px 14px;
-    font-size: 13.5px;
+    border-radius: 12px;
+    width: 100%;
+    text-align: left;
+    padding: 9px 12px;
+    font-size: 13px;
     font-weight: 500;
     box-shadow: none;
   }
