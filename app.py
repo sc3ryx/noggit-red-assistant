@@ -160,7 +160,7 @@ PAGE = r"""<!DOCTYPE html>
     font-size: 12.5px;
     display: inline-flex; align-items: center; gap: 6px;
     background: var(--bg-panel-2);
-    border: 1.5px solid rgba(224, 82, 77, .45);
+    border: 2px solid rgba(224, 82, 77, .55);
     animation: redPulse 2.8s ease-in-out infinite;
     color: var(--text);
     padding: 6px 13px;
@@ -284,7 +284,7 @@ PAGE = r"""<!DOCTYPE html>
   #health.ok .dot { background: #3ecf6f; box-shadow: 0 0 8px rgba(62, 207, 111, .7); animation: pulseGreen 2.2s ease-in-out infinite; }
   #health.warn .dot { background: #e0a94d; box-shadow: 0 0 8px rgba(224, 169, 77, .6); }
   #health.down .dot { background: var(--accent); box-shadow: 0 0 8px rgba(224, 82, 77, .7); }
-  #send.stop { background: var(--bg-panel-2); color: var(--accent-soft); border: 1.5px solid rgba(224, 82, 77, .6); animation: redPulse 2.8s ease-in-out infinite; }
+  #send.stop { background: var(--bg-panel-2); color: var(--accent-soft); border: 2px solid rgba(224, 82, 77, .7); animation: redPulse 2.8s ease-in-out infinite; }
   #dropzone {
     position: fixed; inset: 0;
     background: rgba(26, 26, 30, .85);
@@ -299,7 +299,7 @@ PAGE = r"""<!DOCTYPE html>
     width: 38px; height: 38px; border-radius: 50%; padding: 0;
     display: flex; align-items: center; justify-content: center;
     background: var(--bg-panel); color: var(--accent-soft);
-    border: 1.5px solid rgba(224, 82, 77, .45);
+    border: 2px solid rgba(224, 82, 77, .55);
     cursor: pointer; z-index: 30;
     box-shadow: 0 4px 14px rgba(0, 0, 0, .3);
     animation: redPulse 2.8s ease-in-out infinite;
@@ -441,7 +441,7 @@ PAGE = r"""<!DOCTYPE html>
   .file {
     display: flex; align-items: center; gap: 8px;
     background: var(--bg-panel-2);
-    border: 1.5px solid rgba(224, 82, 77, .45);
+    border: 2px solid rgba(224, 82, 77, .55);
     border-radius: 12px;
     padding: 9px 12px;
     font-size: 13.5px;
@@ -537,7 +537,7 @@ PAGE = r"""<!DOCTYPE html>
   .arch-list { display: flex; flex-direction: column; gap: 6px; }
   .arch-row {
     display: flex; justify-content: space-between; gap: 14px;
-    background: var(--bg-panel-2); border: 1.5px solid rgba(224, 82, 77, .45);
+    background: var(--bg-panel-2); border: 2px solid rgba(224, 82, 77, .55);
     border-radius: 10px; padding: 8px 12px; font-size: 13.5px;
     animation: redPulse 2.8s ease-in-out infinite;
   }
@@ -605,7 +605,7 @@ PAGE = r"""<!DOCTYPE html>
   .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   #exportbtn {
     background: transparent; color: var(--accent-soft);
-    border: 1.5px solid rgba(224, 82, 77, .45); border-radius: 10px;
+    border: 2px solid rgba(224, 82, 77, .55); border-radius: 10px;
     animation: redPulse 2.8s ease-in-out infinite;
     padding: 5px 10px; font-size: 12px; font-weight: 600;
     box-shadow: none; flex: none;
@@ -661,8 +661,8 @@ PAGE = r"""<!DOCTYPE html>
   #mode-menu button.sel .mode-desc { color: var(--accent-soft); }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
   @keyframes redPulse {
-    0%, 100% { box-shadow: 0 0 4px rgba(224, 82, 77, .16); }
-    50% { box-shadow: 0 0 12px rgba(224, 82, 77, .5); }
+    0%, 100% { box-shadow: 0 0 5px rgba(224, 82, 77, .25); }
+    50% { box-shadow: 0 0 15px rgba(224, 82, 77, .6); }
   }
 
   @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
