@@ -170,7 +170,7 @@ PAGE = r"""<!DOCTYPE html>
     cursor: pointer;
     transition: all .18s ease;
   }
-  .att::before { content: "\u2193"; color: var(--accent-soft); font-weight: 700; }
+  .att::before { content: "↓"; color: var(--accent-soft); font-weight: 700; }
   .att:hover { border-color: var(--accent); background: var(--bg-hover); transform: translateY(-1px); }
   .att .sz { color: var(--accent-soft); font-size: 11.5px; }
   .att .ico { font-size: 14px; line-height: 1; display: inline-flex; }
@@ -1088,41 +1088,53 @@ async function refreshFiles() {
   updateQuickButtons();
 }
 
+let pendingThumbs = {};
+
 function renderChips() {
   chips.innerHTML = '';
   pending.forEach((n, i) => {
     const c = document.createElement('span'); c.className = 'chip';
-    if (archIco(n)) { c.innerHTML = archIconSvg() + ' ' + esc(n); }
+    if (isImg(n) && pendingThumbs[n]) {
+      const img = document.createElement('img'); img.className = 'thumb'; img.src = pendingThumbs[n];
+      c.appendChild(img);
+      const lbl = document.createElement('span'); lbl.textContent = n; c.appendChild(lbl);
+    } else if (archIco(n)) { c.innerHTML = archIconSvg() + ' ' + esc(n); }
     else { c.textContent = iconFor(n) + ' ' + n; }
     const x = document.createElement('button');
     x.className = 'chip-x'; x.type = 'button';
     x.title = 'Убрать вложение'; x.textContent = '✕';
-    x.onclick = () => { pending.splice(i, 1); renderChips(); };
+    x.onclick = () => {
+      if (pendingThumbs[n]) { URL.revokeObjectURL(pendingThumbs[n]); delete pendingThumbs[n]; }
+      pending.splice(i, 1); renderChips();
+    };
     c.appendChild(x);
     chips.appendChild(c);
   });
 }
 
 attach.onclick = () => fileinput.click();
+async function uploadOne(f) {
+  if (isImg(f.name)) { try { pendingThumbs[f.name] = URL.createObjectURL(f); } catch (e) {} }
+  pending.push(f.name);
+  renderChips();
+  try {
+    const fd = new FormData();
+    fd.append('file', f);
+    const r = await fetch('/api/upload', { method: 'POST', body: fd });
+    if (r.ok) {
+      const d = await r.json().catch(() => ({}));
+      if (d.unpacked) addMsg('📦 ' + f.name + ' распакован в папку ' + d.unpacked + ' (' + d.unpacked_files + ' файлов). Файлы готовы — агент увидит их сам.', 'bot');
+      else if (d.unpacked_error) addMsg('⚠️ Не удалось распаковать ' + f.name + ': ' + d.unpacked_error, 'bot');
+    }
+    else { const e = await r.json().catch(() => ({})); addMsg('Ошибка загрузки: ' + (e.error || f.name), 'bot error'); }
+  } catch (err) {
+    addMsg('⚠️ Не удалось загрузить ' + f.name + ' — сервер не ответил. Попробуй ещё раз.', 'bot error');
+  }
+}
+
 async function uploadFiles(fileList) {
   status.textContent = 'Загрузка...';
-  for (const f of fileList) {
-    pending.push(f.name);
-    renderChips();
-    try {
-      const fd = new FormData();
-      fd.append('file', f);
-      const r = await fetch('/api/upload', { method: 'POST', body: fd });
-      if (r.ok) {
-        const d = await r.json().catch(() => ({}));
-        if (d.unpacked) addMsg('📦 ' + f.name + ' распакован в папку ' + d.unpacked + ' (' + d.unpacked_files + ' файлов). Файлы готовы — агент увидит их сам.', 'bot');
-        else if (d.unpacked_error) addMsg('⚠️ Не удалось распаковать ' + f.name + ': ' + d.unpacked_error, 'bot');
-      }
-      else { const e = await r.json().catch(() => ({})); addMsg('Ошибка загрузки: ' + (e.error || f.name), 'bot error'); }
-    } catch (err) {
-      addMsg('⚠️ Не удалось загрузить ' + f.name + ' — сервер не ответил. Попробуй ещё раз.', 'bot error');
-    }
-  }
+  await Promise.all([...fileList].map(uploadOne));
   status.textContent = '🐵 Noggit Ассистент ожидает запроса';
   refreshFiles();
 }
@@ -1264,6 +1276,7 @@ async function doSend(opts) {
     input.value = '';
     fitInput();
     chips.innerHTML = '';
+    for (const n of pending) { if (pendingThumbs[n]) { URL.revokeObjectURL(pendingThumbs[n]); delete pendingThumbs[n]; } }
     pending = [];
     bot = addMsg('', 'bot');
   }
