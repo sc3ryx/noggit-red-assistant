@@ -2,7 +2,7 @@
 
 Backends (NOGGIT_BACKEND in .env):
 - "ollama" (default): free local model, requires Ollama running (https://ollama.com)
-- "mistral": Mistral "Experiment" free tier (online), key in mistral_key.txt / NOGGIT_MISTRAL_API_KEY
+- "cf": Cloudflare Workers AI (free online tier), account id in cf_account.txt, key in cf_key.txt
 - "groq": Groq API (free online tier, very fast), key in groq_key.txt / NOGGIT_GROQ_API_KEY
 """
 
@@ -45,14 +45,15 @@ GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 _GROQ_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3-32b"]
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 _GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
-MISTRAL_BASE_URL = "https://api.mistral.ai/v1"
-_MISTRAL_MODELS = ["mistral-small-latest", "codestral-latest", "ministral-14b-latest"]
+CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4/accounts"
+_CF_MODELS = ["@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"]
 
 _MODEL_FILE = Path(__file__).resolve().parent / "model.txt"
 _BACKEND_FILE = Path(__file__).resolve().parent / "backend.txt"
 _GROQ_KEY_FILE = Path(__file__).resolve().parent / "groq_key.txt"
 _GEMINI_KEY_FILE = Path(__file__).resolve().parent / "gemini_key.txt"
-_MISTRAL_KEY_FILE = Path(__file__).resolve().parent / "mistral_key.txt"
+_CF_ACCOUNT_FILE = Path(__file__).resolve().parent / "cf_account.txt"
+_CF_KEY_FILE = Path(__file__).resolve().parent / "cf_key.txt"
 
 
 def load_saved_backend() -> str:
@@ -61,7 +62,7 @@ def load_saved_backend() -> str:
         value = _BACKEND_FILE.read_text(encoding="utf-8").strip().lower()
     except OSError:
         value = ""
-    return value if value in ("ollama", "groq", "gemini", "mistral") else ""
+    return value if value in ("ollama", "groq", "gemini", "cf") else ""
 
 
 def save_backend(backend: str) -> None:
@@ -119,32 +120,63 @@ def gemini_api_key() -> str:
     return key
 
 
-def load_mistral_key() -> str:
+def load_cf_account() -> str:
     try:
-        return _MISTRAL_KEY_FILE.read_text(encoding="utf-8").strip()
+        return _CF_ACCOUNT_FILE.read_text(encoding="utf-8").strip()
     except OSError:
         return ""
 
 
-def save_mistral_key(key: str) -> None:
+def save_cf_account(account: str) -> None:
+    account = (account or "").strip()
+    try:
+        _CF_ACCOUNT_FILE.write_text(account, encoding="utf-8")
+    except OSError:
+        pass
+    if account:
+        os.environ["NOGGIT_CF_ACCOUNT_ID"] = account
+
+
+def cf_account_id() -> str:
+    account = os.environ.get("NOGGIT_CF_ACCOUNT_ID", "").strip()
+    if not account:
+        account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    return account
+
+
+def cf_base_url() -> str:
+    account = cf_account_id()
+    if not account:
+        return ""
+    return f"{CLOUDFLARE_API_BASE}/{account}/ai/v1"
+
+
+def load_cf_key() -> str:
+    try:
+        return _CF_KEY_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def save_cf_key(key: str) -> None:
     key = (key or "").strip()
     try:
-        _MISTRAL_KEY_FILE.write_text(key, encoding="utf-8")
+        _CF_KEY_FILE.write_text(key, encoding="utf-8")
     except OSError:
         pass
     if key:
-        os.environ["NOGGIT_MISTRAL_API_KEY"] = key
+        os.environ["NOGGIT_CF_API_KEY"] = key
 
 
-def mistral_api_key() -> str:
-    key = os.environ.get("NOGGIT_MISTRAL_API_KEY", "").strip()
+def cf_api_key() -> str:
+    key = os.environ.get("NOGGIT_CF_API_KEY", "").strip()
     if not key:
-        key = os.environ.get("MISTRAL_API_KEY", "").strip()
+        key = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     return key
 
 
 BACKEND = load_saved_backend() or os.environ.get("NOGGIT_BACKEND", "ollama").strip().lower()
-if BACKEND not in ("ollama", "groq", "gemini", "mistral"):
+if BACKEND not in ("ollama", "groq", "gemini", "cf"):
     BACKEND = "ollama"
 os.environ["NOGGIT_BACKEND"] = BACKEND
 
@@ -158,10 +190,15 @@ if BACKEND == "gemini" and not gemini_api_key():
     if key:
         os.environ["NOGGIT_GEMINI_API_KEY"] = key
 
-if BACKEND == "mistral" and not mistral_api_key():
-    key = load_mistral_key()
-    if key:
-        os.environ["NOGGIT_MISTRAL_API_KEY"] = key
+if BACKEND == "cf":
+    if not cf_account_id():
+        account = load_cf_account()
+        if account:
+            os.environ["NOGGIT_CF_ACCOUNT_ID"] = account
+    if not cf_api_key():
+        key = load_cf_key()
+        if key:
+            os.environ["NOGGIT_CF_API_KEY"] = key
 
 
 def load_saved_model() -> str:
@@ -181,7 +218,7 @@ def save_model(model: str) -> None:
 
 _DEFAULT_MODELS = {
     "ollama": "qwen3-coder:30b",
-    "mistral": "mistral-small-latest",
+    "cf": "@cf/openai/gpt-oss-120b",
     "groq": "openai/gpt-oss-120b",
     "gemini": "gemini-3.8-flash",
 }
@@ -190,8 +227,8 @@ if BACKEND == "groq" and MODEL not in _GROQ_MODELS:
     MODEL = _DEFAULT_MODELS["groq"]
 if BACKEND == "gemini" and MODEL not in _GEMINI_MODELS:
     MODEL = _DEFAULT_MODELS["gemini"]
-if BACKEND == "mistral" and MODEL not in _MISTRAL_MODELS:
-    MODEL = _DEFAULT_MODELS["mistral"]
+if BACKEND == "cf" and MODEL not in _CF_MODELS:
+    MODEL = _DEFAULT_MODELS["cf"]
 
 
 def _build_completion():
@@ -215,11 +252,13 @@ def _build_completion():
             api_key_env_var="NOGGIT_GEMINI_API_KEY",
             timeout=120.0,
         )
-    if BACKEND == "mistral":
+    if BACKEND == "cf":
+        if not cf_base_url():
+            return None
         return OpenAICompletionConfig(
             model=MODEL,
-            base_url=MISTRAL_BASE_URL,
-            api_key_env_var="NOGGIT_MISTRAL_API_KEY",
+            base_url=cf_base_url(),
+            api_key_env_var="NOGGIT_CF_API_KEY",
             timeout=120.0,
         )
     return None
@@ -232,7 +271,7 @@ def apply_backend(backend: str) -> None:
     """Switch Ollama/Groq at runtime: rebuild MODEL and the completion config."""
     global BACKEND, MODEL, COMPLETION
     backend = (backend or "").strip().lower()
-    if backend not in ("ollama", "groq", "gemini", "mistral"):
+    if backend not in ("ollama", "groq", "gemini", "cf"):
         backend = "ollama"
     BACKEND = backend
     os.environ["NOGGIT_BACKEND"] = backend
@@ -245,14 +284,19 @@ def apply_backend(backend: str) -> None:
         key = load_gemini_key()
         if key:
             os.environ["NOGGIT_GEMINI_API_KEY"] = key
-    if backend == "mistral" and not mistral_api_key():
-        key = load_mistral_key()
-        if key:
-            os.environ["NOGGIT_MISTRAL_API_KEY"] = key
+    if backend == "cf":
+        if not cf_account_id():
+            account = load_cf_account()
+            if account:
+                os.environ["NOGGIT_CF_ACCOUNT_ID"] = account
+        if not cf_api_key():
+            key = load_cf_key()
+            if key:
+                os.environ["NOGGIT_CF_API_KEY"] = key
     COMPLETION = _build_completion()
     _agent_kwargs["model"] = MODEL
-    _agent_kwargs["instructions"] = _GROQ_INSTRUCTIONS if backend in ("groq", "gemini", "mistral") else AGENT_INSTRUCTIONS
-    _agent_kwargs["tools"] = _GROQ_TOOLS if backend in ("groq", "gemini", "mistral") else _ALL_TOOLS
+    _agent_kwargs["instructions"] = _GROQ_INSTRUCTIONS if backend in ("groq", "gemini", "cf") else AGENT_INSTRUCTIONS
+    _agent_kwargs["tools"] = _GROQ_TOOLS if backend in ("groq", "gemini", "cf") else _ALL_TOOLS
     if COMPLETION is not None:
         _agent_kwargs["completion"] = COMPLETION
     save_backend(backend)
@@ -564,8 +608,8 @@ _agent_kwargs = dict(
     model=MODEL,
     builtins=Builtins.none(),
     name="noggit-red-assistant",
-    instructions=_GROQ_INSTRUCTIONS if BACKEND in ("groq", "gemini", "mistral") else AGENT_INSTRUCTIONS,
-    tools=_GROQ_TOOLS if BACKEND in ("groq", "gemini", "mistral") else _ALL_TOOLS,
+    instructions=_GROQ_INSTRUCTIONS if BACKEND in ("groq", "gemini", "cf") else AGENT_INSTRUCTIONS,
+    tools=_GROQ_TOOLS if BACKEND in ("groq", "gemini", "cf") else _ALL_TOOLS,
 )
 if COMPLETION is not None:
     _agent_kwargs["completion"] = COMPLETION
