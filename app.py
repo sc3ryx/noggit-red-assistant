@@ -689,7 +689,7 @@ PAGE = r"""<!DOCTYPE html>
     </div>
     <button id="newchat" title="Начать новый чат">+ Новый чат</button>
     <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
-    <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🩺 Лог</button>
+    <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🔧 Лог</button>
     <div id="modelbox">
       <button id="model-btn" title="Модель агента (Ollama)">
         <span id="model-cur">Модель…</span>
@@ -791,7 +791,7 @@ PAGE = r"""<!DOCTYPE html>
 <div id="diagmodal" hidden>
   <div id="diag-card">
     <div id="diag-head">
-      <span id="diag-title">🩺 Журнал диагностики</span>
+      <span id="diag-title">🔧 Журнал диагностики</span>
       <span id="diag-tools">
         <button id="diag-copy" class="exp-btn ghost">Скопировать</button>
         <button id="diag-close">✕</button>
