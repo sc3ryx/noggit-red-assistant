@@ -280,13 +280,15 @@ PAGE = r"""<!DOCTYPE html>
   #dropzone[hidden] { display: none; }
   #tobottom {
     position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%);
-    width: 38px; height: 38px; border-radius: 50%;
+    width: 38px; height: 38px; border-radius: 50%; padding: 0;
+    display: flex; align-items: center; justify-content: center;
     background: var(--bg-panel); color: var(--accent-soft);
-    border: 1px solid rgba(224, 82, 77, .55);
-    font-size: 17px; line-height: 1; cursor: pointer; z-index: 30;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
-    transition: background .2s ease, transform .2s ease;
+    border: 1px solid rgba(224, 82, 77, .45);
+    cursor: pointer; z-index: 30;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .3);
+    transition: background .2s ease, transform .2s ease, border-color .2s ease;
   }
+  #tobottom svg { display: block; margin: 0 auto; }
   #tobottom:hover { background: var(--bg-hover); transform: translateX(-50%) translateY(-2px); }
   #tobottom[hidden] { display: none; }
   #newchat {
@@ -656,7 +658,11 @@ PAGE = r"""<!DOCTYPE html>
   </aside>
   <section id="chat">
     <div id="messages"></div>
-    <button id="tobottom" title="Пролистать в самый низ" hidden>↓</button>
+    <button id="tobottom" title="Пролистать в самый низ" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 5v14M6 13l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
     <div id="bar">
       <div id="bar-inner">
         <div id="quick">
@@ -770,8 +776,12 @@ const status = document.getElementById('status');
 const dropzone = document.getElementById('dropzone');
 const tobottom = document.getElementById('tobottom');
 tobottom.onclick = () => { messagesEl.scrollTop = messagesEl.scrollHeight; updateToBottom(); };
+const barEl = document.getElementById('bar');
+function positionToBottom() { tobottom.style.bottom = (barEl.offsetHeight + 14) + 'px'; }
 messagesEl.addEventListener('scroll', updateToBottom);
-window.addEventListener('resize', updateToBottom);
+window.addEventListener('resize', () => { positionToBottom(); updateToBottom(); });
+positionToBottom();
+if (window.ResizeObserver) { new ResizeObserver(positionToBottom).observe(barEl); }
 let pending = [];
 let busy = false;
 let chatId = localStorage.getItem('noggit_chat_id') || null;
