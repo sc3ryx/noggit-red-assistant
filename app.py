@@ -2201,6 +2201,13 @@ _LANG_NOTE = (
 )
 
 
+FAST_SUFFIX = (
+    "\n\n(FAST MODE: answer right away - no long deliberation. "
+    "Act directly, do the task with tools at once, verify only what is cheap. "
+    "/no_think)"
+)
+
+
 THOUGHTFUL_SUFFIX = (
     "\n\n(THOUGHTFUL MODE: before acting, analyze what the user actually wants, step by step. "
     "Restate your understanding of the goal in one short line first. If the request is "
@@ -2298,6 +2305,8 @@ async def chat(request: Request) -> StreamingResponse:
                     )
                 if thoughtful:
                     full_message += THOUGHTFUL_SUFFIX
+                else:
+                    full_message += FAST_SUFFIX
 
                 turn_counter = [0]
                 partial_text = [""]

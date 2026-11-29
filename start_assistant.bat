@@ -22,6 +22,14 @@ if not defined OLLAMA_CONTEXT_LENGTH (
   setx OLLAMA_CONTEXT_LENGTH 16384 >nul
   set "OLLAMA_CONTEXT_LENGTH=16384"
 )
+if not defined OLLAMA_NUM_PARALLEL (
+  setx OLLAMA_NUM_PARALLEL 1 >nul
+  set "OLLAMA_NUM_PARALLEL=1"
+)
+if not defined OLLAMA_MAX_LOADED_MODELS (
+  setx OLLAMA_MAX_LOADED_MODELS 1 >nul
+  set "OLLAMA_MAX_LOADED_MODELS=1"
+)
 
 where uv >nul 2>nul
 if errorlevel 1 (
