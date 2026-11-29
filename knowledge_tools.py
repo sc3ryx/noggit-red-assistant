@@ -42,7 +42,7 @@ async def search_knowledge(query: str) -> list[dict[str, object]]:
             scored.append((score, title, body))
     scored.sort(key=lambda item: -item[0])
     groq = os.environ.get("NOGGIT_BACKEND", "").strip().lower() == "groq"
-    top, body_cap = (3, 1500) if groq else (6, 2600)
+    top, body_cap = (2, 1200) if groq else (6, 2600)
     return [
         {"section": title, "text": body[:body_cap]}
         for _, title, body in scored[:top]

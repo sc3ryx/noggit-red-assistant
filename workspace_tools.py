@@ -91,7 +91,7 @@ def _is_groq() -> bool:
 async def list_workspace_files() -> list[dict[str, object]]:
     """List files in the workspace with their sizes, including files unpacked from archives (folder unpacked/). The list may be truncated - narrow it down by folder if needed."""
     files = list_files(include_unpacked=True)
-    limit = 100 if _is_groq() else 400
+    limit = 60 if _is_groq() else 400
     if len(files) <= limit:
         return files
     extra = len(files) - limit
@@ -110,7 +110,7 @@ async def read_workspace_file(path: str) -> str:
     if target.stat().st_size > MAX_FILE_BYTES:
         raise agents.ToolError(f"Файл '{path}' слишком большой для чтения как текст (максимум 10 МБ).")
     text = target.read_text(encoding="utf-8", errors="replace")
-    cap = 8000 if _is_groq() else 60000
+    cap = 4000 if _is_groq() else 60000
     if len(text) > cap:
         total = len(text)
         text = (
