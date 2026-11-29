@@ -102,6 +102,8 @@ PAGE = r"""<!DOCTYPE html>
     box-shadow: 0 4px 14px rgba(224, 82, 77, .35);
     flex: none;
   }
+  #busywarn { font-size: 12.5px; color: var(--accent-soft); display: block; padding: 8px 6px 0; min-height: 18px; }
+  #busywarn[hidden] { display: none; }
   #status { font-size: 12.5px; color: var(--text-dim); display: block; padding: 8px 6px 2px; min-height: 18px; }
   #bk-body { overflow: auto; padding: 18px; }
   #bk-list .empty { display: block; padding: 26px 8px; text-align: center; line-height: 1.65; font-size: 13px; }
@@ -276,23 +278,25 @@ PAGE = r"""<!DOCTYPE html>
   #model-cur { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #model-menu {
     position: absolute; top: calc(100% + 6px); left: 0; right: 0;
-    background: var(--bg-panel); border: 1px solid var(--border);
-    border-radius: 14px; box-shadow: 0 12px 34px rgba(0, 0, 0, .45);
-    padding: 6px; display: flex; flex-direction: column; gap: 2px;
+    background: var(--bg-panel-2); border: 2px solid rgba(224, 82, 77, .55);
+    border-radius: 12px;
+    padding: 6px; display: flex; flex-direction: column; gap: 3px;
     z-index: 55; max-height: 260px; overflow-y: auto;
-    animation: fadeUp .18s ease both;
+    animation: fadeUp .18s ease both, redPulse 2.8s ease-in-out infinite;
   }
   #model-menu[hidden] { display: none; }
   #model-menu button {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
     text-align: left; width: 100%;
     background: transparent; color: var(--text);
     border: none; border-radius: 10px; padding: 9px 12px;
     font: inherit; font-size: 12.5px; cursor: pointer;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     transition: background .15s ease;
   }
   #model-menu button:hover { background: var(--bg-hover); }
   #model-menu button.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
+  .m-sub { font-size: 10.5px; font-weight: 400; color: var(--text-faint); }
+  #model-menu button.sel .m-sub { color: var(--accent-soft); }
   #health { display: flex; align-items: center; gap: 8px; padding: 4px 6px 2px; font-size: 12.5px; color: var(--text-dim); }
   #health .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #7a7a83; transition: all .3s ease; }
   @keyframes pulseGreen {
@@ -749,10 +753,11 @@ PAGE = r"""<!DOCTYPE html>
   #mode button.sel { background: transparent; color: var(--text-dim); }
   #mode-menu {
     position: absolute; top: calc(100% + 6px); left: 0; right: 0;
-    background: var(--bg-panel); border: 1px solid var(--border);
-    border-radius: 14px; box-shadow: 0 12px 34px rgba(0, 0, 0, .45);
-    padding: 6px; display: flex; flex-direction: column; gap: 2px;
-    min-width: 260px; z-index: 40; animation: fadeUp .18s ease both;
+    background: var(--bg-panel-2); border: 2px solid rgba(224, 82, 77, .55);
+    border-radius: 12px;
+    padding: 6px; display: flex; flex-direction: column; gap: 3px;
+    min-width: 260px; z-index: 40;
+    animation: fadeUp .18s ease both, redPulse 2.8s ease-in-out infinite;
   }
   #mode-menu[hidden] { display: none; }
   #mode-menu button {
@@ -818,6 +823,7 @@ PAGE = r"""<!DOCTYPE html>
     </div>
     <h2>Чаты</h2>
     <div id="chatitems"></div>
+    <span id="busywarn" hidden></span>
     <span id="status">🐵 Noggit Ассистент ожидает запроса</span>
     <span id="health" title=""><span class="dot"></span><span id="health-txt">Проверяю Ollama...</span></span>
   </aside>
@@ -1585,6 +1591,15 @@ send.onclick = () => {
   doSend();
 };
 
+const busyWarn = document.getElementById('busywarn');
+let busyWarnTimer = null;
+function showBusyWarn(text) {
+  busyWarn.textContent = text;
+  busyWarn.hidden = false;
+  if (busyWarnTimer) clearTimeout(busyWarnTimer);
+  busyWarnTimer = setTimeout(() => { busyWarn.hidden = true; }, 15000);
+}
+
 const modelBtn = document.getElementById('model-btn');
 const modelMenu = document.getElementById('model-menu');
 const modelCur = document.getElementById('model-cur');
@@ -1609,7 +1624,13 @@ function fillModelSelect(models, current) {
   for (const m of models) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = modelLabel(m);
+    const lab = document.createElement('span');
+    lab.textContent = modelLabel(m);
+    const sub = document.createElement('span');
+    sub.className = 'm-sub';
+    sub.textContent = m;
+    b.appendChild(lab);
+    b.appendChild(sub);
     b.title = m;
     if (m === current) b.classList.add('sel');
     b.onclick = () => { modelMenu.hidden = true; modelBox.classList.remove('open'); selectModel(m); };
@@ -1684,7 +1705,7 @@ const exportModal = document.getElementById('export');
 document.getElementById('export-close').onclick = () => { exportModal.hidden = true; };
 exportModal.onclick = e => { if (e.target === exportModal) exportModal.hidden = true; };
 let exportDir = null;
-document.getElementById('exportbtn').onclick = () => { if (busy) { status.textContent = '🖐 Дождись ответа агента — потом открой экспорт.'; return; } openExport(); };
+document.getElementById('exportbtn').onclick = () => { if (busy) { showBusyWarn('⚠️ Дождись ответа агента — потом открой экспорт.'); return; } openExport(); };
 
 async function openExport() {
   const list = document.getElementById('export-list');
@@ -1776,7 +1797,7 @@ document.getElementById('export-go').onclick = async () => {
 const bkModal = document.getElementById('bkmodal');
 document.getElementById('bk-close').onclick = () => { bkModal.hidden = true; };
 bkModal.onclick = e => { if (e.target === bkModal) bkModal.hidden = true; };
-document.getElementById('backupsbtn').onclick = () => { if (busy) { status.textContent = '🖐 Дождись ответа агента — потом открой бэкапы.'; return; } openBackups(); };
+document.getElementById('backupsbtn').onclick = () => { if (busy) { showBusyWarn('⚠️ Дождись ответа агента — потом открой бэкапы.'); return; } openBackups(); };
 
 function bkDate(ts) {
   return new Date(ts * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
