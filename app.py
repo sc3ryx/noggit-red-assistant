@@ -456,14 +456,19 @@ PAGE = r"""<!DOCTYPE html>
     font-weight: 600;
   }
   #sidebar h2 { color: var(--text); font-size: 13px; }
-  #files { display: flex; flex-direction: column; gap: 8px; padding: 0 8px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  #files {
+    display: flex; flex-wrap: wrap; align-content: flex-start;
+    gap: 6px; padding: 2px 8px;
+    flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  }
   .file {
-    display: flex; align-items: center; gap: 8px;
+    display: inline-flex; align-items: center; gap: 6px;
+    max-width: 100%;
     background: var(--bg-panel-2);
     border: 2px solid rgba(224, 82, 77, .55);
-    border-radius: 12px;
-    padding: 9px 12px;
-    font-size: 13.5px;
+    border-radius: 20px;
+    padding: 5px 11px;
+    font-size: 12.5px; font-weight: 500; letter-spacing: .01em;
     transition: all .18s ease;
     animation: fadeUp .3s ease both;
   }
@@ -474,10 +479,10 @@ PAGE = r"""<!DOCTYPE html>
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    flex: 1;
+    flex: none; max-width: 170px;
   }
   .file a:hover { color: var(--accent-soft); }
-  .file .size { color: var(--accent-soft); font-size: 11.5px; }
+  .file .size { color: var(--accent-soft); font-size: 11px; letter-spacing: .02em; }
   .empty { color: var(--text-faint); font-size: 13px; }
 
   #modal,
@@ -673,8 +678,9 @@ PAGE = r"""<!DOCTYPE html>
   .msg-edit:hover { color: var(--accent); }
   .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   #sidebar .side-head { flex: none; }
+  #exportrow { display: flex; justify-content: center; flex: none; margin: 0 0 10px; }
   #exportbtn {
-    background: transparent; color: var(--accent-soft);
+    background: transparent; color: var(--text-dim);
     border: 2px solid rgba(224, 82, 77, .55); border-radius: 10px;
     animation: redPulse 2.8s ease-in-out infinite;
     padding: 5px 10px; font-size: 12px; font-weight: 600;
@@ -814,6 +820,8 @@ PAGE = r"""<!DOCTYPE html>
   <aside id="sidebar">
     <div class="side-head">
       <h2>📁 Файлы рабочей папки</h2>
+    </div>
+    <div id="exportrow">
       <button id="exportbtn" title="Скопировать файлы в папку с картой Noggit">📤 Экспорт</button>
     </div>
     <div id="files"></div>
@@ -931,6 +939,7 @@ function isImg(n) { return IMG_EXTS.includes(extOf(n)); }
 function iconFor(n) {
   const e = extOf(n);
   if (ARCH_EXTS.includes(e)) return '\ud83d\udcdc';
+  if (IMG_EXTS.includes(e)) return '\ud83d\uddbc\ufe0f';
   if (ADT_EXTS.includes(e)) return '\ud83d\uddfa\ufe0f';
   if (TEXT_EXTS.includes(e)) return '\ud83d\udcc4';
   return '\ud83d\udce6';
@@ -1038,20 +1047,11 @@ function addAttachments(div, names) {
   for (const n of names) {
     const a = document.createElement('a');
     a.className = 'att';
-    if (isImg(n)) {
-      a.classList.add('has-thumb');
-      const img = document.createElement('img');
-      img.className = 'thumb';
-      img.loading = 'lazy';
-      img.src = '/api/download/' + encodeURIComponent(n);
-      a.appendChild(img);
-    } else {
-      const ico = document.createElement('span');
-      ico.className = 'ico';
-      if (archIco(n)) { ico.innerHTML = archIconSvg(); }
-      else { ico.textContent = iconFor(n); }
-      a.appendChild(ico);
-    }
+    const ico = document.createElement('span');
+    ico.className = 'ico';
+    if (archIco(n)) { ico.innerHTML = archIconSvg(); }
+    else { ico.textContent = iconFor(n); }
+    a.appendChild(ico);
     const label = document.createElement('span');
     label.textContent = n;
     a.appendChild(label);
@@ -1152,22 +1152,14 @@ async function refreshFiles() {
   for (const f of files) {
     const d = document.createElement('div');
     d.className = 'file';
-    if (isImg(f.name)) {
-      const img = document.createElement('img');
-      img.className = 'thumb';
-      img.loading = 'lazy';
-      img.src = '/api/download/' + encodeURIComponent(f.name);
-      img.onerror = () => { const ico = document.createElement('span'); ico.className = 'ico'; ico.textContent = iconFor(f.name); img.replaceWith(ico); };
-      d.appendChild(img);
-    } else {
-      const ico = document.createElement('span');
-      ico.className = 'ico';
-      if (archIco(f.name)) { ico.innerHTML = archIconSvg(); }
-      else { ico.textContent = iconFor(f.name); }
-      d.appendChild(ico);
-    }
+    const ico = document.createElement('span');
+    ico.className = 'ico';
+    if (archIco(f.name)) { ico.innerHTML = archIconSvg(); }
+    else { ico.textContent = iconFor(f.name); }
+    d.appendChild(ico);
     const a = document.createElement('a');
     a.textContent = f.name;
+    a.title = f.name;
     a.onclick = () => openPreview(f.name);
     const s = document.createElement('span');
     s.className = 'size';
@@ -1179,23 +1171,16 @@ async function refreshFiles() {
   updateQuickButtons();
 }
 
-let pendingThumbs = {};
-
 function renderChips() {
   chips.innerHTML = '';
   pending.forEach((n, i) => {
     const c = document.createElement('span'); c.className = 'chip';
-    if (isImg(n) && pendingThumbs[n]) {
-      const img = document.createElement('img'); img.className = 'thumb'; img.src = pendingThumbs[n];
-      c.appendChild(img);
-      const lbl = document.createElement('span'); lbl.textContent = n; c.appendChild(lbl);
-    } else if (archIco(n)) { c.innerHTML = archIconSvg() + ' ' + esc(n); }
+    if (archIco(n)) { c.innerHTML = archIconSvg() + ' ' + esc(n); }
     else { c.textContent = iconFor(n) + ' ' + n; }
     const x = document.createElement('button');
     x.className = 'chip-x'; x.type = 'button';
     x.title = 'Убрать вложение'; x.textContent = '✕';
     x.onclick = () => {
-      if (pendingThumbs[n]) { URL.revokeObjectURL(pendingThumbs[n]); delete pendingThumbs[n]; }
       pending.splice(i, 1); renderChips();
     };
     c.appendChild(x);
@@ -1205,7 +1190,6 @@ function renderChips() {
 
 attach.onclick = () => fileinput.click();
 async function uploadOne(f) {
-  if (isImg(f.name)) { try { pendingThumbs[f.name] = URL.createObjectURL(f); } catch (e) {} }
   pending.push(f.name);
   renderChips();
   try {
@@ -1367,7 +1351,6 @@ async function doSend(opts) {
     input.value = '';
     fitInput();
     chips.innerHTML = '';
-    for (const n of pending) { if (pendingThumbs[n]) { URL.revokeObjectURL(pendingThumbs[n]); delete pendingThumbs[n]; } }
     pending = [];
     bot = addMsg('', 'bot');
   }
@@ -1675,15 +1658,7 @@ async function openExport() {
     cb.checked = /_edited/i.test(n) || ADT_EXTS.includes(extOf(n));
     const nm = document.createElement('span');
     nm.className = 'n';
-    if (isImg(n)) {
-      const img = document.createElement('img');
-      img.className = 'thumb';
-      img.loading = 'lazy';
-      img.src = '/api/download/' + encodeURIComponent(n);
-      img.onerror = () => img.remove();
-      nm.appendChild(img);
-      nm.appendChild(document.createTextNode(' ' + n));
-    } else if (archIco(n)) { nm.innerHTML = archIconSvg() + ' ' + esc(n); }
+    if (archIco(n)) { nm.innerHTML = archIconSvg() + ' ' + esc(n); }
     else { nm.textContent = iconFor(n) + ' ' + n; }
     const sz = document.createElement('span');
     sz.className = 's';
