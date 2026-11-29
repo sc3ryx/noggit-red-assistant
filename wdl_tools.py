@@ -25,7 +25,7 @@ from pathlib import Path
 from mistralai import agents
 
 from adt_tools import _chunks, _find_subchunk, _load_adt, _mcnks
-from workspace_tools import WORKSPACE_DIR, resolve_in_workspace
+from workspace_tools import WORKSPACE_DIR, resolve_in_workspace, resolve_file_fuzzy
 
 ADT_GRID = 129
 CHUNK_SIZE = 533.33333 / 16.0
@@ -37,7 +37,7 @@ _ADT_NAME_RE = re.compile(r"^(?P<map>.+)_(?P<tx>\d{1,2})_(?P<ty>\d{1,2})\.adt$",
 
 
 def _resolve(path: str) -> Path:
-    target = resolve_in_workspace(path)
+    target = resolve_file_fuzzy(path)
     if not target.is_file():
         raise agents.ToolError(f"Файл '{path}' не найден в рабочей папке. Проверь путь через list_workspace_files — распакованные архивы лежат в папке unpacked/.")
     return target

@@ -46,30 +46,46 @@ def resolve_in_workspace(relative_name: str) -> Path:
     return path
 
 
-def list_files() -> list[dict[str, object]]:
+def list_files(include_unpacked: bool = False) -> list[dict[str, object]]:
     files = []
     for path in sorted(WORKSPACE_DIR.rglob("*")):
         if path.is_file():
             rel = path.relative_to(WORKSPACE_DIR).as_posix()
-            if rel == "unpacked" or rel.startswith("unpacked/"):
+            if not include_unpacked and (rel == "unpacked" or rel.startswith("unpacked/")):
                 continue
             files.append({"name": rel, "size_bytes": path.stat().st_size})
     return files
 
 
+def resolve_file_fuzzy(path: str):
+    """Exact match first; otherwise find a file with the same name anywhere in the workspace."""
+    target = resolve_in_workspace(path)
+    if target.is_file():
+        return target
+    base = target.name
+    if not base:
+        return target
+    matches = sorted(
+        (p for p in WORKSPACE_DIR.rglob(base) if p.is_file()),
+        key=lambda p: (len(p.parts), str(p)),
+    )
+    return matches[0] if matches else target
+
+
 @agents.tool(model_access="direct")
 async def list_workspace_files() -> list[dict[str, object]]:
-    """List files in the workspace with their sizes."""
-    return list_files()
+    """List ALL files in the workspace with their sizes, including files unpacked from archives (folder unpacked/)."""
+    return list_files(include_unpacked=True)
 
 
 @agents.tool(model_access="direct")
 async def read_workspace_file(path: str) -> str:
     """Read a workspace file's full text content. Call list_workspace_files first to see what exists."""
-    target = resolve_in_workspace(path)
+    target = resolve_file_fuzzy(path)
     if not target.is_file():
-        available = ", ".join(f["name"] for f in list_files()) or "(empty)"
+        available = ", ".join(f["name"] for f in list_files(include_unpacked=True)) or "(empty)"
         raise agents.ToolError(f"Файл '{path}' не найден. Файлы рабочей папки: {available}")
+    path = target.relative_to(WORKSPACE_DIR).as_posix()
     if target.stat().st_size > MAX_FILE_BYTES:
         raise agents.ToolError(f"Файл '{path}' слишком большой для чтения как текст (максимум 10 МБ).")
     return target.read_text(encoding="utf-8", errors="replace")

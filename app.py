@@ -546,16 +546,19 @@ PAGE = r"""<!DOCTYPE html>
   #diag-tools { display: flex; gap: 8px; align-items: center; }
   #diag-copy,
   #diag-clear,
-  #diag-close {
+  #diag-close,
+  #bk-close {
     border: 2px solid rgba(224, 82, 77, .7);
     animation: redPulse 2.8s ease-in-out infinite;
   }
-  #diag-close { color: var(--accent-soft); font-weight: 700; }
+  #diag-close,
+  #bk-close { color: var(--accent-soft); font-weight: 700; }
   .copied-check {
     color: var(--accent-soft); font-weight: 700; margin-left: 2px;
     text-shadow: 0 0 8px rgba(224, 82, 77, .5);
   }
-  #diag-close:hover { background: var(--bg-hover); color: var(--accent-soft); }
+  #diag-close:hover,
+  #bk-close:hover { background: var(--bg-hover); color: var(--accent-soft); }
   #modal-body img { max-width: 100%; border-radius: 12px; display: block; }
   #modal-body pre,
   #export-body pre {
@@ -2153,6 +2156,13 @@ async def chat(request: Request) -> StreamingResponse:
                         if entry.__class__.__name__ == "ToolCallEntry":
                             stage = _stage_for_tool(entry.name)
                             stage_names.append(stage)
+                            try:
+                                _diag(
+                                    "TOOL_CALL",
+                                    f"{entry.name} args={json.dumps(entry.arguments, ensure_ascii=False)[:600]}",
+                                )
+                            except Exception:
+                                pass
                             queue.put_nowait({
                                 "stage": stage,
                                 "detail": _args_brief(entry.arguments),
@@ -2166,9 +2176,31 @@ async def chat(request: Request) -> StreamingResponse:
                                 if entry.is_error
                                 else "готово, разбираю результат"
                             )
+                            err_text = ""
+                            if entry.is_error:
+                                try:
+                                    parts = []
+                                    for block in entry.content or ():
+                                        t = getattr(block, "text", None)
+                                        if t:
+                                            parts.append(str(t))
+                                    err_text = " ".join(parts).strip()
+                                except Exception:
+                                    err_text = ""
+                                if err_text:
+                                    _diag("TOOL_ERROR", f"{tool_name}: {err_text[:4000]}")
+                            else:
+                                try:
+                                    total = sum(
+                                        len(str(getattr(block, "text", "") or ""))
+                                        for block in entry.content or ()
+                                    )
+                                    _diag("TOOL_RESULT", f"{tool_name}: {total} символов")
+                                except Exception:
+                                    pass
                             queue.put_nowait({
                                 "stage": f"{_stage_for_tool(tool_name)} — {outcome}",
-                                "detail": "",
+                                "detail": err_text[:300],
                             })
                     elif kind == "TextDelta":
                         if event.text:
@@ -2192,11 +2224,32 @@ async def chat(request: Request) -> StreamingResponse:
                 watch = asyncio.create_task(watcher())
                 try:
                     first_token = True
+                    last_stage = ""
+                    last_event_at = time.monotonic()
+                    silent_secs = 0
                     while True:
-                        item = await queue.get()
+                        try:
+                            item = await asyncio.wait_for(queue.get(), timeout=30)
+                        except asyncio.TimeoutError:
+                            silent_secs += 30
+                            _diag(
+                                "WAIT",
+                                f"нет событий уже {silent_secs} с — модель долго думает; "
+                                f"последний этап: {last_stage or '(старт запроса)'}",
+                            )
+                            continue
+                        silent_secs = 0
+                        stage_elapsed = time.monotonic() - last_event_at
+                        if stage_elapsed >= 15:
+                            _diag(
+                                "SLOW",
+                                f"этап «{last_stage or 'старт запроса'}» занял {stage_elapsed:.0f} с",
+                            )
+                        last_event_at = time.monotonic()
                         if item is None:
                             break
                         if "stage" in item:
+                            last_stage = item["stage"]
                             _diag("STAGE", (item["stage"] + " | " + item["detail"]) if item.get("detail") else item["stage"])
                         elif "delta" in item and first_token:
                             first_token = False
@@ -2284,7 +2337,11 @@ async def chat(request: Request) -> StreamingResponse:
                             except Exception:
                                 pass
                         chat_store.append_and_save(chat, "assistant", reply_text, changed)
-                        _diag("DONE", f"ответ {len(reply_text)} символов за {time.monotonic() - started_at:.0f} с")
+                        _diag(
+                            "DONE",
+                            f"ответ {len(reply_text)} символов за {time.monotonic() - started_at:.0f} с, "
+                            f"шагов={turn_counter[0]}",
+                        )
                         yield json.dumps(
                             {
                                 "done": True,
