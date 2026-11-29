@@ -713,7 +713,7 @@ PAGE = r"""<!DOCTYPE html>
   }
   #mode button {
     background: var(--bg-panel-2);
-    color: var(--text-dim);
+    color: var(--text);
     border: 2px solid rgba(224, 82, 77, .55);
     animation: redPulse 2.8s ease-in-out infinite;
     border-radius: 12px;
@@ -727,7 +727,7 @@ PAGE = r"""<!DOCTYPE html>
   #mode button:hover { color: var(--text); transform: none; box-shadow: none; }
   #mode button.sel { background: transparent; color: var(--text-dim); }
   #mode-menu {
-    position: absolute; bottom: calc(100% + 8px); left: 0;
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0;
     background: var(--bg-panel); border: 1px solid var(--border);
     border-radius: 14px; box-shadow: 0 12px 34px rgba(0, 0, 0, .45);
     padding: 6px; display: flex; flex-direction: column; gap: 2px;
@@ -736,10 +736,14 @@ PAGE = r"""<!DOCTYPE html>
   #mode-menu[hidden] { display: none; }
   #mode-menu button {
     display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
-    text-align: left; width: 100%; border-radius: 10px; padding: 9px 12px;
-    color: var(--accent-soft); font-weight: 600;
+    text-align: left; width: 100%;
+    background: transparent; color: var(--text);
+    border: none; border-radius: 10px; padding: 9px 12px;
+    font: inherit; font-size: 12.5px; cursor: pointer;
+    transition: background .15s ease;
   }
-  #mode-menu button.sel { background: transparent; color: var(--accent-soft); }
+  #mode-menu button:hover { background: var(--bg-hover); }
+  #mode-menu button.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
   .mode-desc { font-size: 11.5px; font-weight: 400; color: var(--text-faint); }
   #mode-menu button.sel .mode-desc { color: var(--accent-soft); }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
@@ -1941,6 +1945,7 @@ def _pack_changed(changed: list[str]) -> str | None:
 MAX_AGENT_TURNS = 30
 MAX_AGENT_SECONDS = 900
 HARD_AGENT_SECONDS = MAX_AGENT_SECONDS + 60
+FOLLOWUP_SECONDS = 150
 DIAG_PATH = Path(__file__).resolve().parent / "diagnostics.log"
 
 
@@ -2365,7 +2370,7 @@ async def chat(request: Request) -> StreamingResponse:
                                 "detail": _args_brief(leak_args),
                             })
                             result_note = await _run_leaked_tool(leak_name, leak_args)
-                            follow = await session.run(
+                            leak_task = asyncio.create_task(session.run(
                                 "(System note: your previous reply was accidentally sent as raw JSON "
                                 f'tool-call text {{"name": "{leak_name}", ...}} and never executed. '
                                 "The app executed the tool for you. Tool result:\n"
@@ -2374,24 +2379,56 @@ async def chat(request: Request) -> StreamingResponse:
                                 "person, address the user as ты. NEVER output tool calls as JSON "
                                 "text - call tools normally or write the final answer.)",
                                 on_event=on_event,
-                            )
-                            if follow.__class__.__name__ == "Completed":
+                            ))
+                            try:
+                                follow = await asyncio.wait_for(asyncio.shield(leak_task), timeout=FOLLOWUP_SECONDS)
+                            except asyncio.TimeoutError:
+                                leak_task.cancel()
+                                follow = None
+                                _diag("LEAK-TIMEOUT", f"продолжение после tool-call не уложилось в {FOLLOWUP_SECONDS} с — остановлено")
+                            if follow is not None and follow.__class__.__name__ == "Completed":
                                 reply_text = follow.text or ""
                                 continue
                             break
                         reply_text = _strip_thinking(reply_text)
-                        for _lang in range(2):
-                            if timed_out or not _mostly_latin(_main_text(reply_text)):
-                                break
+                        if not timed_out and _mostly_latin(_main_text(reply_text)):
                             _diag("RU-GUARD", "ответ написан не по-русски — перевожу на русский")
-                            queue.put_nowait({
-                                "stage": "Перевожу ответ на русский",
-                                "detail": "",
-                            })
-                            follow = await session.run(_LANG_NOTE, on_event=on_event)
-                            if follow.__class__.__name__ != "Completed":
-                                break
-                            reply_text = follow.text or ""
+                            yield json.dumps({"stage": "Перевожу ответ на русский", "detail": ""}, ensure_ascii=True) + "\n"
+                            lang_task = asyncio.create_task(session.run(_LANG_NOTE, on_event=on_event))
+                            lang_deadline = time.monotonic() + FOLLOWUP_SECONDS
+                            lang_silent = 0
+                            while not lang_task.done():
+                                try:
+                                    item = await asyncio.wait_for(queue.get(), timeout=5)
+                                except asyncio.TimeoutError:
+                                    lang_silent += 5
+                                    if time.monotonic() > lang_deadline:
+                                        lang_task.cancel()
+                                        _diag("RU-GUARD-TIMEOUT", f"перевод не уложился в {FOLLOWUP_SECONDS} с — показываю ответ без перевода")
+                                        break
+                                    if lang_silent >= 30:
+                                        lang_silent = 0
+                                        _diag("WAIT", "перевод: модель молчит, продолжаю ждать")
+                                    continue
+                                yield json.dumps(item, ensure_ascii=True) + "\n"
+                            while not queue.empty():
+                                try:
+                                    item = queue.get_nowait()
+                                except asyncio.QueueEmpty:
+                                    break
+                                yield json.dumps(item, ensure_ascii=True) + "\n"
+                            lang_state = None
+                            if lang_task.done():
+                                try:
+                                    lang_state = lang_task.result()
+                                except (asyncio.CancelledError, Exception):
+                                    lang_state = None
+                            else:
+                                lang_task.cancel()
+                            if lang_state is not None and lang_state.__class__.__name__ == "Completed" and (lang_state.text or "").strip():
+                                reply_text = lang_state.text or ""
+                            else:
+                                reply_text = reply_text + "\n\n_(Перевод на русский не успел выполниться — модель была слишком медленной. Напиши «переведи», и я переведу этот ответ.)_"
                         after = _snapshot()
                         changed = [
                             n for n in after
@@ -2411,6 +2448,12 @@ async def chat(request: Request) -> StreamingResponse:
                                     })
                             except Exception:
                                 pass
+                        while not queue.empty():
+                            try:
+                                _extra = queue.get_nowait()
+                            except asyncio.QueueEmpty:
+                                break
+                            yield json.dumps(_extra, ensure_ascii=True) + "\n"
                         chat_store.append_and_save(chat, "assistant", reply_text, changed)
                         _diag(
                             "DONE",
