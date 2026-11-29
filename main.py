@@ -1,11 +1,28 @@
-"""Noggit Red assistant: a Mistral Agents SDK agent for WoW map editing."""
+"""Noggit Red assistant: a Mistral Agents SDK agent for WoW map editing.
+
+Backends (NOGGIT_BACKEND in .env):
+- "ollama" (default): free local model, requires Ollama running (https://ollama.com)
+- "mistral": Mistral API (paid), model via NOGGIT_MODEL (default mistral-small-latest)
+"""
 
 import math
 import os
 
 from mistralai import agents
+from mistralai.vibe.harness.runtime.completion.providers.ollama import OllamaCompletionConfig
 
-MODEL = os.environ.get("NOGGIT_MODEL", "mistral-small-latest")
+BACKEND = os.environ.get("NOGGIT_BACKEND", "ollama").strip().lower()
+
+if BACKEND == "ollama":
+    MODEL = os.environ.get("NOGGIT_MODEL", "qwen2.5:7b-instruct")
+    COMPLETION = OllamaCompletionConfig(
+        model=MODEL,
+        base_url=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
+        context_window=int(os.environ.get("NOGGIT_CONTEXT_WINDOW", "32768")),
+    )
+else:
+    MODEL = os.environ.get("NOGGIT_MODEL", "mistral-small-latest")
+    COMPLETION = None
 
 
 HOTKEYS: dict[str, dict[str, str]] = {
@@ -145,12 +162,16 @@ AGENT_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on World of Wa
 """
 
 
-agent = agents.Agent(
+_agent_kwargs = dict(
     model=MODEL,
     name="noggit-red-assistant",
     instructions=AGENT_INSTRUCTIONS,
     tools=[get_hotkey, tile_from_world_coords, tiles_in_bbox],
 )
+if COMPLETION is not None:
+    _agent_kwargs["completion"] = COMPLETION
+
+agent = agents.Agent(**_agent_kwargs)
 
 
 async def main() -> None:

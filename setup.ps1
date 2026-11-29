@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
 Setup script for the Noggit Red assistant (Windows).
-Installs uv (if needed), syncs dependencies, and creates a .env template.
+Default backend is Ollama (free, local). Installs uv, syncs dependencies,
+creates a .env template, and checks Ollama.
 Run from the project folder:  powershell -ExecutionPolicy Bypass -File setup.ps1
 #>
 
@@ -23,10 +24,24 @@ Write-Host "Syncing dependencies (this can take a few minutes on first run)..." 
 uv sync
 
 if (-not (Test-Path ".env")) {
-    Set-Content -Path ".env" -Value "MISTRAL_API_KEY="
-    Write-Host "Created .env - open it in Notepad and paste your API key after MISTRAL_API_KEY=" -ForegroundColor Yellow
-    Write-Host "  notepad .env"
-    Write-Host "Get a key at https://console.mistral.ai/api-keys"
+    Set-Content -Path ".env" -Value "NOGGIT_BACKEND=ollama"
+    Write-Host "Created .env (backend: Ollama, free and local). No API key needed." -ForegroundColor Yellow
+}
+
+Write-Host "Checking Ollama..." -ForegroundColor Cyan
+if (Get-Command ollama -ErrorAction SilentlyContinue) {
+    $models = ollama list 2>$null
+    if ($models -match "qwen2.5:7b-instruct") {
+        Write-Host "Ollama model qwen2.5:7b-instruct is ready." -ForegroundColor Green
+    } else {
+        Write-Host "Ollama is installed, but the model is missing. Download it (~4.7 GB, one time):" -ForegroundColor Yellow
+        Write-Host "  ollama pull qwen2.5:7b-instruct"
+    }
+} else {
+    Write-Host "Ollama is not installed. Install it (free, ~2 GB):" -ForegroundColor Yellow
+    Write-Host "  1. Download and run https://ollama.com/download/OllamaSetup.exe"
+    Write-Host "  2. Then download the model (one time, ~4.7 GB):  ollama pull qwen2.5:7b-instruct"
+    Write-Host "  3. Ollama must be running (green llama icon in the tray)."
 }
 
 Write-Host ""

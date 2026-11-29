@@ -1,58 +1,56 @@
-# Noggit Red Assistant (Windows)
+# Noggit Red Assistant (Windows, free)
 
-Mistral Agents SDK агент — эксперт по редактору карт **Noggit Red** (World of Warcraft 3.3.5a / modern client): создание проектов, скульптинг, текстурирование (лимит 4 слоя на чанк, Swap-инструмент), расстановка объектов (M2/WMO), импорт heightmap/WDL, UID-схемы, extractors сервера.
+Mistral Agents SDK agent - expert on the **Noggit Red** map editor (World of Warcraft 3.3.5a / modern client): project setup, sculpting, texturing (4 layers per chunk, Swap tool), object placement (M2/WMO), heightmap/WDL import, UID schemes, server extractors.
 
-Работает на Windows нативно: нужен только Python-пакет `mistralai-agents` и `uv` (Mistral CLI не требуется).
+**Fully free by default**: runs on a local model via [Ollama](https://ollama.com). No accounts, no API keys, no payments, works offline.
 
-## Состав
+## What is inside
 
-- `main.py` — агент `noggit-red-assistant` (модель `mistral-large-4`) + инструкции по Noggit Red.
-- `setup.ps1` — установка и настройка одной командой в PowerShell.
-- Инструменты агента:
-  - `get_hotkey(topic)` — хоткеи Noggit Red по темам: `camera`, `sculpting`, `texturing`, `objects`, `general`;
-  - `tile_from_world_coords(x, y)` — мировые координаты WoW → ADT-тайл и чанк;
-  - `tiles_in_bbox(min_x, max_x, min_y, max_y)` — какие ADT-тайлы покрывает область.
+- `main.py` - the `noggit-red-assistant` agent + Noggit Red instructions.
+- `setup.ps1` - one-command setup in PowerShell.
+- Agent tools:
+  - `get_hotkey(topic)` - Noggit Red hotkeys: `camera`, `sculpting`, `texturing`, `objects`, `general`;
+  - `tile_from_world_coords(x, y)` - WoW world coordinates -> ADT tile and chunk;
+  - `tiles_in_bbox(min_x, max_x, min_y, max_y)` - ADT tiles covering an area.
 
-## Установка на Windows
+## Setup on Windows
 
-1. Скачайте папку проекта (или склонируйте репозиторий).
-2. В PowerShell из папки проекта:
+1. Clone or download the repo, open PowerShell in the folder.
+2. Run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File setup.ps1
 ```
 
-Скрипт установит `uv` (если нет), подтянет зависимости и создаст `.env`.
-
-3. Откройте `.env` в блокноте и вставьте ключ API:
-
-```
-MISTRAL_API_KEY=ваш_ключ
-```
-
-Ключ создаётся на [console.mistral.ai/api-keys](https://console.mistral.ai/api-keys).
-
-4. Запуск:
+3. Install Ollama if the script says it is missing:
+   - download and run https://ollama.com/download/OllamaSetup.exe
+   - then pull the model (one time, ~4.7 GB): `ollama pull qwen2.5:7b-instruct`
+   - keep Ollama running (green llama icon in the system tray).
+4. Start:
 
 ```powershell
-uv run --env-file .env agents chat      # интерактивный чат
-uv run --env-file .env python main.py   # одиночный запрос
-uv run agents info                      # проверка агента без модели
+uv run --env-file .env agents chat
 ```
 
-## Деплой в Mistral Studio (опционально)
+## Switching backends (.env)
 
-Нативного Mistral CLI для Windows нет — используйте WSL:
-
-```powershell
-wsl --install -d Ubuntu
+```
+NOGGIT_BACKEND=ollama                        # default, free local model
+NOGGIT_MODEL=qwen2.5:7b-instruct             # any Ollama model, e.g. llama3.1:8b
+OLLAMA_HOST=http://localhost:11434           # custom Ollama address
 ```
 
-внутри Ubuntu: `curl -fsSL https://mistral.ai/cli/install.sh | bash`, затем `mistral login` и `uv run agents deploy` из папки проекта.
+Mistral API (paid, since the free API tier was removed):
 
-## Источники знаний
+```
+NOGGIT_BACKEND=mistral
+NOGGIT_MODEL=mistral-small-latest
+MISTRAL_API_KEY=your_key
+```
 
-- WoTLK Modding Wiki — Your First Map Edit (Noggit Red): https://wotlkdev.github.io/wiki/your_first_mod/your_first_map_edit
+## Knowledge sources
+
+- WoTLK Modding Wiki - Your First Map Edit (Noggit Red): https://wotlkdev.github.io/wiki/your_first_mod/your_first_map_edit
 - Modern Map Making (Marlamin): https://marlamin.github.io/modern-map-making/
 - WoW Modding: https://www.wowmodding.net/
-- Релизы Noggit Red: Discord Noggit, канал #announcements
+- Noggit Red releases: Noggit Discord, #announcements channel
