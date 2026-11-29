@@ -793,6 +793,16 @@ PAGE = r"""<!DOCTYPE html>
     100% { transform: rotate(360deg) scale(1); border-radius: 5px; }
   }
 
+  #tooltip {
+    position: fixed; z-index: 300; max-width: 280px;
+    background: var(--bg-panel-2); color: var(--text);
+    border: 1px solid rgba(224, 82, 77, .45); border-radius: 10px;
+    padding: 7px 11px; font-size: 12px; line-height: 1.45;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .5);
+    pointer-events: none; white-space: normal;
+    animation: fadeUp .16s ease both;
+  }
+  #tooltip[hidden] { display: none; }
   @media (max-width: 1080px) { #chatlist { display: none; } }
   @media (max-width: 860px) { #sidebar { display: none; } }
 </style>
@@ -1590,6 +1600,45 @@ send.onclick = () => {
   if (busy) { if (activeAbort) activeAbort.abort(); return; }
   doSend();
 };
+
+const tipEl = document.createElement('div');
+tipEl.id = 'tooltip';
+tipEl.hidden = true;
+document.body.appendChild(tipEl);
+document.querySelectorAll('[title]').forEach((el) => {
+  el.dataset.tip = el.getAttribute('title');
+  el.removeAttribute('title');
+});
+let tipTimer = null;
+function showTip(el) {
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => {
+    tipEl.textContent = el.dataset.tip || '';
+    if (!tipEl.textContent) return;
+    tipEl.hidden = false;
+    const r = el.getBoundingClientRect();
+    const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+    let x = r.left + r.width / 2 - tw / 2;
+    x = Math.max(8, Math.min(x, window.innerWidth - tw - 8));
+    let y = r.top - th - 8;
+    if (y < 8) y = r.bottom + 8;
+    tipEl.style.left = x + 'px';
+    tipEl.style.top = y + 'px';
+  }, 300);
+}
+document.addEventListener('mouseover', (e) => {
+  const el = e.target.closest && e.target.closest('[data-tip], [title]');
+  if (!el) return;
+  if (el.hasAttribute('title')) {
+    el.dataset.tip = el.getAttribute('title');
+    el.removeAttribute('title');
+  }
+  showTip(el);
+});
+document.addEventListener('mouseout', (e) => {
+  const el = e.target.closest && e.target.closest('[data-tip]');
+  if (el) { clearTimeout(tipTimer); tipEl.hidden = true; }
+});
 
 const busyWarn = document.getElementById('busywarn');
 let busyWarnTimer = null;
