@@ -331,23 +331,23 @@ PAGE = r"""<!DOCTYPE html>
   #backend-menu button.be-opt:hover { background: var(--bg-hover); }
   #backend-menu button.be-opt.sel { background: rgba(224, 82, 77, .16); color: var(--accent-soft); }
   #backend-menu button.be-opt.sel .m-sub { color: var(--accent-soft); }
-  #groq-keyrow { display: flex; gap: 6px; padding: 8px 6px 4px; border-top: 1px solid var(--border); margin-top: 4px; }
-  #groq-key {
+  #groq-keyrow, #gemini-keyrow { display: flex; gap: 6px; padding: 8px 6px 4px; border-top: 1px solid var(--border); margin-top: 4px; }
+  #groq-key, #gemini-key {
     flex: 1; min-width: 0;
     background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
     color: var(--text); padding: 7px 9px; font: inherit; font-size: 12px;
     outline: none; transition: border-color .2s ease;
   }
-  #groq-key:focus { border-color: rgba(224, 82, 77, .6); }
-  #groq-save {
+  #groq-key:focus, #gemini-key:focus { border-color: rgba(224, 82, 77, .6); }
+  #groq-save, #gemini-save {
     flex: none;
     background: rgba(224, 82, 77, .16); color: var(--accent-soft);
     border: 1px solid rgba(224, 82, 77, .45); border-radius: 8px;
     padding: 7px 10px; font: inherit; font-size: 12px; cursor: pointer;
     transition: background .15s ease, border-color .15s ease;
   }
-  #groq-save:hover { background: rgba(224, 82, 77, .26); border-color: rgba(224, 82, 77, .7); }
-  #groq-hint { padding: 2px 8px 6px; font-size: 10.5px; color: var(--text-faint); }
+  #groq-save:hover, #gemini-save:hover { background: rgba(224, 82, 77, .26); border-color: rgba(224, 82, 77, .7); }
+  #groq-hint, #gemini-hint { padding: 2px 8px 6px; font-size: 10.5px; color: var(--text-faint); }
   #upring {
     position: fixed; right: 26px; bottom: 140px;
     width: 58px; height: 58px; z-index: 95;
@@ -905,6 +905,12 @@ PAGE = r"""<!DOCTYPE html>
           <button id="groq-save">Сохранить</button>
         </div>
         <div id="groq-hint">Бесплатный ключ: console.groq.com</div>
+        <button id="be-gemini" class="be-opt" data-be="gemini">✨ Gemini (онлайн)<span class="m-sub">умная модель, нужен бесплатный ключ</span></button>
+        <div id="gemini-keyrow">
+          <input id="gemini-key" type="password" placeholder="Ключ Gemini (AIza...)" autocomplete="off">
+          <button id="gemini-save">Сохранить</button>
+        </div>
+        <div id="gemini-hint">Бесплатный ключ: aistudio.google.com/apikey</div>
       </div>
     </div>
     <div id="mode">
@@ -1783,6 +1789,9 @@ const modelCur = document.getElementById('model-cur');
 const modelBox = document.getElementById('modelbox');
 let currentModel = '';
 function modelLabel(m) {
+  if (/^gemini-3\.8-flash$/i.test(m)) return '\u2728 \u0423\u043c\u043d\u0430\u044f \u0438 \u0431\u044b\u0441\u0442\u0440\u0430\u044f (Gemini)';
+  if (/^gemini-3\.6-flash$/i.test(m)) return '\u2728 \u0423\u043c\u043d\u0430\u044f (Gemini)';
+  if (/^gemini-3\.[15]-flash-lite$/i.test(m)) return '\u2728 \u041b\u0451\u0433\u043a\u0430\u044f (Gemini)';
   if (/^openai\/gpt-oss-120b$/i.test(m)) return '\ud83d\ude80 \u0423\u043c\u043d\u0430\u044f \u0438 \u0431\u044b\u0441\u0442\u0440\u0430\u044f (Groq)';
   if (/^openai\/gpt-oss-20b$/i.test(m)) return '\ud83d\ude80 \u041b\u0451\u0433\u043a\u0430\u044f (Groq)';
   if (/^qwen\/qwen3-32b$/i.test(m)) return '\ud83d\ude80 Qwen3 32b (Groq)';
@@ -1833,14 +1842,16 @@ const backendMenu = document.getElementById('backend-menu');
 const backendBox = document.getElementById('backendbox');
 const backendCur = document.getElementById('backend-cur');
 const groqKeyInput = document.getElementById('groq-key');
+const geminiKeyInput = document.getElementById('gemini-key');
 let currentBackend = localStorage.getItem('noggit_backend') || 'ollama';
-function backendLabel(b) { return b === 'groq' ? '\ud83d\ude80 Groq' : '\ud83d\udda5 Ollama'; }
+function backendLabel(b) { return b === 'groq' ? '\ud83d\ude80 Groq' : (b === 'gemini' ? '\u2728 Gemini' : '\ud83d\udda5 Ollama'); }
 function setBackendLabel(b) {
   currentBackend = b;
   localStorage.setItem('noggit_backend', b);
   backendCur.textContent = backendLabel(b) + ' \u25be';
-  document.getElementById('be-ollama').classList.toggle('sel', b !== 'groq');
+  document.getElementById('be-ollama').classList.toggle('sel', b === 'ollama');
   document.getElementById('be-groq').classList.toggle('sel', b === 'groq');
+  document.getElementById('be-gemini').classList.toggle('sel', b === 'gemini');
 }
 backendBtn.onclick = (e) => { e.stopPropagation(); backendMenu.hidden = !backendMenu.hidden; };
 document.addEventListener('click', (e) => {
@@ -1848,9 +1859,11 @@ document.addEventListener('click', (e) => {
 });
 groqKeyInput.addEventListener('click', e => e.stopPropagation());
 groqKeyInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); switchBackend('groq'); } });
+geminiKeyInput.addEventListener('click', e => e.stopPropagation());
+geminiKeyInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); switchBackend('gemini'); } });
 async function switchBackend(b) {
   if (busy) { showBusyWarn('\u26a0\ufe0f \u0414\u043e\u0436\u0434\u0438\u0441\u044c \u043e\u0442\u0432\u0435\u0442\u0430 \u0430\u0433\u0435\u043d\u0442\u0430 \u2014 \u043f\u043e\u0442\u043e\u043c \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0438.'); setBackendLabel(currentBackend); return; }
-  const key = b === 'groq' ? groqKeyInput.value.trim() : '';
+  const key = b === 'groq' ? groqKeyInput.value.trim() : (b === 'gemini' ? geminiKeyInput.value.trim() : '');
   backendCur.textContent = '\u041f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u044e...';
   try {
     const r = await fetch('/api/backend', {
@@ -1861,7 +1874,7 @@ async function switchBackend(b) {
     if (d.backend) {
       setBackendLabel(d.backend);
       backendMenu.hidden = true;
-      if (key) groqKeyInput.value = '';
+      if (key) { if (b === 'groq') groqKeyInput.value = ''; else geminiKeyInput.value = ''; }
       await checkHealth();
     } else {
       setBackendLabel(currentBackend);
@@ -1875,6 +1888,8 @@ async function switchBackend(b) {
 document.getElementById('be-ollama').onclick = () => switchBackend('ollama');
 document.getElementById('be-groq').onclick = () => switchBackend('groq');
 document.getElementById('groq-save').onclick = (e) => { e.stopPropagation(); switchBackend('groq'); };
+document.getElementById('be-gemini').onclick = () => switchBackend('gemini');
+document.getElementById('gemini-save').onclick = (e) => { e.stopPropagation(); switchBackend('gemini'); };
 (async () => {
   try {
     const r = await fetch('/api/backend');
@@ -2415,7 +2430,7 @@ def _ollama_translate_sync(text: str, model: str, host: str) -> str:
     return out.replace("/no_think", "").strip()
 
 
-def _groq_translate_sync(text: str, model: str, key: str) -> str:
+def _groq_translate_sync(text: str, model: str, key: str, base_url: str = "") -> str:
     sys_prompt = (
         "Ты переводчик. Переведи текст пользователя на русский. "
         "Сохрани разметку Markdown (**жирный**, списки) и эмодзи. "
@@ -2431,7 +2446,7 @@ def _groq_translate_sync(text: str, model: str, key: str) -> str:
         "temperature": 0.2,
     }).encode("utf-8")
     req = urllib.request.Request(
-        main.GROQ_BASE_URL + "/chat/completions",
+        (base_url or main.GROQ_BASE_URL) + "/chat/completions",
         data=payload,
         headers={
             "Content-Type": "application/json",
@@ -2463,9 +2478,28 @@ async def _groq_translate(text: str) -> str | None:
     return None
 
 
+async def _gemini_translate(text: str) -> str | None:
+    key = main.gemini_api_key()
+    if not key:
+        return None
+
+    def run():
+        return _groq_translate_sync(text, main.MODEL, key, main.GEMINI_BASE_URL)
+
+    try:
+        out = await asyncio.to_thread(run)
+        if out:
+            return out
+    except Exception as exc:
+        _diag("RU-GUARD", f"\u043f\u0435\u0440\u0435\u0432\u043e\u0434 \u0447\u0435\u0440\u0435\u0437 Gemini \u043d\u0435 \u0443\u0434\u0430\u043b\u0441\u044f ({exc}) \u2014 \u043f\u043e\u043a\u0430\u0437\u044b\u0432\u0430\u044e \u043e\u0442\u0432\u0435\u0442 \u0431\u0435\u0437 \u043f\u0435\u0440\u0435\u0432\u043e\u0434\u0430")
+    return None
+
+
 async def _ollama_translate(text: str) -> str | None:
     if main.BACKEND == "groq":
         return await _groq_translate(text)
+    if main.BACKEND == "gemini":
+        return await _gemini_translate(text)
     host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 
     def run():
@@ -2558,7 +2592,7 @@ async def chat(request: Request) -> StreamingResponse:
                     atts_in = body.get("attachments") or []
                     atts_in = [str(a) for a in atts_in if isinstance(a, str)][:20]
                     chat_store.append_and_save(chat, "user", message, atts_in)
-                if main.BACKEND == "groq":
+                if main.BACKEND in ("groq", "gemini"):
                     _agent_sessions.pop(cid, None)
                 session = _agent_sessions.get(cid)
                 fresh = session is None
@@ -3148,11 +3182,87 @@ async def _groq_health() -> JSONResponse:
     return JSONResponse(body)
 
 
+async def _gemini_models() -> tuple[list[str], str | None]:
+    """Live Gemini model list (curated first) + an error marker for health."""
+    key = main.gemini_api_key()
+    if not key:
+        return list(main._GEMINI_MODELS), "no_key"
+
+    def fetch():
+        req = urllib.request.Request(
+            main.GEMINI_BASE_URL + "/models",
+            headers={"Authorization": "Bearer " + key, "User-Agent": GROQ_USER_AGENT},
+        )
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.load(r)
+
+    try:
+        data = await asyncio.to_thread(fetch)
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")[:200]
+        _diag("GEMINI", f"\u0441\u043f\u0438\u0441\u043e\u043a \u043c\u043e\u0434\u0435\u043b\u0435\u0439: \u043e\u0448\u0438\u0431\u043a\u0430 HTTP {exc.code}: {body}")
+        if exc.code in (400, 401, 403):
+            return list(main._GEMINI_MODELS), "bad_key"
+        return list(main._GEMINI_MODELS), f"net_{exc.code}"
+    except Exception as exc:
+        _diag("GEMINI", f"\u0441\u043f\u0438\u0441\u043e\u043a \u043c\u043e\u0434\u0435\u043b\u0435\u0439: \u043d\u0435\u0442 \u0441\u0432\u044f\u0437\u0438 ({exc})")
+        return list(main._GEMINI_MODELS), None
+    ids = []
+    for m in data.get("data", []):
+        mid = m.get("id") if isinstance(m.get("id"), str) else ""
+        if mid.startswith("models/"):
+            mid = mid[len("models/"):]
+        if mid and mid not in ids:
+            ids.append(mid)
+    if not ids:
+        return list(main._GEMINI_MODELS), None
+    banned = ("embedding", "tts", "image", "veo", "imagen", "aqa", "live", "audio", "omni", "genie", "learnlm", "gemma")
+    extra = [
+        i for i in ids
+        if i not in main._GEMINI_MODELS
+        and "gemini" in i.lower()
+        and not any(t in i.lower() for t in banned)
+    ]
+    return [m for m in main._GEMINI_MODELS if m in ids] + extra, None
+
+
+async def _gemini_health() -> JSONResponse:
+    models, error = await _gemini_models()
+    body = {
+        "backend": "gemini",
+        "model": main.MODEL,
+        "models": models,
+        "vision_ok": False,
+    }
+    if error == "no_key":
+        body.update({
+            "status": "no_key",
+            "hint": "Gemini \u0432\u044b\u0431\u0440\u0430\u043d, \u043d\u043e \u043d\u0435\u0442 \u043a\u043b\u044e\u0447\u0430. \u041f\u043e\u043b\u0443\u0447\u0438 \u0431\u0435\u0441\u043f\u043b\u0430\u0442\u043d\u044b\u0439 \u043a\u043b\u044e\u0447 \u043d\u0430 aistudio.google.com/apikey \u0438 \u0432\u0441\u0442\u0430\u0432\u044c \u0435\u0433\u043e \u0432 \u043c\u0435\u043d\u044e \u0441\u043b\u0435\u0432\u0430.",
+        })
+        return JSONResponse(body)
+    if error == "bad_key":
+        body.update({
+            "status": "no_key",
+            "hint": "Gemini \u043d\u0435 \u043f\u0440\u0438\u043d\u044f\u043b \u043a\u043b\u044e\u0447 (401). \u041f\u0440\u043e\u0432\u0435\u0440\u044c \u0438\u043b\u0438 \u0437\u0430\u043c\u0435\u043d\u0438 \u0435\u0433\u043e \u0432 \u043c\u0435\u043d\u044e \u0441\u043b\u0435\u0432\u0430.",
+        })
+        return JSONResponse(body)
+    if error is not None:
+        body.update({
+            "status": "down",
+            "hint": f"\u041d\u0435 \u043c\u043e\u0433\u0443 \u0441\u0432\u044f\u0437\u0430\u0442\u044c\u0441\u044f \u0441 Gemini (\u043e\u0448\u0438\u0431\u043a\u0430 {error}). \u041f\u0440\u043e\u0432\u0435\u0440\u044c \u0438\u043d\u0442\u0435\u0440\u043d\u0435\u0442; \u0432 \u043d\u0435\u043a\u043e\u0442\u043e\u0440\u044b\u0445 \u0440\u0435\u0433\u0438\u043e\u043d\u0430\u0445 \u0441\u0435\u0440\u0432\u0438\u0441 Google \u043d\u0435\u0434\u043e\u0441\u0442\u0443\u043f\u0435\u043d.",
+        })
+        return JSONResponse(body)
+    body.update({"status": "ok", "hint": ""})
+    return JSONResponse(body)
+
+
 async def backend_info(request: Request) -> JSONResponse:
     return JSONResponse({
         "backend": main.BACKEND,
         "has_key": bool(main.groq_api_key()),
         "groq_models": list(main._GROQ_MODELS),
+        "gemini_models": list(main._GEMINI_MODELS),
+        "has_gemini_key": bool(main.gemini_api_key()),
         "model": main.MODEL,
     })
 
@@ -3160,7 +3270,7 @@ async def backend_info(request: Request) -> JSONResponse:
 async def set_backend(request: Request) -> JSONResponse:
     body = await request.json()
     backend = (body.get("backend") or "").strip().lower()
-    if backend not in ("ollama", "groq"):
+    if backend not in ("ollama", "groq", "gemini"):
         return JSONResponse({"error": "Неизвестный бэкенд."}, status_code=400)
     if backend == "groq":
         key = (body.get("key") or "").strip()
@@ -3169,6 +3279,14 @@ async def set_backend(request: Request) -> JSONResponse:
         if not main.groq_api_key():
             return JSONResponse({
                 "error": "Нет ключа Groq. Получи бесплатный ключ на console.groq.com и вставь его в поле ниже."
+            }, status_code=400)
+    if backend == "gemini":
+        key = (body.get("key") or "").strip()
+        if key:
+            main.save_gemini_key(key)
+        if not main.gemini_api_key():
+            return JSONResponse({
+                "error": "\u041d\u0435\u0442 \u043a\u043b\u044e\u0447\u0430 Gemini. \u041f\u043e\u043b\u0443\u0447\u0438 \u0431\u0435\u0441\u043f\u043b\u0430\u0442\u043d\u044b\u0439 \u043a\u043b\u044e\u0447 \u043d\u0430 aistudio.google.com/apikey \u0438 \u0432\u0441\u0442\u0430\u0432\u044c \u0435\u0433\u043e \u0432 \u043f\u043e\u043b\u0435 \u043d\u0438\u0436\u0435."
             }, status_code=400)
     if main.BACKEND == backend:
         return JSONResponse({"backend": backend, "model": main.MODEL, "sessions_reset": False})
@@ -3182,6 +3300,8 @@ async def set_backend(request: Request) -> JSONResponse:
 async def health(request: Request) -> JSONResponse:
     if main.BACKEND == "groq":
         return await _groq_health()
+    if main.BACKEND == "gemini":
+        return await _gemini_health()
     if main.BACKEND != "ollama":
         return JSONResponse(
             {"status": "ok", "hint": "", "backend": main.BACKEND, "model": main.MODEL, "models": [main.MODEL], "vision_ok": True}
@@ -3233,6 +3353,19 @@ async def set_model(request: Request) -> JSONResponse:
         _agent_sessions.clear()
         main.save_model(model)
         _diag("MODEL", f"выбрана Groq-модель {model}")
+        return JSONResponse({"model": model, "sessions_reset": True})
+    if main.BACKEND == "gemini":
+        if not main.gemini_api_key():
+            return JSONResponse({"error": "\u041d\u0435\u0442 \u043a\u043b\u044e\u0447\u0430 Gemini \u2014 \u0432\u0441\u0442\u0430\u0432\u044c \u0435\u0433\u043e \u0432 \u043c\u0435\u043d\u044e \u0441\u043b\u0435\u0432\u0430 (\u043a\u043b\u044e\u0447 \u0431\u0435\u0441\u043f\u043b\u0430\u0442\u043d\u044b\u0439, aistudio.google.com/apikey)."}, status_code=400)
+        main.MODEL = model
+        main._agent_kwargs["model"] = model
+        if main.COMPLETION is not None:
+            main.COMPLETION = main.COMPLETION.model_copy(update={"model": model})
+            main._agent_kwargs["completion"] = main.COMPLETION
+        main.agent = main.agents.Agent(**main._agent_kwargs)
+        _agent_sessions.clear()
+        main.save_model(model)
+        _diag("MODEL", f"\u0432\u044b\u0431\u0440\u0430\u043d\u0430 Gemini-\u043c\u043e\u0434\u0435\u043b\u044c {model}")
         return JSONResponse({"model": model, "sessions_reset": True})
     if main.BACKEND != "ollama":
         main.MODEL = model

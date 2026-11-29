@@ -43,10 +43,13 @@ from workspace_tools import (
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 _GROQ_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3-32b"]
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+_GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 
 _MODEL_FILE = Path(__file__).resolve().parent / "model.txt"
 _BACKEND_FILE = Path(__file__).resolve().parent / "backend.txt"
 _GROQ_KEY_FILE = Path(__file__).resolve().parent / "groq_key.txt"
+_GEMINI_KEY_FILE = Path(__file__).resolve().parent / "gemini_key.txt"
 
 
 def load_saved_backend() -> str:
@@ -55,7 +58,7 @@ def load_saved_backend() -> str:
         value = _BACKEND_FILE.read_text(encoding="utf-8").strip().lower()
     except OSError:
         value = ""
-    return value if value in ("ollama", "groq") else ""
+    return value if value in ("ollama", "groq", "gemini") else ""
 
 
 def save_backend(backend: str) -> None:
@@ -89,8 +92,32 @@ def groq_api_key() -> str:
     return key
 
 
+def load_gemini_key() -> str:
+    try:
+        return _GEMINI_KEY_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def save_gemini_key(key: str) -> None:
+    key = (key or "").strip()
+    try:
+        _GEMINI_KEY_FILE.write_text(key, encoding="utf-8")
+    except OSError:
+        pass
+    if key:
+        os.environ["NOGGIT_GEMINI_API_KEY"] = key
+
+
+def gemini_api_key() -> str:
+    key = os.environ.get("NOGGIT_GEMINI_API_KEY", "").strip()
+    if not key:
+        key = os.environ.get("GEMINI_API_KEY", "").strip()
+    return key
+
+
 BACKEND = load_saved_backend() or os.environ.get("NOGGIT_BACKEND", "ollama").strip().lower()
-if BACKEND not in ("ollama", "groq", "mistral"):
+if BACKEND not in ("ollama", "groq", "gemini", "mistral"):
     BACKEND = "ollama"
 os.environ["NOGGIT_BACKEND"] = BACKEND
 
@@ -98,6 +125,11 @@ if BACKEND == "groq" and not groq_api_key():
     key = load_groq_key()
     if key:
         os.environ["NOGGIT_GROQ_API_KEY"] = key
+
+if BACKEND == "gemini" and not gemini_api_key():
+    key = load_gemini_key()
+    if key:
+        os.environ["NOGGIT_GEMINI_API_KEY"] = key
 
 
 def load_saved_model() -> str:
@@ -119,10 +151,13 @@ _DEFAULT_MODELS = {
     "ollama": "qwen3-coder:30b",
     "mistral": "mistral-small-latest",
     "groq": "openai/gpt-oss-120b",
+    "gemini": "gemini-3.8-flash",
 }
 MODEL = load_saved_model() or os.environ.get("NOGGIT_MODEL") or _DEFAULT_MODELS.get(BACKEND, "qwen3-coder:30b")
 if BACKEND == "groq" and MODEL not in _GROQ_MODELS:
     MODEL = _DEFAULT_MODELS["groq"]
+if BACKEND == "gemini" and MODEL not in _GEMINI_MODELS:
+    MODEL = _DEFAULT_MODELS["gemini"]
 
 
 def _build_completion():
@@ -139,6 +174,13 @@ def _build_completion():
             api_key_env_var="NOGGIT_GROQ_API_KEY",
             timeout=120.0,
         )
+    if BACKEND == "gemini":
+        return OpenAICompletionConfig(
+            model=MODEL,
+            base_url=GEMINI_BASE_URL,
+            api_key_env_var="NOGGIT_GEMINI_API_KEY",
+            timeout=120.0,
+        )
     return None
 
 
@@ -149,7 +191,7 @@ def apply_backend(backend: str) -> None:
     """Switch Ollama/Groq at runtime: rebuild MODEL and the completion config."""
     global BACKEND, MODEL, COMPLETION
     backend = (backend or "").strip().lower()
-    if backend not in ("ollama", "groq"):
+    if backend not in ("ollama", "groq", "gemini"):
         backend = "ollama"
     BACKEND = backend
     os.environ["NOGGIT_BACKEND"] = backend
@@ -158,10 +200,14 @@ def apply_backend(backend: str) -> None:
         key = load_groq_key()
         if key:
             os.environ["NOGGIT_GROQ_API_KEY"] = key
+    if backend == "gemini" and not gemini_api_key():
+        key = load_gemini_key()
+        if key:
+            os.environ["NOGGIT_GEMINI_API_KEY"] = key
     COMPLETION = _build_completion()
     _agent_kwargs["model"] = MODEL
-    _agent_kwargs["instructions"] = _GROQ_INSTRUCTIONS if backend == "groq" else AGENT_INSTRUCTIONS
-    _agent_kwargs["tools"] = _GROQ_TOOLS if backend == "groq" else _ALL_TOOLS
+    _agent_kwargs["instructions"] = _GROQ_INSTRUCTIONS if backend in ("groq", "gemini") else AGENT_INSTRUCTIONS
+    _agent_kwargs["tools"] = _GROQ_TOOLS if backend in ("groq", "gemini") else _ALL_TOOLS
     if COMPLETION is not None:
         _agent_kwargs["completion"] = COMPLETION
     save_backend(backend)
@@ -473,8 +519,8 @@ _agent_kwargs = dict(
     model=MODEL,
     builtins=Builtins.none(),
     name="noggit-red-assistant",
-    instructions=_GROQ_INSTRUCTIONS if BACKEND == "groq" else AGENT_INSTRUCTIONS,
-    tools=_GROQ_TOOLS if BACKEND == "groq" else _ALL_TOOLS,
+    instructions=_GROQ_INSTRUCTIONS if BACKEND in ("groq", "gemini") else AGENT_INSTRUCTIONS,
+    tools=_GROQ_TOOLS if BACKEND in ("groq", "gemini") else _ALL_TOOLS,
 )
 if COMPLETION is not None:
     _agent_kwargs["completion"] = COMPLETION
