@@ -65,12 +65,9 @@ async def adt_batch_terrain(
     center_y: float | None = None,
     radius: float | None = None,
 ) -> dict[str, object]:
-    """Apply one terrain edit to MANY ADT tiles of the same map at once (batch).
-
-    pattern: filename wildcard, e.g. "*.adt" for all tiles or "my_map_*.adt".
-    mode: "shift" (amount<0 lowers terrain), "dome", "bowl" (need center_x/center_y/radius,
-    world coords work across tile borders), "flatten_to" (set heights to Z=amount).
-    Returns a per-file result list. Originals are never modified - look for *_edited.adt.
+    """Apply one terrain edit to MANY ADT tiles at once. pattern: filename wildcard ("*.adt", "my_map_*.adt").
+    mode: "shift" (amount<0 lowers), "dome", "bowl" (need center_x/center_y/radius; world coords work across tile borders),
+    "flatten_to" (Z=amount). Saves *_edited.adt, originals untouched.
     """
     if mode not in ("shift", "dome", "bowl", "flatten_to"):
         raise agents.ToolError(f"unknown mode '{mode}'; use shift, dome, bowl or flatten_to")
@@ -131,11 +128,8 @@ async def adt_batch_objects(
     rotate_z: float = 0.0,
     scale: float | None = None,
 ) -> dict[str, object]:
-    """Move/rotate/scale ONE object placement (same unique_id) across MANY ADT tiles.
-
-    Use when an object sits on a tile border and is placed in several tiles.
-    pattern: filename wildcard ("*.adt"). kind: "doodads" (M2) or "wmos".
-    Find the unique_id with adt_info. Saves *_edited.adt files, originals untouched.
+    """Move/rotate/scale ONE placement (same unique_id) across MANY ADT tiles - for objects on tile borders.
+    pattern: filename wildcard. kind: "doodads" (M2) or "wmos". Find unique_id with adt_info. Saves *_edited.adt.
     """
     if kind not in ("doodads", "wmos"):
         raise agents.ToolError("kind must be 'doodads' or 'wmos'")
@@ -184,11 +178,9 @@ def _map_prefix(adts: list[Path]) -> str | None:
 
 @agents.tool(model_access="direct")
 async def adt_audit_map(map_name: str | None = None) -> dict[str, object]:
-    """Audit a whole map: read the WDT (which tiles exist, flags), then quickly
-    check every ADT tile (chunk count, missing heights, object placement counts).
-    Use before/after big edits or when the client crashes somewhere on the map.
-    Pass map_name (e.g. "my_map") to audit only that map, otherwise the single
-    WDT in the workspace is used."""
+    """Audit a whole map via its WDT: declared vs on-disk tiles plus a quick per-tile health check (chunks, heights,
+    placements). Pass map_name to pick a map, otherwise the single WDT in the workspace is used.
+    """
     wdts = [p for p in WORKSPACE_DIR.rglob("*") if p.is_file() and p.suffix.lower() == ".wdt"]
     if map_name:
         wdts = [p for p in wdts if map_name.lower() in p.stem.lower()]

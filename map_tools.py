@@ -152,11 +152,9 @@ def _next_edited_path(target: Path) -> Path:
 
 @agents.tool(model_access="direct")
 async def adt_check_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> dict[str, object]:
-    """Find terrain seams (mismatched shared border heights) between adjacent ADT tiles
-    and between neighboring chunks inside one tile. Seams look like cracks/tears or
-    sudden step cliffs at tile borders in the client. Pass a filename pattern
-    ("*.adt" = every non-edited tile in the workspace). Use adt_fix_seams afterwards
-    to repair what this reports."""
+    """Find terrain seams (mismatched shared border heights) between adjacent tiles/chunks - visible as cracks or step
+    cliffs at tile borders. pattern: "*.adt" checks every tile. Repair with adt_fix_seams.
+    """
     tiles = _load_tiles(pattern)
     if not tiles:
         raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'.")
@@ -232,11 +230,9 @@ def _patch_chunk_edge(data: bytes, chunk, axis, high_side, values: dict[int, flo
 
 @agents.tool(model_access="direct")
 async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
-    """Repair terrain seams: set both copies of every mismatched shared border vertex
-    (between adjacent ADT tiles and between neighboring chunks inside one tile) to the
-    average of the two values. Only fixes seams where BOTH sides are in the workspace.
-    Saves each affected tile as a NEW <name>_edited.adt (originals are never modified).
-    Verify afterwards with adt_check_seams (on the *_edited files) and test in the client."""
+    """Repair terrain seams: set every mismatched shared border vertex to the average of both sides (only where both
+    sides are in the workspace). Saves <name>_edited.adt; verify with adt_check_seams.
+    """
     tiles = _load_tiles(pattern)
     if not tiles:
         raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'.")
@@ -302,11 +298,9 @@ def _top_level_chunks(data: bytes):
 
 @agents.tool(model_access="direct")
 async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
-    """Render a preview image of the map terrain (heights as grayscale, M2/WMO objects
-    as bright dots) from one or more ADT tiles and save it into the workspace - the app
-    attaches it to the reply automatically. Pass a filename pattern ("*.adt" = every
-    non-edited tile in the workspace). Use it to show the user what the map looks like
-    before or after edits."""
+    """Render a grayscale PNG preview of the map terrain (heights + M2/WMO dots) and attach it to the reply.
+    pattern: "*.adt" previews every tile in the workspace.
+    """
     skipped: list[str] = []
     tiles = _load_tiles(pattern, skipped)
     if not tiles:

@@ -91,7 +91,7 @@ def _is_groq() -> bool:
 async def list_workspace_files() -> list[dict[str, object]]:
     """List files in the workspace with their sizes, including files unpacked from archives (folder unpacked/). The list may be truncated - narrow it down by folder if needed."""
     files = list_files(include_unpacked=True)
-    limit = 60 if _is_groq() else 400
+    limit = 45 if _is_groq() else 400
     if len(files) <= limit:
         return files
     extra = len(files) - limit
@@ -376,13 +376,8 @@ async def list_archive_contents(path: str) -> list[dict[str, object]]:
 
 @agents.tool(model_access="direct")
 async def extract_archive(path: str, folder: str = "") -> str:
-    """Extract a .zip, .rar or .7z archive from the workspace into a new folder inside the workspace.
-
-    `folder` is optional: when omitted, a folder named after the archive (without
-    extension) is used automatically. Returns the number of extracted files. Use
-    list_archive_contents first if unsure what is inside. Remember: the app already
-    unpacks archives automatically when the user uploads them - check
-    list_workspace_files before unpacking again.
+    """Extract a .zip, .rar or .7z archive from the workspace into a new folder (default: named after the archive).
+    Returns the number of extracted files. The app already auto-unpacks uploads - check list_workspace_files first.
     """
     target = resolve_in_workspace(path)
     if not target.is_file():

@@ -2539,9 +2539,12 @@ def _next_pacific_midnight() -> datetime:
     return (local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).astimezone(timezone.utc)
 
 
-def _daily_limit_message(err_msg: str, err_code) -> str | None:
-    """Короткий понятный текст, если исчерпан дневной лимит провайдера, иначе None."""
+def _friendly_limit_message(err_msg: str, err_code) -> str | None:
+    """Короткий понятный текст для лимитов провайдера (дневная квота, размер запроса), иначе None."""
     low = err_msg.lower()
+    if "413" in err_msg or "request too large" in low or "payload too large" in low:
+        return ("⚠️ Запрос не влез в бесплатный лимит Groq (8000 токенов в минуту) — чат стал слишком длинным или файлов слишком много. "
+                "Начни новый чат или переключись на 🖥 Ollama / ✨ Gemini в меню слева.")
     daily = "per day" in low or "perday" in low or "tpd" in low or "rpd" in low
     if "neurons" in low or "daily free allocation" in low:
         provider = "Cloudflare, 10 000 Neurons"
@@ -2704,7 +2707,10 @@ async def chat(request: Request) -> StreamingResponse:
                 full_message = message
                 prev = chat["messages"][:-1] if message else chat["messages"]
                 if fresh and prev:
-                    block = chat_store.history_block(prev)
+                    if main.BACKEND in ("groq", "gemini", "cf"):
+                        block = chat_store.history_block(prev, msgs=4, chars=350)
+                    else:
+                        block = chat_store.history_block(prev)
                     if block:
                         full_message = (
                             "(Earlier in this same chat, restored from saved history:\n"
@@ -3012,15 +3018,13 @@ async def chat(request: Request) -> StreamingResponse:
                             err_code = getattr(err, "code", None) if err is not None else None
                             if err_msg:
                                 _diag("FAILED", f"код={err_code}: {err_msg[:500]}")
-                                limit_msg = _daily_limit_message(err_msg, err_code)
+                                limit_msg = _friendly_limit_message(err_msg, err_code)
                                 if limit_msg is not None:
                                     yield json.dumps({"error": limit_msg}, ensure_ascii=False) + "\n"
                                 else:
                                     hint = ""
                                     low = err_msg.lower()
-                                    if "413" in err_msg or "too large" in low:
-                                        hint = " — запрос не влез в бесплатный лимит Groq, попробуй ещё раз или вернись к Ollama."
-                                    elif err_code == "invalid_command" or "invalid_command" in low:
+                                    if err_code == "invalid_command" or "invalid_command" in low:
                                         _agent_sessions.pop(cid, None)
                                         hint = " — внутренний сбой сессии агента, я её пересоздал. Отправь тот же запрос ещё раз, я продолжу."
                                     elif err_code == "completion_rate_limited" or "429" in err_msg or "rate limit" in low:
@@ -3050,7 +3054,7 @@ async def chat(request: Request) -> StreamingResponse:
             )
             for tb_line in traceback.format_exc().strip().splitlines()[-15:]:
                 _diag("ERROR-TRACE", tb_line)
-            limit_msg = _daily_limit_message(str(exc), None)
+            limit_msg = _friendly_limit_message(str(exc), None)
             yield json.dumps({"error": limit_msg if limit_msg else str(exc)}, ensure_ascii=False) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")

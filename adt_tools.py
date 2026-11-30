@@ -276,16 +276,10 @@ async def adt_adjust_terrain(
     chunk_iy: int | None = None,
     out: str | None = None,
 ) -> str:
-    """Edit the terrain heights of a WotLK 3.3.5 ADT and save the result to a NEW file.
-
-    mode: "shift" (raise/lower everything by `amount` world units; amount<0 lowers),
-    "dome" (raise toward center, max `amount` at center fading to 0 at `radius`),
-    "bowl" (lower toward center), "flatten_to" (set heights to absolute Z=`amount`).
-    Scope: pass center_x/center_y + radius (world coords) for an area, or chunk_ix/chunk_iy
-    (0-15) for one chunk, or neither for the whole tile.
-    ALWAYS writes <name>_edited.adt (or `out`); never overwrites the original.
-    Verify with adt_check and test in the client. Terrain edits change heights of all
-    145 vertices of affected chunks.
+    """Edit terrain heights of a WotLK 3.3.5 ADT; saves to a NEW <name>_edited.adt (never overwrites the original).
+    mode: "shift" (amount<0 lowers), "dome" (raise toward center fading to 0 at radius), "bowl" (lower), "flatten_to" (set absolute Z=amount).
+    Scope: center_x/center_y + radius (world coords), or chunk_ix/chunk_iy (0-15), or neither = whole tile.
+    Verify with adt_check afterwards.
     """
     target = _resolve(path)
     data = bytearray(_load_adt(target))
@@ -508,12 +502,10 @@ def _classify_adt(path: Path) -> dict[str, object]:
 
 @agents.tool(model_access="direct")
 async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
-    """Detect whether the attached ADT map files are UNCONVERTED or CONVERTED.
-    'Неконверченная' = WotLK 3.3.5 unsplit ADT (what Noggit Red saves, editable by
-    these tools). 'Конверченная' = already converted to the 9.2.7 client via the
-    Map Converter GUI (split root/_tex/_obj ADT - ready to install, NOT editable).
-    Run this FIRST when a map request mentions water, conversion or installation,
-    and before any edit, to pick the right workflow."""
+    """Detect whether ADT files are UNCONVERTED or CONVERTED: "неконверченная" = WotLK 3.3.5 unsplit (editable by these tools);
+    "конверченная" = already converted to 9.2.7 via the Map Converter GUI (split root/_tex/_obj, ready to install, NOT editable).
+    Run FIRST on every map request and before any edit.
+    """
     if not pattern:
         pattern = "*.adt"
     pattern = pattern.lower()
