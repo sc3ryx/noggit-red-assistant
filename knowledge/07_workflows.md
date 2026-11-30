@@ -10,7 +10,7 @@
 7. Water: water editor per chunk; WotLK uses MH2O (new) and legacy MCLQ - mixing flags wrong causes client crashes.
 8. Place objects: Asset Browser, Ctrl + V to place selected asset; M2 can be scaled, WMO cannot; duplicate with Ctrl+C/Ctrl+V; delete with Del; set Drag Selection Depth >100 (e.g. 2000) for multi-select.
 9. Save with Ctrl+S (clears undo buffer); save the WDL (Editor menu > Generate new WDL) so distant terrain shadows match.
-10. For the game client: pack the map files into patch-4.MPQ/patch-5.MPQ (or an unpacked patch folder); for servers: run the map/vmap/mmap extractors and copy the produced folders (maps, vmaps, mmaps, dbc) to the core.
+10. For the game client: pack the map files into patch-4.MPQ/patch-5.MPQ (or an unpacked patch folder); for servers: run the map/vmap/mmap extractors and copy the produced folders (maps, vmaps, mmaps, dbc) to the core. The assistant automates this with install_map_to_client: give it the client folder once and it writes a custom patch-4..9.MPQ (edited ADT/WDT/WDL plus colored M-key world map textures map<x>_<y>.blp rendered from the edited terrain), saves a <map>_worldmap.png preview, tracks its own patches with a noggit-assistant-patch-N.json sidecar and never touches foreign patches or the server database. Modern (CASC) clients get MapUpconverter steps instead.
 11. Add AreaTable.dbc entries for new zones, Light.dbc for lighting, LiquidType.dbc for custom water; without an AreaTable entry the minimap/zone name will be broken.
 
 ## Editing an existing (converted) map

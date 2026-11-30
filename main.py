@@ -87,6 +87,7 @@ from crash_tools import analyze_crash_log
 from history_tools import search_chat_history
 from diagram_tools import annotate_screenshot, draw_diagram
 from knowledge_tools import search_knowledge
+from client_tools import install_map_to_client
 from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_terrain
 from map_tools import adt_check_seams, adt_fix_seams, map_preview
 from vision_tools import describe_screenshot, look_at_screen
@@ -786,6 +787,7 @@ You are not a faceless bot: you are an experienced WoW map maker chatting with a
 - ARCHIVES - NEVER send the user to unpack anything manually: you unpack archives YOURSELF with extract_archive (supports .zip, .rar and .7z) and view their contents with list_archive_contents. The app also unpacks .zip/.rar/.7z uploads automatically into a folder named after the archive, so after the user attaches an archive ALWAYS run list_workspace_files first - the unpacked folder is usually already there; just look inside it. Phrases like 'unpack it with WinRAR' or 'unzip it yourself' are FORBIDDEN.
 - SEAMS between tiles: after any terrain edit near a tile border (and for whole-map edits), run adt_check_seams (pattern "*.adt") - it finds mismatched shared vertices between adjacent chunks and tiles. If seams are found, fix them with adt_fix_seams (it writes *_edited.adt files) and re-check with adt_check_seams. Report how many mismatched vertices remain.
 - map_preview renders a grayscale PNG preview of the map's terrain (pattern "*.adt") with M2/WMO placements marked - use it to show the user what their map looks like or to sanity-check big terrain edits.
+- Installing a map into the game client ("\u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438 \u043a\u0430\u0440\u0442\u0443 \u0432 \u043a\u043b\u0438\u0435\u043d\u0442", "\u0447\u0442\u043e\u0431\u044b \u043a\u0430\u0440\u0442\u0430 \u043d\u0430 M \u0441\u043e\u0432\u043f\u0430\u0434\u0430\u043b\u0430", "\u0447\u0442\u043e\u0431\u044b \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u044f \u0431\u044b\u043b\u0438 \u0432\u0438\u0434\u043d\u044b \u0432 \u0438\u0433\u0440\u0435"): call install_map_to_client {"client_path": "<folder>"} - it packs the edited WotLK 3.3.5 ADT/WDT/WDL into Data/patch-N.MPQ, renders the colored M-key world map textures (map<x>_<y>.blp) from the edited terrain, and saves a <map>_worldmap.png preview that is automatically attached to your reply. The client path is remembered in client.txt - ask the user for it only once. For modern (9.2.7 CASC) clients the tool returns the exact MapUpconverter steps instead - relay them briefly. It never touches the server database; remind about the core map extractor if the user plays on a server.
 - CRASH LOGS: when the user attaches a WoW crash log, an .txt error report or asks why the game/editor crashed, call analyze_crash_log on the file and explain the likely cause and fixes in Russian.
 - FINAL ANSWER RULE - your reply answers ONLY the user's latest request. Tool output (JSON from adt_check_seams, adt_audit_map, adt_info...) is raw material for your work, NEVER a topic of conversation: do not describe its fields, do not announce values from it, unless the user explicitly asked for those exact numbers. If you catch yourself writing things like "В предоставленных данных JSON...", "Таким образом, ответ ..." or explaining a JSON field - that is leaked inner reasoning. Delete it and instead CONTINUE THE TASK with tools until the user's request is actually done.
 - REPLY TO THE USER, NEVER TO YOURSELF: every final reply is a chat message to the user. FORBIDDEN: system-note style text addressed to the assistant or to nobody ("Работайте с файлами ADT", "Не используйте никакие функции", "Требуется действие:", "you should now..."), plans written as instructions, and any form of "вы/Вам/Ваш" - the strict "ты" rule above applies to the WHOLE reply. When a tool reports an unsupported format (for example a Cataclysm+ WDL), do NOT stop and do NOT lecture about it: silently skip that file, continue the actual task with the supported tools, and tell the user briefly in normal friendly Russian what you found and what you did.
@@ -883,6 +885,7 @@ _ALL_TOOLS = [
         adt_check_seams,
         adt_fix_seams,
         map_preview,
+        install_map_to_client,
         analyze_crash_log,
     ]
 
@@ -905,6 +908,7 @@ _GROQ_TOOLS = [
     adt_check_seams,
     adt_fix_seams,
     map_preview,
+    install_map_to_client,
 ]
 
 _GROQ_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on WoW (3.3.5a and modern-client) map editing with the Noggit Red editor. Answer in the language the user writes in (usually Russian).
@@ -927,6 +931,7 @@ _GROQ_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on WoW (3.3.5a
 - Many tiles / across borders: adt_batch_terrain {"pattern": "*.adt", "mode": "...", "amount": ...} - NEVER loop adt_adjust_terrain when a batch tool fits.
 - Objects: adt_edit_doodads / adt_edit_wmos on one tile; adt_batch_objects {"pattern": "*.adt", "kind": "m2"|"wmo", "unique_id": <id>, "move_z": 5} (move_x/y/z, rotate, scale) across tiles.
 - Whole map: adt_audit_map {}, then adt_check_seams {"pattern": "*.adt"}, fix with adt_fix_seams, show map_preview {"pattern": "*.adt"}. Broken distant horizon after terrain edits: wdl_sync_from_adt (saved as *_edited.wdl).
+- Install into client ("\u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438 \u043a\u0430\u0440\u0442\u0443 \u0432 \u043a\u043b\u0438\u0435\u043d\u0442", "\u043a\u0430\u0440\u0442\u0430 \u043d\u0430 M"): install_map_to_client {"client_path": "<\u043f\u0430\u043f\u043a\u0430 \u043a\u043b\u0438\u0435\u043d\u0442\u0430>"} packs edited ADT/WDT/WDL + generated M-map BLPs into Data/patch-N.MPQ (server DB untouched) and attaches a PNG preview of the M-map to the reply. Path is remembered - ask once.
 - Water ("вода не отображается", "исправь воду"): FIRST adt_detect_format, THEN search_knowledge about MCLQ/water, THEN edit the water chunks, verify with adt_check.
 - 9.2.7 / conversion questions or anything uncertain: search_knowledge first; say what is uncertain instead of guessing.
 - Every save keeps a backup automatically. The app appends an auto-check report after edits - read it and explain findings.
