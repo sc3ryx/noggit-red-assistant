@@ -157,7 +157,7 @@ async def adt_check_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> dic
     """
     tiles = _load_tiles(pattern)
     if not tiles:
-        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'.")
+        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'. Вызови list_workspace_files {{}} и возьми реальные пути из его ответа.")
 
     seams = []
     total_bad = 0
@@ -235,7 +235,7 @@ async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
     """
     tiles = _load_tiles(pattern)
     if not tiles:
-        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'.")
+        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'. Вызови list_workspace_files {{}} и возьми реальные пути из его ответа.")
 
     pending: dict[Path, bytearray] = {}
     fixed_per_file: dict[str, int] = {}
@@ -307,7 +307,7 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
     if not tiles:
         detail = ("; ".join(skipped[:3])) if skipped else "нет подходящих файлов"
         raise agents.ToolError(
-            f"В рабочей папке нет .adt-файлов по шаблону '{pattern}', которые можно показать ({detail})."
+            f"В рабочей папке нет .adt-файлов по шаблону '{pattern}', которые можно показать ({detail}). Вызови list_workspace_files {{}} и возьми реальные пути из его ответа."
         )
 
     txs = [tx for ((tx, _ty), _path) in tiles]
