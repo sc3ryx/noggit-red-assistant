@@ -6,6 +6,7 @@ Backends (NOGGIT_BACKEND in .env):
 - "groq": Groq API (free online tier, very fast), key in groq_key.txt / NOGGIT_GROQ_API_KEY
 """
 
+import asyncio
 import json
 import math
 import os
@@ -303,6 +304,9 @@ def _note_stream_activity() -> None:
     _LAST_STREAM_ITEM_AT = time.monotonic()
 
 
+_FIRST_OUTPUT_TIMEOUT = 150.0
+
+
 class _QuotaTrackingMixin:
     """Records daily-quota headers and token usage for the left-menu indicator."""
 
@@ -349,6 +353,33 @@ class _QuotaTrackingMixin:
                 if saw_tool_call and item.finish_reason != "tool_call":
                     item = item.model_copy(update={"finish_reason": "tool_call"})
             yield item
+
+    async def _provider_events(self, request: Any):
+        for attempt in range(2):
+            source = super()._provider_events(request)
+            yielded = 0
+            try:
+                while True:
+                    try:
+                        event = await asyncio.wait_for(
+                            anext(source), timeout=None if yielded else _FIRST_OUTPUT_TIMEOUT
+                        )
+                    except StopAsyncIteration:
+                        return
+                    except TimeoutError:
+                        if yielded or attempt == 1:
+                            raise
+                        print(
+                            f"[PROVIDER] {self.model}: нет данных от модели {_FIRST_OUTPUT_TIMEOUT:.0f} с — повторяю запрос автоматически",
+                            flush=True,
+                        )
+                        _note_stream_activity()
+                        break
+                    yielded += 1
+                    _note_stream_activity()
+                    yield event
+            finally:
+                await source.aclose()
 
 
 class CloudflareCompletionProvider(_QuotaTrackingMixin, OpenAICompletionProvider):
