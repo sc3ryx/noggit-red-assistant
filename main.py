@@ -296,9 +296,29 @@ class _QuotaTrackingMixin:
     backend = "cf"
 
     async def _open_stream(self, payload: dict[str, Any]) -> httpx.Response:
+        if self.backend == "gemini" and "/no_think" in self._last_user_text(payload):
+            payload = dict(payload)
+            payload["reasoning_effort"] = "low"
         response = await super()._open_stream(payload)
         quota.note_headers(self.backend, dict(response.headers))
         return response
+
+    @staticmethod
+    def _last_user_text(payload: dict[str, Any]) -> str:
+        for message in reversed(payload.get("messages", [])):
+            if message.get("role") != "user":
+                continue
+            content = message.get("content")
+            if isinstance(content, str):
+                return content
+            if isinstance(content, list):
+                return "\n".join(
+                    str(part.get("text", ""))
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                )
+            return ""
+        return ""
 
     async def _complete_and_close(self, request: Any):
         saw_tool_call = False
