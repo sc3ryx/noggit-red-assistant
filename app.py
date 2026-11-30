@@ -1977,7 +1977,7 @@ async function checkQuota() {
       if (!el) continue;
       el.querySelector('.q-dot').className = 'q-dot ' + (row.state || 'gray');
       el.querySelector('.q-text').textContent = row.text || '';
-      el.title = row.detail || '';
+      if (row.detail) { el.dataset.tip = row.detail; } else { el.removeAttribute('data-tip'); }
     }
   } catch (e) { }
 }
