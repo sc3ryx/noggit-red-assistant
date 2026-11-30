@@ -9,11 +9,18 @@ Backends (NOGGIT_BACKEND in .env):
 import math
 import os
 from pathlib import Path
+from typing import Any, Literal
 
+import httpx
 from mistralai import agents
 from mistralai.vibe_agents.sdk.authoring.types import Builtins
+from mistralai.vibe.harness.runtime.completion.config import CompletionConfigBase, read_api_key
 from mistralai.vibe.harness.runtime.completion.providers.ollama import OllamaCompletionConfig
-from mistralai.vibe.harness.runtime.completion.providers.openai import OpenAICompletionConfig
+from mistralai.vibe.harness.runtime.completion.providers.openai import (
+    OpenAICompletionConfig,
+    OpenAICompletionProvider,
+)
+from mistralai.vibe.harness.runtime.completion.retry import RetryConfig
 
 from adt_tools import (
     adt_adjust_terrain,
@@ -231,6 +238,56 @@ if BACKEND == "cf" and MODEL not in _CF_MODELS:
     MODEL = _DEFAULT_MODELS["cf"]
 
 
+class CloudflareCompletionProvider(OpenAICompletionProvider):
+    """OpenAI Chat Completions shaped for the stricter Cloudflare Workers AI schema:
+    message content must be a plain string (never a parts array) and tool
+    messages must always carry content."""
+
+    @staticmethod
+    def _content_to_text(content: Any) -> str:
+        if content is None:
+            return ""
+        if isinstance(content, str):
+            return content
+        parts: list[str] = []
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "text":
+                parts.append(str(part.get("text", "")))
+            elif part.get("type") == "image_url":
+                parts.append("[изображение]")
+        return "\n".join(p for p in parts if p)
+
+    async def _open_stream(self, payload: dict[str, Any]) -> httpx.Response:
+        messages = []
+        for message in payload.get("messages", []):
+            message = dict(message)
+            message["content"] = self._content_to_text(message.get("content"))
+            messages.append(message)
+        payload = dict(payload)
+        payload["messages"] = messages
+        return await super()._open_stream(payload)
+
+
+class CloudflareCompletionConfig(CompletionConfigBase):
+    type: Literal["noggit-cf"] = "noggit-cf"
+    model: str = "@cf/openai/gpt-oss-120b"
+    api_key_env_var: str = "NOGGIT_CF_API_KEY"
+    base_url: str = ""
+    timeout: float = 120.0
+    retry: RetryConfig = RetryConfig()
+
+    def build_provider(self) -> CloudflareCompletionProvider:
+        return CloudflareCompletionProvider(
+            api_key=read_api_key(self.api_key_env_var),
+            model=self.model,
+            base_url=self.base_url,
+            timeout=self.timeout,
+            retry=self.retry,
+        )
+
+
 def _build_completion():
     if BACKEND == "ollama":
         return OllamaCompletionConfig(
@@ -255,7 +312,7 @@ def _build_completion():
     if BACKEND == "cf":
         if not cf_base_url():
             return None
-        return OpenAICompletionConfig(
+        return CloudflareCompletionConfig(
             model=MODEL,
             base_url=cf_base_url(),
             api_key_env_var="NOGGIT_CF_API_KEY",
