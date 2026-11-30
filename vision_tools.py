@@ -101,9 +101,10 @@ async def look_at_screen(question: str = "Что открыто на экран�
 
 @agents.tool(model_access="direct")
 async def describe_screenshot(image: str, question: str) -> dict[str, object]:
-    """Look at an attached screenshot/image and answer a question about what is visible
-    (Noggit Red interface, error windows, map view, menus...). Pass `image` - the file
-    name in the workspace, and `question` - what to find or explain on it.
+    """Look at an ATTACHED screenshot/image file and answer a question about what is visible
+    (Noggit Red interface, error windows, map view, menus...). This is the ONLY vision tool
+    for files the user sends - when a message carries an image, use this, never look_at_screen.
+    Pass `image` - the file name in the workspace, and `question` - what to find or explain on it.
     Returns {'description': ...}. Requires a local Ollama vision model
     (see the error hint if it is not installed)."""
     target = resolve_file_fuzzy(image)
