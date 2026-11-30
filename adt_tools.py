@@ -6,6 +6,7 @@ is never overwritten. Only 3.3.5 unsplit ADTs are supported (the format Noggit R
 saves); modern split ADTs (root/_tex/_obj) are rejected with a clear error.
 """
 
+import fnmatch
 import struct
 from pathlib import Path
 
@@ -467,3 +468,113 @@ async def adt_edit_wmos(
         f"placement(s) with unique_id={unique_id} " + "; ".join(what) + ". "
         "The original file was not modified. Verify in the client."
     )
+
+
+_MAX_FORMAT_FILES = 64
+
+
+def _classify_adt(path: Path) -> dict[str, object]:
+    entry: dict[str, object] = {"file": path.relative_to(WORKSPACE_DIR).as_posix()}
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        entry["format"] = "unreadable"
+        entry["detail"] = str(exc)
+        return entry
+    names = [name for name, _, _ in _chunks(data)]
+    if "MVER" not in names:
+        entry["format"] = "not_adt"
+        return entry
+    if "MCIN" in names and "MCNK" in names:
+        entry["format"] = "unsplit_335"
+        has_water = "MH2O" in names
+        if not has_water:
+            for mcnk_off in _mcnks(data):
+                for sub, _, _ in _subchunks(data, mcnk_off):
+                    if sub == "MCLQ":
+                        has_water = True
+                        break
+                if has_water:
+                    break
+        entry["water"] = has_water
+    elif "_tex" in path.stem.lower() or "_obj" in path.stem.lower() or "MAID" in names:
+        entry["format"] = "split_927"
+        entry["water"] = "MH2O" in names
+    else:
+        entry["format"] = "split_927_root"
+        entry["water"] = "MH2O" in names
+    return entry
+
+
+@agents.tool(model_access="direct")
+async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
+    """Detect whether the attached ADT map files are UNCONVERTED or CONVERTED.
+    'Неконверченная' = WotLK 3.3.5 unsplit ADT (what Noggit Red saves, editable by
+    these tools). 'Конверченная' = already converted to the 9.2.7 client via the
+    Map Converter GUI (split root/_tex/_obj ADT - ready to install, NOT editable).
+    Run this FIRST when a map request mentions water, conversion or installation,
+    and before any edit, to pick the right workflow."""
+    if not pattern:
+        pattern = "*.adt"
+    pattern = pattern.lower()
+    found = [
+        p for p in WORKSPACE_DIR.rglob("*")
+        if p.is_file() and p.suffix.lower() == ".adt" and fnmatch.fnmatch(p.name.lower(), pattern)
+    ]
+    found.sort()
+    if not found:
+        raise agents.ToolError(
+            f"No .adt files in the workspace matching '{pattern}'. "
+            "Attach the map archive first (list_workspace_files shows what is there)."
+        )
+    total = len(found)
+    scanned = found[:_MAX_FORMAT_FILES]
+    files = [_classify_adt(p) for p in scanned]
+
+    counts = {"unsplit_335": 0, "split_927": 0, "split_927_root": 0, "not_adt": 0, "unreadable": 0}
+    water_tiles = 0
+    for f in files:
+        fmt = str(f.get("format", "unreadable"))
+        counts[fmt] = counts.get(fmt, 0) + 1
+        if fmt in ("unsplit_335", "split_927", "split_927_root") and f.get("water"):
+            water_tiles += 1
+    split_total = counts["split_927"] + counts["split_927_root"]
+
+    if counts["unsplit_335"] and split_total:
+        verdict = (
+            "СМЕШАННЫЙ набор: есть и неконверченные (3.3.5 unsplit), и конверченные "
+            "(9.2.7 split root/_tex/_obj) тайлы. Редактировать можно ТОЛЬКО unsplit-тайлы; "
+            "правь исходник 3.3.5, а конверченную версию потом пересобери Map Converter GUI."
+        )
+        state = "mixed"
+    elif split_total:
+        verdict = (
+            "КОНВЕРЧЕННАЯ карта: split-ADT 9.2.7 (root/_tex/_obj), уже пропущена через Map "
+            "Converter GUI и готова к установке на клиент 9.2.7. Инструменты редактирования "
+            "её НЕ меняют: правки делаются в неконверченном исходнике 3.3.5 (найди его в "
+            "workspace или попроси у пользователя), затем карта заново конвертируется."
+        )
+        state = "converted"
+    elif counts["unsplit_335"]:
+        verdict = (
+            "НЕКОНВЕРЧЕННАЯ карта: WotLK 3.3.5 unsplit-ADT, ещё НЕ пропущена через Map "
+            "Converter GUI. Можно свободно редактировать инструментами (adt_adjust_terrain, "
+            "adt_edit_doodads/wmos, batch-инструменты) и затем конвертировать под 9.2.7."
+        )
+        state = "unconverted"
+    else:
+        verdict = (
+            "ADT-файлы не распознаны ни как 3.3.5 unsplit, ни как 9.2.7 split - уточни у "
+            "пользователя, чем и когда карта конвертировалась."
+        )
+        state = "unknown"
+
+    return {
+        "verdict": verdict,
+        "state": state,
+        "matched": total,
+        "scanned": len(scanned),
+        "counts": counts,
+        "tiles_with_water": water_tiles,
+        "files": files,
+    }
