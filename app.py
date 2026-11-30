@@ -323,8 +323,6 @@ PAGE = r"""<!DOCTYPE html>
     cursor: pointer; transition: border-color .2s ease, background .2s ease;
   }
   #backend-btn:hover { border-color: rgba(224, 82, 77, .75); }
-  #backend-btn svg { flex: none; color: var(--text-dim); transition: transform .2s ease; }
-  #backendbox.open #backend-btn svg { transform: rotate(180deg); }
   #backend-cur { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #backend-menu {
     position: absolute; top: calc(100% + 6px); left: 0; right: 0;
@@ -929,7 +927,6 @@ PAGE = r"""<!DOCTYPE html>
     <div id="backendbox">
       <button id="backend-btn" title="Где работает агент: локально (Ollama) или онлайн (Groq)">
         <span id="backend-cur">🖥 Ollama</span>
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
       <div id="backend-menu" hidden>
         <button id="be-ollama" class="be-opt" data-be="ollama">🖥 Ollama (локально)<span class="m-sub">бесплатно, работает офлайн</span></button>
