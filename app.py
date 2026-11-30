@@ -167,7 +167,21 @@ PAGE = r"""<!DOCTYPE html>
     border: none;
     padding: 2px 0;
   }
-  .bot.error { border: 1px solid #5a2620; color: var(--error); }
+  .bot.error {
+    border: 1px solid rgba(224, 82, 77, .38);
+    border-left: 3px solid var(--accent);
+    border-radius: 14px;
+    background: rgba(224, 82, 77, .07);
+    padding: 12px 16px;
+  }
+  .err-head {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 11.5px; font-weight: 700; color: var(--error);
+    text-transform: uppercase; letter-spacing: .07em;
+    margin-bottom: 6px;
+  }
+  .err-head svg { flex: none; }
+  .err-body { color: var(--text); font-size: 14.5px; line-height: 1.55; }
   .atts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   .att {
     font-size: 12.5px;
@@ -1650,7 +1664,7 @@ async function doSend(opts) {
           else if (data.error) { errorText = data.error; checkQuota(); }
         }
       }
-      if (errorText) { bot.className = 'msg bot error'; bot.textContent = errorText; }
+      if (errorText) { renderError(bot, errorText); }
       else if (gotText) { showReply(bot, reply, stageLog); }
       else { bot.textContent = '(пустой ответ)'; }
       if (gotText && !errorText) {
@@ -1966,6 +1980,19 @@ async function selectModel(m) {
     else { modelCur.textContent = d.error || 'Не удалось переключить модель'; }
   } catch (e) { modelCur.textContent = 'Ошибка переключения модели'; }
   setTimeout(checkHealth, 400);
+}
+
+function renderError(bot, text) {
+  bot.className = 'msg bot error';
+  bot.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'err-head';
+  head.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Ошибка</span>';
+  const body = document.createElement('div');
+  body.className = 'err-body';
+  body.textContent = text;
+  bot.appendChild(head);
+  bot.appendChild(body);
 }
 
 async function checkQuota() {
