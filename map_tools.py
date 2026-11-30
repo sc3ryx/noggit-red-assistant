@@ -299,6 +299,7 @@ def _top_level_chunks(data: bytes):
 @agents.tool(model_access="direct")
 async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
     """Render a grayscale PNG preview of the map terrain (heights + M2/WMO dots) and attach it to the reply.
+    Call ONLY when the user explicitly asks to see the map preview - never proactively after edits.
     pattern: "*.adt" previews every tile in the workspace.
     """
     skipped: list[str] = []
