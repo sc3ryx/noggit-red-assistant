@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -290,6 +291,18 @@ if BACKEND == "cf" and MODEL not in _CF_MODELS:
     MODEL = _DEFAULT_MODELS["cf"]
 
 
+_LAST_STREAM_ITEM_AT = time.monotonic()
+
+
+def stream_idle_seconds() -> float:
+    return time.monotonic() - _LAST_STREAM_ITEM_AT
+
+
+def _note_stream_activity() -> None:
+    global _LAST_STREAM_ITEM_AT
+    _LAST_STREAM_ITEM_AT = time.monotonic()
+
+
 class _QuotaTrackingMixin:
     """Records daily-quota headers and token usage for the left-menu indicator."""
 
@@ -301,6 +314,7 @@ class _QuotaTrackingMixin:
             payload["reasoning_effort"] = "low"
             print("[GEMINI] быстрый режим: reasoning_effort=low", flush=True)
         response = await super()._open_stream(payload)
+        _note_stream_activity()
         quota.note_headers(self.backend, dict(response.headers))
         return response
 
@@ -324,6 +338,7 @@ class _QuotaTrackingMixin:
     async def _complete_and_close(self, request: Any):
         saw_tool_call = False
         async for item in super()._complete_and_close(request):
+            _note_stream_activity()
             kind = item.__class__.__name__
             if kind == "ModelToolCallStartedDelta":
                 saw_tool_call = True

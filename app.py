@@ -2818,6 +2818,7 @@ async def chat(request: Request) -> StreamingResponse:
 
                 turn_counter = [0]
                 partial_text = [""]
+                stalled = [False]
                 stage_names: list[str] = []
                 started_at = time.monotonic()
 
@@ -2917,6 +2918,15 @@ async def chat(request: Request) -> StreamingResponse:
                                 f"нет событий уже {silent_secs} с — модель долго думает; "
                                 f"последний этап: {last_stage or '(старт запроса)'}",
                             )
+                            stall_limit = 240 if thoughtful else 180
+                            stream_idle = main.stream_idle_seconds()
+                            if silent_secs >= stall_limit and stream_idle >= stall_limit:
+                                stalled[0] = True
+                                _diag(
+                                    "STALL",
+                                    f"поток модели молчит уже {stream_idle:.0f} с — обрываю зависший запрос",
+                                )
+                                task.cancel()
                             continue
                         silent_secs = 0
                         stage_elapsed = time.monotonic() - last_event_at
@@ -2954,6 +2964,17 @@ async def chat(request: Request) -> StreamingResponse:
                         }, ensure_ascii=False) + "\n"
                         return
                     timed_out = state is None
+                    if stalled[0]:
+                        _agent_sessions.pop(cid, None)
+                        _diag("STALL-TIMEOUT", f"запрос={message[:150]!r} — модель перестала отвечать; сессия пересоздана")
+                        yield json.dumps({
+                            "error": (
+                                "Нейросеть перестала отвечать, и запрос был остановлен автоматически. "
+                                "Сессия пересоздана — отправь тот же запрос ещё раз; "
+                                "если это повторится, переключи нейросеть или модель."
+                            )
+                        }, ensure_ascii=False) + "\n"
+                        return
                     if timed_out:
                         _agent_sessions.pop(cid, None)
                         _diag("TIMEOUT", f"запрос={message[:150]!r} — модель не успела за {MAX_AGENT_SECONDS} с; сессия пересоздаётся")
