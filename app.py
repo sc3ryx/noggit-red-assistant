@@ -381,7 +381,7 @@ PAGE = r"""<!DOCTYPE html>
     transition: stroke-dashoffset .2s ease;
   }
   #upring-txt { font-size: 11.5px; font-weight: 600; color: var(--text); }
-  #quotabox { margin: 10px 6px 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
+  #quotabox { margin: 10px 6px 2px; padding: 8px 10px; border: 2px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
   .quota-title { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #fff; }
   #quotabox.alert { animation: qboxpulse 2.6s ease-in-out infinite; }
   @keyframes qboxpulse {
