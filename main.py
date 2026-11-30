@@ -28,6 +28,7 @@ from mistralai.vibe.harness.runtime.completion.providers.stream_normalization im
     ProviderCompletionChunk,
     ProviderToolCallDelta,
 )
+from mistralai.vibe.harness.runtime.completion.providers import utils as provider_utils
 from mistralai.vibe.harness.runtime.completion.retry import RetryConfig
 
 import quota
@@ -369,7 +370,10 @@ class _QuotaTrackingMixin:
                         return
                     except TimeoutError:
                         if yielded or attempt == 1:
-                            raise
+                            raise provider_utils.ProviderStreamError(
+                                f"нет данных от модели {self.model} за {_FIRST_OUTPUT_TIMEOUT:.0f} с — соединение молчит",
+                                retryable=True,
+                            ) from None
                         print(
                             f"[PROVIDER] {self.model}: нет данных от модели {_FIRST_OUTPUT_TIMEOUT:.0f} с — повторяю запрос автоматически",
                             flush=True,
@@ -545,8 +549,95 @@ class TrackedOpenAICompletionConfig(CompletionConfigBase):
         return provider
 
 
+_GROQ_TPM_TOKEN_BUDGET = 6800
+_TOOL_RESULT_CHAR_CAP = 4000
+_TOOL_RESULT_KEEP_HEAD = 2500
+_TOOL_RESULT_KEEP_TAIL = 600
+
+
+def _payload_chars(payload: dict[str, Any]) -> int:
+    tools = payload.get("tools")
+    tools_chars = len(json.dumps(tools, ensure_ascii=False)) if tools else 0
+    return tools_chars + sum(len(json.dumps(m.get("content"), ensure_ascii=False)) for m in payload.get("messages", []))
+
+
+def _shrink_content(content: Any, cap_head: int, cap_tail: int) -> Any:
+    if isinstance(content, str) and len(content) > _TOOL_RESULT_CHAR_CAP:
+        return (
+            content[:cap_head]
+            + f"\n\n[... трезано {len(content) - cap_head - cap_tail} символов, чтобы запрос влез в лимит провайдера ...]\n"
+            + content[-cap_tail:]
+        )
+    if isinstance(content, list):
+        return [
+            {**part, "text": _shrink_content(part.get("text"), cap_head, cap_tail)}
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+            else part
+            for part in content
+        ]
+    return content
+
+
+def _shrink_groq_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Fit the request into the Groq free-tier TPM (8000 tokens): cap oversized
+    tool results and drop the oldest whole turns (assistant tool_calls stay glued
+    to their tool results) while the estimated size is over budget."""
+    payload = {
+        **payload,
+        "messages": [
+            {**m, "content": _shrink_content(m.get("content"), _TOOL_RESULT_KEEP_HEAD, _TOOL_RESULT_KEEP_TAIL)}
+            for m in payload.get("messages", [])
+        ],
+    }
+    messages = payload["messages"]
+    budget = _GROQ_TPM_TOKEN_BUDGET * 3
+    while _payload_chars(payload) > budget:
+        groups = _message_groups(messages)
+        drop_group = next((g for g in groups if 0 not in g and len(messages) - 1 not in g), None)
+        if drop_group is None:
+            break
+        for i in sorted(drop_group, reverse=True):
+            messages.pop(i)
+    return payload
+
+
+def _message_groups(messages: list[dict[str, Any]]) -> list[tuple[int, ...]]:
+    """Group messages into indivisible turns: an assistant message with tool_calls
+    owns the tool results that follow it, so they are dropped together."""
+    groups: list[tuple[int, ...]] = []
+    current: list[int] = []
+    for i, m in enumerate(messages):
+        if m.get("role") == "tool":
+            if current:
+                current.append(i)
+                continue
+            groups.append((i,))
+            continue
+        if current:
+            groups.append(tuple(current))
+            current = []
+        current.append(i)
+    if current:
+        groups.append(tuple(current))
+    return groups
+
+
 class TrackedOpenAIProvider(_QuotaTrackingMixin, OpenAICompletionProvider):
+    """Groq/Gemini tracking; also maps the gpt-oss reasoning stream (delta.reasoning)
+    which the base OpenAI parser drops, leaving the app blind while the model thinks."""
+
     backend = "groq"
+
+    def _chunks_from_choice(self, choice: dict[str, Any]) -> list[ProviderCompletionChunk]:
+        delta = choice.get("delta") if isinstance(choice, dict) else None
+        if isinstance(delta, dict) and isinstance(delta.get("reasoning"), str) and "reasoning_content" not in delta:
+            choice = {**choice, "delta": {**delta, "reasoning_content": delta["reasoning"]}}
+        return super()._chunks_from_choice(choice)
+
+    async def _open_stream(self, payload: dict[str, Any]) -> httpx.Response:
+        if self.backend == "groq":
+            payload = _shrink_groq_payload(payload)
+        return await super()._open_stream(payload)
 
 
 def _build_completion():

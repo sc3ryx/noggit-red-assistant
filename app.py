@@ -2834,7 +2834,9 @@ async def chat(request: Request) -> StreamingResponse:
                         })
                     elif kind == "EntryAdded":
                         entry = event.entry
-                        if entry.__class__.__name__ == "ToolCallEntry":
+                        if entry.__class__.__name__ == "UnknownEntry":
+                            queue.put_nowait({"stage": "🤔 Думаю над ответом…"})
+                        elif entry.__class__.__name__ == "ToolCallEntry":
                             stage = _stage_for_tool(entry.name)
                             stage_names.append(stage)
                             try:
@@ -2913,14 +2915,19 @@ async def chat(request: Request) -> StreamingResponse:
                             item = await asyncio.wait_for(queue.get(), timeout=30)
                         except asyncio.TimeoutError:
                             silent_secs += 30
-                            _diag(
-                                "WAIT",
-                                f"нет событий уже {silent_secs} с — модель долго думает; "
-                                f"последний этап: {last_stage or '(старт запроса)'}",
-                            )
                             stall_limit = 240 if thoughtful else 180
                             stream_idle = main.stream_idle_seconds()
-                            if silent_secs >= 360:
+                            _diag(
+                                "WAIT",
+                                f"нет событий уже {silent_secs} с — "
+                                + (
+                                    "модель думает, поток провайдера активен"
+                                    if stream_idle < 10
+                                    else f"поток молчит уже {stream_idle:.0f} с"
+                                )
+                                + f"; последний этап: {last_stage or '(старт запроса)'}",
+                            )
+                            if silent_secs >= 360 and stream_idle >= 120:
                                 stalled[0] = "thinking"
                                 _diag(
                                     "STALL-THINKING",
