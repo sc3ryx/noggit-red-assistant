@@ -6,8 +6,10 @@ Backends (NOGGIT_BACKEND in .env):
 - "groq": Groq API (free online tier, very fast), key in groq_key.txt / NOGGIT_GROQ_API_KEY
 """
 
+import json
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,8 +22,54 @@ from mistralai.vibe.harness.runtime.completion.providers.openai import (
     OpenAICompletionConfig,
     OpenAICompletionProvider,
 )
-from mistralai.vibe.harness.runtime.completion.providers.stream_normalization import ProviderCompletionChunk
+from mistralai.vibe.harness.runtime.completion.providers.stream_normalization import (
+    ProviderCompletionChunk,
+    ProviderToolCallDelta,
+)
 from mistralai.vibe.harness.runtime.completion.retry import RetryConfig
+
+_HARMONY_TOKEN_RE = re.compile(r"<\|[^>]*\|>")
+_HARMONY_FINAL_RE = re.compile(
+    r"<\|channel\|>final<\|message\|>(.*?)(?=<\|return\|>|<\|end\|>|<\|start\|>|$)", re.S
+)
+_HARMONY_TOOL_RE = re.compile(
+    r"to=functions\.([A-Za-z0-9_.\-]+)(.*?)(?=<\|end\|>|<\|start\|>|<\|return\|>|$)", re.S
+)
+_HARMONY_TOOL_ARGS_RE = re.compile(r"<\|message\|>\s*(\{.*?\})\s*(?:<\|end\|>|$)", re.S)
+
+
+def _strip_harmony(text: str) -> str:
+    text = re.sub(
+        r"<\|start\|>\s*(?:assistant|user|system|developer)?\s*"
+        r"(?:to=functions\.[A-Za-z0-9_.\-]+\s*(?:code|json)?)?\s*"
+        r"(?:<\|channel\|>\s*(?:analysis|commentary|final)\s*(?:code|json)?)?\s*(?:<\|message\|>)?",
+        " ",
+        text,
+    )
+    text = _HARMONY_TOKEN_RE.sub(" ", text)
+    text = re.sub(r"\bto=functions\.[A-Za-z0-9_.\-]+\s*(?:code|json)?", " ", text)
+    text = re.sub(r"\b(?:assistant|developer)?(?:analysis|commentary|final)(?=[А-Яа-яЁёA-Za-z])", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _parse_harmony(text: str) -> tuple[list[tuple[str, str]], str | None]:
+    calls: list[tuple[str, str]] = []
+    for match in _HARMONY_TOOL_RE.finditer(text):
+        name = match.group(1)
+        segment = match.group(2)
+        args = "{}"
+        args_match = _HARMONY_TOOL_ARGS_RE.search(segment)
+        if args_match:
+            candidate = args_match.group(1)
+            try:
+                json.loads(candidate)
+                args = candidate
+            except json.JSONDecodeError:
+                pass
+        calls.append((name, args))
+    final_match = _HARMONY_FINAL_RE.findall(text)
+    final = final_match[-1].strip() if final_match else None
+    return calls, final
 
 from adt_tools import (
     adt_adjust_terrain,
@@ -247,8 +295,8 @@ class CloudflareCompletionProvider(OpenAICompletionProvider):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._cf_saw_content = False
         self._cf_reasoning: list[str] = []
+        self._cf_content: list[str] = []
 
     @staticmethod
     def _content_to_text(content: Any) -> str:
@@ -274,8 +322,8 @@ class CloudflareCompletionProvider(OpenAICompletionProvider):
             messages.append(message)
         payload = dict(payload)
         payload["messages"] = messages
-        self._cf_saw_content = False
         self._cf_reasoning = []
+        self._cf_content = []
         return await super()._open_stream(payload)
 
     def _chunks_from_choice(self, choice: dict[str, Any]) -> list[ProviderCompletionChunk]:
@@ -286,13 +334,53 @@ class CloudflareCompletionProvider(OpenAICompletionProvider):
                 delta = {**delta, "reasoning_content": reasoning}
                 choice = {**choice, "delta": delta}
             if isinstance(delta.get("content"), str) and delta["content"]:
-                self._cf_saw_content = True
+                self._cf_content.append(delta["content"])
             if isinstance(delta.get("reasoning_content"), str):
                 self._cf_reasoning.append(delta["reasoning_content"])
         chunks = super()._chunks_from_choice(choice)
-        if chunks and not self._cf_saw_content and self._cf_reasoning:
-            chunks = self._rescue_reasoning_as_content(chunks)
+        filtered: list[ProviderCompletionChunk] = []
+        for chunk in chunks:
+            if chunk.content_delta is not None:
+                chunk = chunk.model_copy(update={"content_delta": None})
+                if chunk.thinking_delta is None and chunk.tool_call_deltas is None and chunk.finish_reason is None:
+                    continue
+            filtered.append(chunk)
+        chunks = filtered
+        if chunks and any(chunk.finish_reason for chunk in chunks):
+            chunks = self._finalize_cf_stream(chunks)
         return chunks
+
+    def _finalize_cf_stream(self, chunks: list[ProviderCompletionChunk]) -> list[ProviderCompletionChunk]:
+        finish = next((c for c in chunks if c.finish_reason), None)
+        if finish is None:
+            return chunks
+        raw = "".join(self._cf_content)
+        if _HARMONY_TOKEN_RE.search(raw):
+            calls, final_text = _parse_harmony(raw)
+            if calls:
+                out = [
+                    ProviderCompletionChunk(
+                        tool_call_deltas=[
+                            ProviderToolCallDelta(index=i, id=f"cfcall{i}", function_name=name, arguments_delta=args)
+                        ]
+                    )
+                    for i, (name, args) in enumerate(calls)
+                ]
+                out.append(ProviderCompletionChunk(finish_reason="tool_call"))
+                return out
+            text = final_text or _strip_harmony(raw)
+            if text.strip():
+                return [
+                    ProviderCompletionChunk(content_delta=text),
+                    ProviderCompletionChunk(finish_reason=finish.finish_reason),
+                ]
+            return self._rescue_reasoning_as_content(chunks)
+        if raw.strip():
+            return [
+                ProviderCompletionChunk(content_delta=raw),
+                finish,
+            ]
+        return self._rescue_reasoning_as_content(chunks)
 
     def _rescue_reasoning_as_content(
         self, chunks: list[ProviderCompletionChunk]

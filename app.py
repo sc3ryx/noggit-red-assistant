@@ -2520,7 +2520,7 @@ async def _cf_translate(text: str) -> str | None:
         return None
 
     def run():
-        return _groq_translate_sync(text, main.MODEL, key, main.cf_base_url())
+        return _groq_translate_sync(text, "@cf/meta/llama-3.1-8b-instruct-fast", key, main.cf_base_url())
 
     try:
         out = await asyncio.to_thread(run)
@@ -2976,8 +2976,10 @@ async def chat(request: Request) -> StreamingResponse:
                                 elif err_code == "invalid_command" or "invalid_command" in low:
                                     _agent_sessions.pop(cid, None)
                                     hint = " — внутренний сбой сессии агента, я её пересоздал. Отправь тот же запрос ещё раз, я продолжу."
+                                elif "neurons" in low or "daily free allocation" in low:
+                                    hint = " — дневной бесплатный лимит Cloudflare (10 000 Neurons) исчерпан, обнулится завтра. До тех пор переключись на 🖥 Ollama, 🚀 Groq или ✨ Gemini в меню слева."
                                 elif err_code == "completion_rate_limited" or "429" in err_msg or "rate limit" in low:
-                                    hint = " — лимит запросов Groq, подожди минуту и повтори."
+                                    hint = " — лимит запросов, подожди минуту и повтори."
                                 yield json.dumps(
                                     {"error": f"Агент не завершил обработку ({err_code}): {err_msg[:280]}{hint}"},
                                     ensure_ascii=False,
