@@ -615,7 +615,7 @@ PAGE = r"""<!DOCTYPE html>
   #confirm-card {
     width: min(360px, 90vw);
     background: var(--bg-panel);
-    border: 1px solid var(--border);
+    border: 2px solid rgba(224, 82, 77, .55);
     border-radius: 18px;
     box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
     padding: 20px;
@@ -1093,7 +1093,7 @@ PAGE = r"""<!DOCTYPE html>
     <div id="confirm-text"></div>
     <div id="confirm-btns">
       <button id="confirm-cancel" class="exp-btn ghost">Отмена</button>
-      <button id="confirm-ok" class="exp-btn">Удалить</button>
+      <button id="confirm-ok" class="exp-btn primary">Удалить</button>
     </div>
   </div>
 </div>
