@@ -44,6 +44,14 @@ if (Get-Command ollama -ErrorAction SilentlyContinue) {
     Write-Host "  3. Ollama must be running (green llama icon in the tray)."
 }
 
+if (Test-Path (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "make_shortcut.ps1")) {
+    try {
+        powershell -ExecutionPolicy Bypass -File (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "make_shortcut.ps1")
+    } catch {
+        Write-Host "Could not create the desktop shortcut: $_" -ForegroundColor Yellow
+    }
+}
+
 Write-Host ""
 Write-Host "Done. Start the assistant with:" -ForegroundColor Green
 Write-Host "  uv run --env-file .env agents chat"
