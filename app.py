@@ -524,7 +524,7 @@ PAGE = r"""<!DOCTYPE html>
   }
   #send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 5px 16px rgba(224, 82, 77, .4); }
   #send:active:not(:disabled) { transform: translateY(0); }
-  #attach { background: var(--bg-panel-2); color: var(--text); border: 1px solid transparent; font-weight: 500; }
+  #attach { background: var(--bg-panel-2); color: var(--accent-soft); border: 2px solid rgba(224, 82, 77, .7); font-weight: 500; animation: redPulse 2.8s ease-in-out infinite; }
   #attach:hover { background: var(--bg-hover); }
 
   #sidebar {
