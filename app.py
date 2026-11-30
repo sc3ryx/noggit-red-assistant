@@ -9,7 +9,7 @@ Run:  uv run --env-file .env python app.py   (or double-click start_assistant.ba
 
 import asyncio
 import contextlib
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import shutil
@@ -2514,6 +2514,49 @@ async def _gemini_translate(text: str) -> str | None:
     return None
 
 
+_MONTHS_RU = ("января", "февраля", "марта", "апреля", "мая", "июня",
+              "июля", "августа", "сентября", "октября", "ноября", "декабря")
+_MSK_TZ = timezone(timedelta(hours=3))
+
+
+def _reset_at_msk(reset_utc: datetime) -> str:
+    msk = reset_utc.astimezone(_MSK_TZ)
+    return f"{msk.day} {_MONTHS_RU[msk.month - 1]} в {msk.strftime('%H:%M')} по МСК"
+
+
+def _next_utc_midnight() -> datetime:
+    now = datetime.now(timezone.utc)
+    return now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+
+
+def _next_pacific_midnight() -> datetime:
+    now = datetime.now(timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+        local = now.astimezone(ZoneInfo("America/Los_Angeles"))
+    except Exception:
+        local = now - timedelta(hours=8)
+    return (local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).astimezone(timezone.utc)
+
+
+def _daily_limit_message(err_msg: str, err_code) -> str | None:
+    """Короткий понятный текст, если исчерпан дневной лимит провайдера, иначе None."""
+    low = err_msg.lower()
+    daily = "per day" in low or "perday" in low or "tpd" in low or "rpd" in low
+    if "neurons" in low or "daily free allocation" in low:
+        provider = "Cloudflare, 10 000 Neurons"
+        reset = _next_utc_midnight()
+    elif daily and ("resource_exhausted" in low or "gemini" in low or "generativelanguage" in low or "exceeded your current quota" in low):
+        provider = "Gemini"
+        reset = _next_pacific_midnight()
+    elif daily:
+        provider = "Groq"
+        reset = _next_utc_midnight()
+    else:
+        return None
+    return f"⏳ Лимит на сегодняшний день исчерпан ({provider}). Новый запрос будет доступен {_reset_at_msk(reset)}."
+
+
 async def _cf_translate(text: str) -> str | None:
     key = main.cf_api_key()
     if not key or not main.cf_base_url():
@@ -2969,21 +3012,23 @@ async def chat(request: Request) -> StreamingResponse:
                             err_code = getattr(err, "code", None) if err is not None else None
                             if err_msg:
                                 _diag("FAILED", f"код={err_code}: {err_msg[:500]}")
-                                hint = ""
-                                low = err_msg.lower()
-                                if "413" in err_msg or "too large" in low:
-                                    hint = " — запрос не влез в бесплатный лимит Groq, попробуй ещё раз или вернись к Ollama."
-                                elif err_code == "invalid_command" or "invalid_command" in low:
-                                    _agent_sessions.pop(cid, None)
-                                    hint = " — внутренний сбой сессии агента, я её пересоздал. Отправь тот же запрос ещё раз, я продолжу."
-                                elif "neurons" in low or "daily free allocation" in low:
-                                    hint = " — дневной бесплатный лимит Cloudflare (10 000 Neurons) исчерпан, обнулится завтра. До тех пор переключись на 🖥 Ollama, 🚀 Groq или ✨ Gemini в меню слева."
-                                elif err_code == "completion_rate_limited" or "429" in err_msg or "rate limit" in low:
-                                    hint = " — лимит запросов, подожди минуту и повтори."
-                                yield json.dumps(
-                                    {"error": f"Агент не завершил обработку ({err_code}): {err_msg[:280]}{hint}"},
-                                    ensure_ascii=False,
-                                ) + "\n"
+                                limit_msg = _daily_limit_message(err_msg, err_code)
+                                if limit_msg is not None:
+                                    yield json.dumps({"error": limit_msg}, ensure_ascii=False) + "\n"
+                                else:
+                                    hint = ""
+                                    low = err_msg.lower()
+                                    if "413" in err_msg or "too large" in low:
+                                        hint = " — запрос не влез в бесплатный лимит Groq, попробуй ещё раз или вернись к Ollama."
+                                    elif err_code == "invalid_command" or "invalid_command" in low:
+                                        _agent_sessions.pop(cid, None)
+                                        hint = " — внутренний сбой сессии агента, я её пересоздал. Отправь тот же запрос ещё раз, я продолжу."
+                                    elif err_code == "completion_rate_limited" or "429" in err_msg or "rate limit" in low:
+                                        hint = " — лимит запросов, подожди минуту и повтори."
+                                    yield json.dumps(
+                                        {"error": f"Агент не завершил обработку ({err_code}): {err_msg[:280]}{hint}"},
+                                        ensure_ascii=False,
+                                    ) + "\n"
                             else:
                                 yield json.dumps(
                                     {"error": f"Агент не завершил обработку: {state.__class__.__name__}"},
@@ -3005,7 +3050,8 @@ async def chat(request: Request) -> StreamingResponse:
             )
             for tb_line in traceback.format_exc().strip().splitlines()[-15:]:
                 _diag("ERROR-TRACE", tb_line)
-            yield json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
+            limit_msg = _daily_limit_message(str(exc), None)
+            yield json.dumps({"error": limit_msg if limit_msg else str(exc)}, ensure_ascii=False) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 
