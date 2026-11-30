@@ -314,10 +314,10 @@ class _QuotaTrackingMixin:
     backend = "cf"
 
     async def _open_stream(self, payload: dict[str, Any]) -> httpx.Response:
-        if self.backend == "gemini" and "/no_think" in self._last_user_text(payload):
+        if "/no_think" in self._last_user_text(payload) and self.backend in ("gemini", "groq"):
             payload = dict(payload)
             payload["reasoning_effort"] = "low"
-            print("[GEMINI] быстрый режим: reasoning_effort=low", flush=True)
+            print(f"[{self.backend.upper()}] быстрый режим: reasoning_effort=low", flush=True)
         response = await super()._open_stream(payload)
         _note_stream_activity()
         quota.note_headers(self.backend, dict(response.headers))

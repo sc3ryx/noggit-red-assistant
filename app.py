@@ -2818,7 +2818,7 @@ async def chat(request: Request) -> StreamingResponse:
 
                 turn_counter = [0]
                 partial_text = [""]
-                stalled = [False]
+                stalled = [None]
                 stage_names: list[str] = []
                 started_at = time.monotonic()
 
@@ -2920,8 +2920,15 @@ async def chat(request: Request) -> StreamingResponse:
                             )
                             stall_limit = 240 if thoughtful else 180
                             stream_idle = main.stream_idle_seconds()
-                            if silent_secs >= stall_limit and stream_idle >= stall_limit:
-                                stalled[0] = True
+                            if silent_secs >= 360:
+                                stalled[0] = "thinking"
+                                _diag(
+                                    "STALL-THINKING",
+                                    f"модель думает уже {silent_secs} с без видимого результата — обрываю запрос",
+                                )
+                                task.cancel()
+                            elif silent_secs >= stall_limit and stream_idle >= stall_limit:
+                                stalled[0] = "silent"
                                 _diag(
                                     "STALL",
                                     f"поток модели молчит уже {stream_idle:.0f} с — обрываю зависший запрос",
@@ -2966,14 +2973,25 @@ async def chat(request: Request) -> StreamingResponse:
                     timed_out = state is None
                     if stalled[0]:
                         _agent_sessions.pop(cid, None)
-                        _diag("STALL-TIMEOUT", f"запрос={message[:150]!r} — модель перестала отвечать; сессия пересоздана")
-                        yield json.dumps({
-                            "error": (
-                                "Нейросеть перестала отвечать, и запрос был остановлен автоматически. "
-                                "Сессия пересоздана — отправь тот же запрос ещё раз; "
-                                "если это повторится, переключи нейросеть или модель."
-                            )
-                        }, ensure_ascii=False) + "\n"
+                        if stalled[0] == "thinking":
+                            _diag("STALL-THINKING", f"запрос={message[:150]!r} — модель думала слишком долго; сессия пересоздана")
+                            yield json.dumps({
+                                "error": (
+                                    "Модель думала слишком долго, и запрос был остановлен автоматически "
+                                    "(обычно это перегрузка бесплатного лимита или слишком большой контекст). "
+                                    "Сессия пересоздана — отправь запрос ещё раз; если повторится, "
+                                    "переключи нейросеть или начни новый чат."
+                                )
+                            }, ensure_ascii=False) + "\n"
+                        else:
+                            _diag("STALL-TIMEOUT", f"запрос={message[:150]!r} — модель перестала отвечать; сессия пересоздана")
+                            yield json.dumps({
+                                "error": (
+                                    "Нейросеть перестала отвечать, и запрос был остановлен автоматически. "
+                                    "Сессия пересоздана — отправь тот же запрос ещё раз; "
+                                    "если это повторится, переключи нейросеть или модель."
+                                )
+                            }, ensure_ascii=False) + "\n"
                         return
                     if timed_out:
                         _agent_sessions.pop(cid, None)

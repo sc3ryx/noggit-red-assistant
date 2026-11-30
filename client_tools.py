@@ -30,6 +30,7 @@ from map_tools import _TILE_RE
 from workspace_tools import WORKSPACE_DIR
 
 _CLIENT_FILE = Path(__file__).resolve().parent / "client.txt"
+_UPCONVERTER_FILE = Path(__file__).resolve().parent / "upconverter_dir.txt"
 _TILE_RE_STEM = re.compile(r"^(?P<map>.+)_(?P<tx>\d{1,2})_(?P<ty>\d{1,2})(?:_edited\d*)?$", re.IGNORECASE)
 _PATCH_NUMBERS = range(4, 10)
 
@@ -279,6 +280,61 @@ def _collect_map_files(pattern: str) -> tuple[list[tuple[Path, bytes, int, int]]
     return tiles, wdts, skipped
 
 
+def _preview_sheet(tiles: list[tuple[Path, bytes, int, int]], map_name: str) -> tuple[Image.Image, str]:
+    min_x = min(t[2] for t in tiles)
+    max_x = max(t[2] for t in tiles)
+    min_y = min(t[3] for t in tiles)
+    max_y = max(t[3] for t in tiles)
+    sheet = Image.new("RGB", ((max_x - min_x + 1) * 256, (max_y - min_y + 1) * 256), (12, 14, 18))
+    rendered = 0
+    for _path, data, tx, ty in tiles:
+        try:
+            tile_img = _render_tile(data)
+        except Exception:
+            continue
+        sheet.paste(tile_img, ((tx - min_x) * 256, (ty - min_y) * 256))
+        rendered += 1
+    if rendered == 0:
+        raise agents.ToolError(
+            "\u041d\u0438 \u043e\u0434\u0438\u043d \u0442\u0430\u0439\u043b \u043d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043e\u0442\u0440\u0435\u043d\u0434\u0435\u0440\u0438\u0442\u044c \u0434\u043b\u044f \u043a\u0430\u0440\u0442\u044b M "
+            "(\u0432 \u0444\u0430\u0439\u043b\u0430\u0445 \u043d\u0435\u0442 \u0434\u0430\u043d\u043d\u044b\u0445 \u0432\u044b\u0441\u043e\u0442 MCVT)."
+        )
+    preview_name = f"{map_name}_worldmap.png"
+    sheet.save(WORKSPACE_DIR / preview_name)
+    return sheet, preview_name
+
+
+def _prepare_modern(
+    tiles: list[tuple[Path, bytes, int, int]], map_name: str, upconverter_dir: str
+) -> tuple[Path, int]:
+    if upconverter_dir:
+        base = Path(upconverter_dir)
+        if not base.is_dir():
+            raise agents.ToolError(f"\u041f\u0430\u043f\u043a\u0430 inputDir MapUpconverter \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u0430: {upconverter_dir}")
+    else:
+        base = WORKSPACE_DIR / "upconverter_input"
+    tex_dir = base / "textures" / "maptextures"
+    mini_dir = base / "textures" / "minimap"
+    tex_dir.mkdir(parents=True, exist_ok=True)
+    mini_dir.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for _path, data, tx, ty in tiles:
+        try:
+            tile_img = _render_tile(data)
+        except Exception:
+            continue
+        name = f"{map_name}_{tx}_{ty}.blp"
+        (tex_dir / name).write_bytes(_blp_bytes(tile_img))
+        (mini_dir / name).write_bytes(_blp_bytes(tile_img))
+        count += 1
+    if count == 0:
+        raise agents.ToolError(
+            "\u041d\u0438 \u043e\u0434\u0438\u043d \u0442\u0430\u0439\u043b \u043d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043e\u0442\u0440\u0435\u043d\u0434\u0435\u0440\u0438\u0442\u044c "
+            "(\u0432 \u0444\u0430\u0439\u043b\u0430\u0445 \u043d\u0435\u0442 \u0434\u0430\u043d\u043d\u044b\u0445 \u0432\u044b\u0441\u043e\u0442 MCVT)."
+        )
+    return base, count
+
+
 def _detect_client(root: Path) -> str:
     if (root / ".build.info").is_file() or any((root / d).is_dir() for d in ("_retail_", "_classic_", "_classic_era_", "_ptr_")):
         return "modern"
@@ -288,67 +344,62 @@ def _detect_client(root: Path) -> str:
     return "unknown"
 
 
-def _modern_guidance(root: Path) -> str:
-    build = ""
-    build_info = root / ".build.info"
-    if build_info.is_file():
-        try:
-            first = build_info.read_text(encoding="utf-8", errors="replace").splitlines()
-            if len(first) > 1 and "|" in first[0] and "Build" in first[0]:
-                row = first[1].split("|")
-                build = row[first[0].split("|").index("Build")] if "Build" in first[0] else ""
-        except Exception:
-            build = ""
-    return (
-        f"Клиент современный (CASC{', build ' + build if build else ''}) — записывать файлы в него напрямую нельзя: "
-        "он читает данные только из CASC-хранилища.\n"
-        "Установка карты в такой клиент делается через Map Converter GUI (MapUpconverter):\n"
-        "1) конвертируй отредактированные файлы (targetVersion 927, generateWDTWDL — если карта полностью своя);\n"
-        "2) в настройках exportTarget выбери Epsilon или Arctium и укажи имя патча — конвертер сам положит патч в клиент;\n"
-        "3) запусти клиент и проверь рельеф, объекты и воду.\n"
-        "Текстуры карты на клавишу M (maptextures) MapUpconverter генерирует сам (v1.4.6+). "
-        "Для 3.3.5 клиента этот инструмент пакует всё в patch-MPQ автоматически."
-    )
-
-
 @agents.tool(model_access="direct")
-async def install_map_to_client(client_path: str = "", pattern: str = "*.adt") -> str:
-    """Pack the edited WotLK 3.3.5 map into the game client and regenerate the M-key world map textures.
-    Writes ADT/WDT/WDL into Data/patch-N.MPQ (custom patch, never touching foreign patches) and renders
-    minimap BLPs from the edited terrain so the in-game map (M key) matches Noggit. Also saves a colored
-    <map>_worldmap.png preview to the workspace. client_path: game client folder (e.g. "C:/Games/WoW 3.3.5"),
-    saved and reused next time. For modern (9.2.7) clients returns the MapUpconverter steps instead.
+async def install_map_to_client(
+    client_path: str = "", pattern: str = "*.adt", upconverter_dir: str = ""
+) -> str:
+    """Deliver the edited map and regenerated M-key world map textures to the game client.
+    For a 9.2.7 (CASC) client: renders colored M-map and minimap BLPs from the edited terrain into
+    the MapUpconverter input layout (textures/maptextures + textures/minimap), ready for the usual
+    MapUpconverter Epsilon/Arctium patch run - no server database touched. upconverter_dir: the
+    converter's inputDir, remembered and reused. For a 3.3.5 client: packs ADT/WDT/WDL plus the
+    M-map BLPs into Data/patch-N.MPQ (custom patch, foreign patches untouched). Both variants save
+    a colored <map>_worldmap.png preview to the workspace. client_path: game client folder,
+    saved and reused next time.
     """
     client_path = (client_path or "").strip().strip('"')
     if client_path:
         _CLIENT_FILE.write_text(client_path, encoding="utf-8")
     else:
         client_path = _CLIENT_FILE.read_text(encoding="utf-8", errors="replace").strip() if _CLIENT_FILE.is_file() else ""
-    if not client_path:
-        raise agents.ToolError(
-            "Не указан путь к папке игрового клиента. Попроси пользователя назвать путь к папке клиента "
-            "(например C:/Games/WoW 3.3.5) и вызови install_map_to_client ещё раз с client_path."
-        )
-    root = Path(client_path)
-    if not root.is_dir():
-        raise agents.ToolError(f"Папка клиента не найдена: {client_path}")
 
-    kind = _detect_client(root)
-    if kind == "modern":
-        return _modern_guidance(root)
-    if kind != "wotlk":
-        raise agents.ToolError(
-            f"«{client_path}» не похож на папку игрового клиента: нет Data с MPQ и нет wow.exe, нет .build.info. "
-            "Уточни путь у пользователя."
-        )
+    upconverter_dir = (upconverter_dir or "").strip().strip('"')
+    if upconverter_dir:
+        _UPCONVERTER_FILE.write_text(upconverter_dir, encoding="utf-8")
+    elif _UPCONVERTER_FILE.is_file():
+        upconverter_dir = _UPCONVERTER_FILE.read_text(encoding="utf-8", errors="replace").strip()
+
+    root = Path(client_path) if client_path else None
+    if root is not None and not root.is_dir():
+        raise agents.ToolError(f"Папка клиента не найдена: {client_path}")
+    kind = _detect_client(root) if root is not None else "modern"
 
     tiles, wdts, skipped = _collect_map_files(pattern)
     if not tiles:
         detail = "; ".join(skipped[:3]) if skipped else "нет файлов по шаблону"
         raise agents.ToolError(
-            f"В рабочей папке нет WotLK 3.3.5 .adt-файлов по шаблону '{pattern}' для установки ({detail})."
+            f"В рабочей папке нет WotLK 3.3.5 .adt-файлов по шаблону '{pattern}' ({detail})."
         )
     map_name = wdts[0].stem if wdts else Path(tiles[0][0].stem.replace("_edited", "")).stem
+
+    if kind != "wotlk":
+        base, count = _prepare_modern(tiles, map_name, upconverter_dir)
+        _preview_sheet(tiles, map_name)
+        return (
+            f"Карта «{map_name}» подготовлена для 9.2.7-клиента: {count} тайлов — текстуры карты M "
+            f"(world/maptextures) и круглой миникарты (world/minimaps) записаны в {base}/textures/. "
+            f"Превью карты M сохранено и прикреплено к ответу. "
+            "Дальше как обычно: запусти Map Converter GUI (MapUpconverter) с этим inputDir — он перекодирует "
+            "текстуры в DXT5/DXT1, пропишет FDID в WDT и добавит их в патч Epsilon/Arctium автоматически. "
+            "База данных сервера не нужна."
+            + ("" if upconverter_dir else " Назови путь к inputDir MapUpconverter — запишу текстуры сразу туда (запомню его).")
+        )
+
+    if root is None:
+        raise agents.ToolError(
+            "Не указан путь к папке игрового клиента 3.3.5. Попроси пользователя назвать путь к папке клиента "
+            "(например C:/Games/WoW 3.3.5) и вызови install_map_to_client ещё раз с client_path."
+        )
 
     files: dict[str, bytes] = {}
     installed_adts: list[str] = []
@@ -401,19 +452,7 @@ async def install_map_to_client(client_path: str = "", pattern: str = "*.adt") -
         encoding="utf-8",
     )
 
-    combined_min_x = min(t[2] for t in tiles)
-    combined_max_x = max(t[2] for t in tiles)
-    combined_min_y = min(t[3] for t in tiles)
-    combined_max_y = max(t[3] for t in tiles)
-    sheet = Image.new("RGB", ((combined_max_x - combined_min_x + 1) * 256, (combined_max_y - combined_min_y + 1) * 256), (12, 14, 18))
-    for path, data, tx, ty in tiles:
-        try:
-            tile_img = _render_tile(data)
-        except Exception:
-            continue
-        sheet.paste(tile_img, ((tx - combined_min_x) * 256, (ty - combined_min_y) * 256))
-    preview_name = f"{map_name}_worldmap.png"
-    sheet.save(WORKSPACE_DIR / preview_name)
+    _sheet, preview_name = _preview_sheet(tiles, map_name)
 
     summary = (
         f"Карта «{map_name}» установлена в клиент ({'обновлён' if overwritten else 'создан'} {target.name}): "
