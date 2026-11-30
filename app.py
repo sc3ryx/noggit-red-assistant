@@ -25,7 +25,7 @@ from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 import chat_store
@@ -44,6 +44,7 @@ PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <title>Noggit Red Assistant</title>
+<link rel="icon" type="image/png" href="/favicon">
 <style>
   :root {
     --bg: #1a1a1e;
@@ -467,15 +468,13 @@ PAGE = r"""<!DOCTYPE html>
   }
   .chat-item.active .d { color: var(--accent-soft); border-color: rgba(224, 82, 77, .4); }
   .chat-item .x {
-    color: var(--text-faint);
+    color: var(--text-dim);
     flex: none;
     width: 20px; height: 20px;
     line-height: 19px;
     text-align: center;
     border-radius: 6px;
-    visibility: hidden;
   }
-  .chat-item:hover .x { visibility: visible; }
   .chat-item .x:hover { color: var(--accent-soft); background: var(--bg-hover); }
   #chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; min-height: 4px; }
   .chip {
@@ -604,6 +603,27 @@ PAGE = r"""<!DOCTYPE html>
     z-index: 50;
     animation: fadeIn .2s ease both;
   }
+  #confirmmodal {
+    position: fixed; inset: 0;
+    background: rgba(10, 10, 12, .65);
+    backdrop-filter: blur(3px);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 60;
+    animation: fadeIn .2s ease both;
+  }
+  #confirmmodal[hidden] { display: none; }
+  #confirm-card {
+    width: min(360px, 90vw);
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
+    padding: 20px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    animation: fadeUp .25s ease both;
+  }
+  #confirm-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
   #modal[hidden],
   #export[hidden],
   #bkmodal[hidden],
@@ -1065,6 +1085,16 @@ PAGE = r"""<!DOCTYPE html>
       </span>
     </div>
     <div id="diag-body"><pre id="diag-pre">Загрузка...</pre></div>
+  </div>
+</div>
+
+<div id="confirmmodal" hidden>
+  <div id="confirm-card">
+    <div id="confirm-text"></div>
+    <div id="confirm-btns">
+      <button id="confirm-cancel" class="exp-btn ghost">Отмена</button>
+      <button id="confirm-ok" class="exp-btn">Удалить</button>
+    </div>
   </div>
 </div>
 
@@ -1777,10 +1807,28 @@ function updateQuickButtons() {
   document.querySelectorAll('#quick button').forEach(b => { b.disabled = false; });
 }
 
+let confirmCb = null;
+function askConfirm(text, cb) {
+  document.getElementById('confirm-text').textContent = text;
+  confirmCb = cb;
+  document.getElementById('confirmmodal').hidden = false;
+}
+document.getElementById('confirm-ok').onclick = () => {
+  document.getElementById('confirmmodal').hidden = true;
+  const cb = confirmCb; confirmCb = null;
+  if (cb) cb();
+};
+document.getElementById('confirm-cancel').onclick = () => {
+  document.getElementById('confirmmodal').hidden = true;
+  confirmCb = null;
+};
+
 async function deleteChat(id) {
   if (busy) return;
-  try { await fetch('/api/chats/' + encodeURIComponent(id), { method: 'DELETE' }); } catch (e) { }
-  if (id === chatId) { startEmptyChat(); } else { refreshChatList(); }
+  askConfirm('Удалить этот чат? Восстановить его будет нельзя.', async () => {
+    try { await fetch('/api/chats/' + encodeURIComponent(id), { method: 'DELETE' }); } catch (e) { }
+    if (id === chatId) { startEmptyChat(); } else { refreshChatList(); }
+  });
 }
 
 send.onclick = () => {
@@ -2247,6 +2295,11 @@ if (chatId) { openChat(chatId); } else { startEmptyChat(); }
 
 async def index(request: Request) -> HTMLResponse:
     return HTMLResponse(PAGE, headers={"Cache-Control": "no-store"})
+
+
+async def favicon(request: Request) -> Response:
+    icon = Path(__file__).resolve().parent / "assets" / "icon.png"
+    return Response(icon.read_bytes(), media_type="image/png", headers={"Cache-Control": "max-age=3600"})
 
 
 async def upload(request: Request) -> JSONResponse:
@@ -3824,6 +3877,7 @@ async def lifespan(_app):
 app = Starlette(
     routes=[
         Route("/", index),
+        Route("/favicon", favicon),
         Route("/api/upload", upload, methods=["POST"]),
         Route("/api/chat", chat, methods=["POST"]),
         Route("/api/chat/truncate", chat_truncate, methods=["POST"]),
