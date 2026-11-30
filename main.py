@@ -28,6 +28,8 @@ from mistralai.vibe.harness.runtime.completion.providers.stream_normalization im
 )
 from mistralai.vibe.harness.runtime.completion.retry import RetryConfig
 
+import quota
+
 _HARMONY_TOKEN_RE = re.compile(r"<\|[^>]*\|>")
 _HARMONY_FINAL_RE = re.compile(
     r"<\|channel\|>final<\|message\|>(.*?)(?=<\|return\|>|<\|end\|>|<\|start\|>|$)", re.S
@@ -288,7 +290,32 @@ if BACKEND == "cf" and MODEL not in _CF_MODELS:
     MODEL = _DEFAULT_MODELS["cf"]
 
 
-class CloudflareCompletionProvider(OpenAICompletionProvider):
+class _QuotaTrackingMixin:
+    """Records daily-quota headers and token usage for the left-menu indicator."""
+
+    backend = "cf"
+
+    async def _open_stream(self, payload: dict[str, Any]) -> httpx.Response:
+        response = await super()._open_stream(payload)
+        quota.note_headers(self.backend, dict(response.headers))
+        return response
+
+    async def _complete_and_close(self, request: Any):
+        saw_tool_call = False
+        async for item in super()._complete_and_close(request):
+            kind = item.__class__.__name__
+            if kind == "ModelToolCallStartedDelta":
+                saw_tool_call = True
+            elif kind == "ModelCompletionFinished":
+                usage = getattr(item, "usage", None)
+                if usage is not None:
+                    quota.note_usage(self.backend, self.model, usage.input_tokens, usage.output_tokens)
+                if saw_tool_call and item.finish_reason != "tool_call":
+                    item = item.model_copy(update={"finish_reason": "tool_call"})
+            yield item
+
+
+class CloudflareCompletionProvider(_QuotaTrackingMixin, OpenAICompletionProvider):
     """OpenAI Chat Completions shaped for the stricter Cloudflare Workers AI schema:
     message content must be a plain string (never a parts array), tool messages
     must always carry content, reasoning arrives as delta.reasoning and may hold
@@ -427,6 +454,33 @@ class CloudflareCompletionConfig(CompletionConfigBase):
         )
 
 
+class TrackedOpenAICompletionConfig(CompletionConfigBase):
+    """Plain OpenAI-compatible config that also records quota data for the UI."""
+
+    type: Literal["noggit-tracked"] = "noggit-tracked"
+    backend: str = "groq"
+    model: str = ""
+    api_key_env_var: str = ""
+    base_url: str = ""
+    timeout: float = 120.0
+    retry: RetryConfig = RetryConfig()
+
+    def build_provider(self) -> "TrackedOpenAIProvider":
+        provider = TrackedOpenAIProvider(
+            api_key=read_api_key(self.api_key_env_var),
+            model=self.model,
+            base_url=self.base_url,
+            timeout=self.timeout,
+            retry=self.retry,
+        )
+        provider.backend = self.backend
+        return provider
+
+
+class TrackedOpenAIProvider(_QuotaTrackingMixin, OpenAICompletionProvider):
+    backend = "groq"
+
+
 def _build_completion():
     if BACKEND == "ollama":
         return OllamaCompletionConfig(
@@ -435,14 +489,16 @@ def _build_completion():
             context_window=int(os.environ.get("NOGGIT_CONTEXT_WINDOW", "32768")),
         )
     if BACKEND == "groq":
-        return OpenAICompletionConfig(
+        return TrackedOpenAICompletionConfig(
+            backend="groq",
             model=MODEL,
             base_url=GROQ_BASE_URL,
             api_key_env_var="NOGGIT_GROQ_API_KEY",
             timeout=120.0,
         )
     if BACKEND == "gemini":
-        return OpenAICompletionConfig(
+        return TrackedOpenAICompletionConfig(
+            backend="gemini",
             model=MODEL,
             base_url=GEMINI_BASE_URL,
             api_key_env_var="NOGGIT_GEMINI_API_KEY",

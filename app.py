@@ -31,6 +31,7 @@ from starlette.routing import Route
 import chat_store
 import knowledge_refresh
 import main
+import quota
 from workspace_tools import WORKSPACE_DIR, auto_unpack, list_backups, list_files, restore_backup
 
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
@@ -366,6 +367,20 @@ PAGE = r"""<!DOCTYPE html>
     transition: stroke-dashoffset .2s ease;
   }
   #upring-txt { font-size: 11.5px; font-weight: 600; color: var(--text); }
+  #quotabox { margin: 10px 6px 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .quota-title { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); opacity: .75; }
+  .quota-row { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-dim); }
+  .quota-row .q-name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .quota-row .q-text { flex: 1; text-align: right; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .q-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #7a7a83; }
+  @keyframes qpulse {
+    0%, 100% { box-shadow: 0 0 3px rgba(255,255,255,.15); }
+    50% { box-shadow: 0 0 10px currentColor; }
+  }
+  .q-dot.green { background: #3ecf6f; color: #3ecf6f; animation: qpulse 2.4s ease-in-out infinite; }
+  .q-dot.orange { background: #e0a94d; color: #e0a94d; animation: qpulse 2.4s ease-in-out infinite; }
+  .q-dot.red { background: var(--accent); color: var(--accent); animation: qpulse 2.4s ease-in-out infinite; }
+  .q-dot.gray { background: #7a7a83; }
   #health { display: flex; align-items: center; gap: 8px; padding: 4px 6px 2px; font-size: 12.5px; color: var(--text-dim); }
   #health .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #7a7a83; transition: all .3s ease; }
   @keyframes pulseGreen {
@@ -926,6 +941,13 @@ PAGE = r"""<!DOCTYPE html>
         <button id="mode-think" data-mode="think">🧠 Вдумчивый<span class="mode-desc">точнее понимает задачу и проверяет результат, но отвечает дольше</span></button>
         <button id="mode-fast" data-mode="fast">⚡ Быстрый<span class="mode-desc">отвечает быстрее</span></button>
       </div>
+    </div>
+    <div id="quotabox">
+      <div class="quota-title">Лимиты нейросетей</div>
+      <div class="quota-row" data-be="ollama"><span class="q-dot"></span><span class="q-name">🖥 Ollama</span><span class="q-text"></span></div>
+      <div class="quota-row" data-be="groq"><span class="q-dot"></span><span class="q-name">🚀 Groq</span><span class="q-text"></span></div>
+      <div class="quota-row" data-be="gemini"><span class="q-dot"></span><span class="q-name">✨ Gemini</span><span class="q-text"></span></div>
+      <div class="quota-row" data-be="cf"><span class="q-dot"></span><span class="q-name">🟠 Cloudflare</span><span class="q-text"></span></div>
     </div>
     <h2>Чаты</h2>
     <div id="chatitems"></div>
@@ -1610,7 +1632,7 @@ async function doSend(opts) {
             atts = data.attachments || [];
             if (data.chat_id) { chatId = data.chat_id; localStorage.setItem('noggit_chat_id', chatId); refreshChatList(); }
           }
-          else if (data.error) { errorText = data.error; }
+          else if (data.error) { errorText = data.error; checkQuota(); }
         }
       }
       if (errorText) { bot.className = 'msg bot error'; bot.textContent = errorText; }
@@ -1931,6 +1953,21 @@ async function selectModel(m) {
   setTimeout(checkHealth, 400);
 }
 
+async function checkQuota() {
+  try {
+    const r = await fetch('/api/quota');
+    const rows = await r.json();
+    for (const row of rows) {
+      const el = document.querySelector('.quota-row[data-be="' + row.backend + '"]');
+      if (!el) continue;
+      el.querySelector('.q-dot').className = 'q-dot ' + (row.state || 'gray');
+      el.querySelector('.q-text').textContent = row.text || '';
+      el.title = row.detail || '';
+    }
+  } catch (e) { }
+}
+setInterval(checkQuota, 30000);
+
 async function checkHealth() {
   try {
     const r = await fetch('/api/health');
@@ -2153,6 +2190,7 @@ document.getElementById('diag-copy').onclick = async () => {
 };
 
 refreshFiles();
+checkQuota();
 checkHealth();
 if (chatId) { openChat(chatId); } else { startEmptyChat(); }
 </script>
@@ -3018,6 +3056,7 @@ async def chat(request: Request) -> StreamingResponse:
                             err_code = getattr(err, "code", None) if err is not None else None
                             if err_msg:
                                 _diag("FAILED", f"код={err_code}: {err_msg[:500]}")
+                                quota.note_error(err_msg)
                                 limit_msg = _friendly_limit_message(err_msg, err_code)
                                 if limit_msg is not None:
                                     yield json.dumps({"error": limit_msg}, ensure_ascii=False) + "\n"
@@ -3054,6 +3093,7 @@ async def chat(request: Request) -> StreamingResponse:
             )
             for tb_line in traceback.format_exc().strip().splitlines()[-15:]:
                 _diag("ERROR-TRACE", tb_line)
+            quota.note_error(str(exc))
             limit_msg = _friendly_limit_message(str(exc), None)
             yield json.dumps({"error": limit_msg if limit_msg else str(exc)}, ensure_ascii=False) + "\n"
 
@@ -3661,8 +3701,13 @@ async def _warmup_async() -> None:
     await asyncio.to_thread(_warmup_model)
 
 
+async def quota_info(request: Request) -> JSONResponse:
+    return JSONResponse(quota.status())
+
+
 def _start_background() -> None:
     asyncio.ensure_future(_warmup_async())
+    asyncio.ensure_future(quota.refresh_loop())
     asyncio.ensure_future(knowledge_refresh.kb_scheduler())
     if time.time() - knowledge_refresh.last_refresh_time() > knowledge_refresh.DAY_SECONDS:
         asyncio.ensure_future(knowledge_refresh.refresh_once())
@@ -3682,6 +3727,7 @@ app = Starlette(
         Route("/api/chat/truncate", chat_truncate, methods=["POST"]),
         Route("/api/export", export_files, methods=["POST"]),
         Route("/api/health", health),
+        Route("/api/quota", quota_info),
         Route("/api/backend", backend_info),
         Route("/api/backend", set_backend, methods=["POST"]),
         Route("/api/model", set_model, methods=["POST"]),
