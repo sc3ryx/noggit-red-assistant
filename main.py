@@ -532,7 +532,7 @@ class CloudflareCompletionConfig(CompletionConfigBase):
     api_key_env_var: str = "NOGGIT_CF_API_KEY"
     base_url: str = ""
     timeout: float = 120.0
-    retry: RetryConfig = RetryConfig()
+    retry: RetryConfig = RetryConfig(max_attempts=3, retry_after_max_wait_seconds=45.0)
 
     def build_provider(self) -> CloudflareCompletionProvider:
         return CloudflareCompletionProvider(
@@ -545,7 +545,11 @@ class CloudflareCompletionConfig(CompletionConfigBase):
 
 
 class TrackedOpenAICompletionConfig(CompletionConfigBase):
-    """Plain OpenAI-compatible config that also records quota data for the UI."""
+    """Plain OpenAI-compatible config that also records quota data for the UI.
+
+    The retry loop is bounded on purpose: providers answer 429 with a retry-after
+    of minutes to hours (daily limit) and the SDK default (5 attempts, up to 1 h
+    of silent sleep per attempt) looks like an infinite hang in the UI."""
 
     type: Literal["noggit-tracked"] = "noggit-tracked"
     backend: str = "groq"
@@ -553,7 +557,7 @@ class TrackedOpenAICompletionConfig(CompletionConfigBase):
     api_key_env_var: str = ""
     base_url: str = ""
     timeout: float = 120.0
-    retry: RetryConfig = RetryConfig()
+    retry: RetryConfig = RetryConfig(max_attempts=3, retry_after_max_wait_seconds=45.0)
 
     def build_provider(self) -> "TrackedOpenAIProvider":
         provider = TrackedOpenAIProvider(
