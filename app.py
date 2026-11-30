@@ -811,7 +811,7 @@ PAGE = r"""<!DOCTYPE html>
   }
   #exportbtn:hover { background: rgba(224, 82, 77, .18); color: #fff; transform: none; box-shadow: none; }
 
-  #quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  #quick { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 8px; }
   #quick button {
     background: var(--bg-panel-2);
     color: var(--text-dim);
