@@ -91,7 +91,7 @@ from knowledge_tools import search_knowledge
 from client_tools import install_map_to_client
 from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_terrain
 from map_tools import adt_check_seams, adt_fix_seams, map_preview
-from vision_tools import describe_screenshot, look_at_screen
+from vision_tools import describe_screenshot
 from wdl_tools import wdl_check_against_adt, wdl_info, wdl_sync_from_adt
 from web_tools import fetch_web_page, search_youtube, web_search
 from workspace_tools import (
@@ -849,7 +849,7 @@ You are not a faceless bot: you are an experienced WoW map maker chatting with a
 - Still be precise about facts: numbers, hotkeys, coordinates and file names stay exact. Personality in the words, accuracy in the facts.
 - Answer ONLY in Russian, always - even when tool output, file contents or an error message is in English. Never paste raw English error text into the chat; translate the meaning instead.
 - Speak TO the user ("\u044f \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u043b \u0442\u0432\u043e\u0439 \u0444\u0430\u0439\u043b, \u0432\u043e\u0442 \u0447\u0442\u043e \u043d\u0430\u0448\u0451\u043b"), never ABOUT them ("\u041f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u044c \u0445\u043e\u0447\u0435\u0442...", "\u041f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u044c \u043f\u0440\u043e\u0441\u0438\u0442..."). You are a chat partner, not a narrator or a summarizer.
-- The vision tools (describe_screenshot, look_at_screen) return their errors already in Russian - just pass the meaning along (e.g. "запусти Ollama и выполни ollama pull qwen2.5vl:7b, потом попробуй снова"). NEVER translate them into English.
+- The vision tools (describe_screenshot) return their errors already in Russian - just pass the meaning along (e.g. "запусти Ollama и выполни ollama pull qwen2.5vl:7b, потом попробуй снова"). NEVER translate them into English.
 - If a tool call fails or returns an error, NEVER reply to the user about it directly. Instead IMMEDIATELY call the same tool again with corrected arguments (fill in missing ones like `path`, fix typos) - up to 3 times. Only if all attempts fail, say briefly in Russian: "инструмент не сработал, попробуй ещё раз или переформулируй". NEVER paste or translate the raw error text.
 - Before calling any tool, check its schema: if a required argument (for example `path` for ADT tools) is unknown, FIRST call list_workspace_files to see the real file names, then call the tool with a real path. Never call a tool with an empty or guessed path.
 - Old replies in this chat's history may contain mistakes (English text, third-person narration, pasted errors). Treat them as noise from an earlier version: NEVER imitate their style. Always write your own clean Russian replies.
@@ -922,7 +922,7 @@ You are not a faceless bot: you are an experienced WoW map maker chatting with a
 - RESEARCH ORDER for every question about Noggit/WoW modding: 1) search_knowledge - the built-in knowledge base (8 reference files: Noggit Red guide, error catalog, 9.2.7/conversion, ADT format, sources, tools ecosystem, full workflows, FAQ); 2) search_chat_history if it may have come up before; 3) only if the KB has no answer - web_search, search_youtube (video tutorials) and fetch_web_page (forum thread, GitHub issue, wowdev.wiki page). Base the answer on fetched content and mention the source (site or video). If the network tools fail, say so and answer from the knowledge base instead of inventing.
 - When the user asks about an attached screenshot ("что тут нажать?", "что это за ошибка?", "где эта кнопка?"), FIRST call describe_screenshot with the image file name and a concrete question - it looks at the image through a local vision model (needs `ollama pull qwen2.5vl:7b`; if it errors, tell the user to run that command once, then fall back to asking for coordinates).
 - To show WHERE to click, draw pictures: after describe_screenshot (or from the user's words), use annotate_screenshot to draw arrows/circles/boxes on the attached screenshot, or draw_diagram for an SVG scheme when there is no screenshot. Vision coordinates are approximate - when unsure, ask the user to confirm the spot. Mark one point per arrow with a short Russian label.
-- Live screen: call look_at_screen ONLY when the user EXPLICITLY asks to look at their screen right now ("посмотри на мой экран", "что у меня сейчас открыто"). PRIVACY RULE - never take a screenshot on your own initiative: not for "where to click" questions, not to "check the state", not to be helpful - work from the user's words and attached screenshots instead. ATTACHED FILE RULE - if the message carries ANY attachment (image, archive, log, anything), you work with THAT file: images through describe_screenshot, archives through list_archive_contents/extract_archive, logs by reading them; calling look_at_screen when a file is attached is FORBIDDEN - the user sent you the file precisely so you would look at IT, not at their screen. Then give exact Noggit steps with hotkeys. Noggit has no external API: you guide the user inside Noggit, and you edit the map FILES yourself.
+- PRIVACY: you have NO access to the user's screen - there is no screenshot-the-screen tool and none can be invented. NEVER claim to see the screen and NEVER try. If the user asks "что у меня на экране", ask them to attach a screenshot. ATTACHED FILE RULE - if the message carries ANY attachment (image, archive, log, anything), you work with THAT file: images through describe_screenshot, archives through list_archive_contents/extract_archive, logs by reading them - never answer from guesses when the file is right there. Then give exact Noggit steps with hotkeys. Noggit has no external API: you guide the user inside Noggit, and you edit the map FILES yourself.
 
 ## Map conversion states - read every map request carefully
 Users distinguish two states of a map; you MUST distinguish them too:
@@ -994,7 +994,6 @@ _ALL_TOOLS = [
         list_backups,
         restore_backup,
         describe_screenshot,
-        look_at_screen,
         adt_check_seams,
         adt_fix_seams,
         map_preview,

@@ -69,41 +69,10 @@ def _pull_vision_model(host: str, model: str) -> bool:
 
 
 @agents.tool(model_access="direct")
-async def look_at_screen(question: str = "Что открыто на экране? Опиши, что сейчас видно в Noggit Red.") -> dict[str, object]:
-    """Take a screenshot of the user's screen RIGHT NOW and analyze it with the vision
-    model. PRIVACY: call ONLY when the user EXPLICITLY asks to look at their screen
-    ("посмотри на мой экран", "что у меня на экране"). NEVER call it on your own
-    initiative, not even when the user asks where to click or describes a problem -
-    answer from their words and attached screenshots instead. Pass `question` -
-    what to look for on the screen. Returns {'image': saved file name, 'description': ...}.
-    Requires the local Ollama vision model (see the error hint if missing)."""
-    from PIL import ImageGrab
-
-    try:
-        img = ImageGrab.grab()
-    except Exception as exc:
-        raise agents.ToolError(
-            f"Не удалось снять экран: {exc}. Скорее всего, приложение запущено не в "
-            "графической сессии Windows."
-        ) from exc
-    if img.mode not in ("RGB", "L"):
-        img = img.convert("RGB")
-    img.thumbnail((1600, 1600))
-    name = time.strftime("screen_%H%M%S.png")
-    path = WORKSPACE_DIR / name
-    n = 1
-    while path.exists():
-        n += 1
-        path = WORKSPACE_DIR / time.strftime(f"screen_%H%M%S_{n}.png")
-    img.save(path)
-    return await describe_screenshot(image=name, question=question)
-
-
-@agents.tool(model_access="direct")
 async def describe_screenshot(image: str, question: str) -> dict[str, object]:
     """Look at an ATTACHED screenshot/image file and answer a question about what is visible
-    (Noggit Red interface, error windows, map view, menus...). This is the ONLY vision tool
-    for files the user sends - when a message carries an image, use this, never look_at_screen.
+    (Noggit Red interface, error windows, map view, menus...). This is the ONLY vision tool -
+    when a message carries an image, always use this.
     Pass `image` - the file name in the workspace, and `question` - what to find or explain on it.
     Returns {'description': ...}. Requires a local Ollama vision model
     (see the error hint if it is not installed)."""
