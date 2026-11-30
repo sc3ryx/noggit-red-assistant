@@ -20,6 +20,7 @@ from mistralai.vibe.harness.runtime.completion.providers.openai import (
     OpenAICompletionConfig,
     OpenAICompletionProvider,
 )
+from mistralai.vibe.harness.runtime.completion.providers.stream_normalization import ProviderCompletionChunk
 from mistralai.vibe.harness.runtime.completion.retry import RetryConfig
 
 from adt_tools import (
@@ -240,8 +241,14 @@ if BACKEND == "cf" and MODEL not in _CF_MODELS:
 
 class CloudflareCompletionProvider(OpenAICompletionProvider):
     """OpenAI Chat Completions shaped for the stricter Cloudflare Workers AI schema:
-    message content must be a plain string (never a parts array) and tool
-    messages must always carry content."""
+    message content must be a plain string (never a parts array), tool messages
+    must always carry content, reasoning arrives as delta.reasoning and may hold
+    the whole answer while delta.content stays empty."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._cf_saw_content = False
+        self._cf_reasoning: list[str] = []
 
     @staticmethod
     def _content_to_text(content: Any) -> str:
@@ -267,7 +274,50 @@ class CloudflareCompletionProvider(OpenAICompletionProvider):
             messages.append(message)
         payload = dict(payload)
         payload["messages"] = messages
+        self._cf_saw_content = False
+        self._cf_reasoning = []
         return await super()._open_stream(payload)
+
+    def _chunks_from_choice(self, choice: dict[str, Any]) -> list[ProviderCompletionChunk]:
+        delta = choice.get("delta") if isinstance(choice, dict) else None
+        if isinstance(delta, dict):
+            reasoning = delta.get("reasoning")
+            if isinstance(reasoning, str) and "reasoning_content" not in delta:
+                delta = {**delta, "reasoning_content": reasoning}
+                choice = {**choice, "delta": delta}
+            if isinstance(delta.get("content"), str) and delta["content"]:
+                self._cf_saw_content = True
+            if isinstance(delta.get("reasoning_content"), str):
+                self._cf_reasoning.append(delta["reasoning_content"])
+        chunks = super()._chunks_from_choice(choice)
+        if chunks and not self._cf_saw_content and self._cf_reasoning:
+            chunks = self._rescue_reasoning_as_content(chunks)
+        return chunks
+
+    def _rescue_reasoning_as_content(
+        self, chunks: list[ProviderCompletionChunk]
+    ) -> list[ProviderCompletionChunk]:
+        fallback = "".join(self._cf_reasoning).strip()
+        if not fallback:
+            return chunks
+        rescued: list[ProviderCompletionChunk] = []
+        for chunk in chunks:
+            needs_rescue = (
+                chunk.finish_reason in ("stop", "length")
+                and not chunk.content_delta
+                and not chunk.tool_call_deltas
+            )
+            if not needs_rescue:
+                rescued.append(chunk)
+                continue
+            if chunk.thinking_delta:
+                rescued.append(chunk.model_copy(update={"finish_reason": None}))
+                rescued.append(
+                    ProviderCompletionChunk(content_delta=fallback, finish_reason=chunk.finish_reason)
+                )
+            else:
+                rescued.append(chunk.model_copy(update={"content_delta": fallback}))
+        return rescued
 
 
 class CloudflareCompletionConfig(CompletionConfigBase):
