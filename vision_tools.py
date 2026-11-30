@@ -71,8 +71,10 @@ def _pull_vision_model(host: str, model: str) -> bool:
 @agents.tool(model_access="direct")
 async def look_at_screen(question: str = "Что открыто на экране? Опиши, что сейчас видно в Noggit Red.") -> dict[str, object]:
     """Take a screenshot of the user's screen RIGHT NOW and analyze it with the vision
-    model. Use whenever the user asks what is on their screen, what is open in Noggit,
-    where to click, or wants guidance based on the current editor state. Pass `question` -
+    model. PRIVACY: call ONLY when the user EXPLICITLY asks to look at their screen
+    ("посмотри на мой экран", "что у меня на экране"). NEVER call it on your own
+    initiative, not even when the user asks where to click or describes a problem -
+    answer from their words and attached screenshots instead. Pass `question` -
     what to look for on the screen. Returns {'image': saved file name, 'description': ...}.
     Requires the local Ollama vision model (see the error hint if missing)."""
     from PIL import ImageGrab
