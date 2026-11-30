@@ -299,6 +299,7 @@ class _QuotaTrackingMixin:
         if self.backend == "gemini" and "/no_think" in self._last_user_text(payload):
             payload = dict(payload)
             payload["reasoning_effort"] = "low"
+            print("[GEMINI] быстрый режим: reasoning_effort=low", flush=True)
         response = await super()._open_stream(payload)
         quota.note_headers(self.backend, dict(response.headers))
         return response
