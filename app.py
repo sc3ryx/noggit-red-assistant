@@ -2844,8 +2844,13 @@ async def chat(request: Request) -> StreamingResponse:
                 full_message = message
                 prev = chat["messages"][:-1] if message else chat["messages"]
                 if fresh and prev:
+                    if not message:
+                        for _m in reversed(prev):
+                            if _m.get("role") == "user" and (_m.get("text") or "").strip():
+                                full_message = _m["text"]
+                                break
                     if main.BACKEND in ("groq", "gemini", "cf"):
-                        block = chat_store.history_block(prev, msgs=4, chars=350)
+                        block = chat_store.history_block(prev, msgs=4, chars=600)
                     else:
                         block = chat_store.history_block(prev)
                     if block:
