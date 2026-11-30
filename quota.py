@@ -4,6 +4,16 @@ Collects rate-limit data from response headers and usage from finished
 completions, keeps it in quota_state.json and serves it to the UI indicator
 (GET /api/quota). Also probes limits on its own so the indicator is up to
 date even before the first chat request.
+
+Data sources per backend:
+- Cloudflare: GraphQL analytics API returns exact Neurons spent today
+  (needs the token to have Account Analytics read access); falls back to a
+  token-based estimate counted from completion usage.
+- Groq: response headers carry remaining daily REQUESTS (RPD) and remaining
+  per-minute tokens; daily tokens (TPD) are counted locally per model.
+- Gemini: Google exposes no remaining-quota data at all, so only the app's
+  own request count for today is shown (approximate daily cap) plus the
+  exhausted state after a 429.
 """
 
 import asyncio
@@ -26,6 +36,11 @@ _NEURONS_PER_MTOK = {
     "@cf/meta/llama-3.3-70b-instruct-fp8-fast": (26_668, 204_805),
     "@cf/meta/llama-3.1-8b-instruct-fast": (4_119, 34_868),
 }
+_GROQ_TPD = {
+    "openai/gpt-oss-120b": 200_000,
+    "openai/gpt-oss-20b": 200_000,
+}
+_GEMINI_APPROX_RPD = 250
 _GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 _CF_GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql"
 _REFRESH_INTERVAL_SECONDS = 300
@@ -73,6 +88,7 @@ def _load_state() -> dict[str, Any]:
         state["groq"] = {}
         gemini = state.get("gemini") or {}
         gemini.pop("exhausted_until", None)
+        gemini.pop("requests_day", None)
         state["gemini"] = gemini
     for backend in ("cf", "groq", "gemini"):
         if not isinstance(state.get(backend), dict):
@@ -101,31 +117,41 @@ def _neuron_price(model: str) -> tuple[int, int] | None:
     return None
 
 
+def _h(items: dict[str, str], *names: str) -> int | None:
+    for name in names:
+        raw = items.get(name)
+        if raw is not None:
+            try:
+                return int(float(raw))
+            except ValueError:
+                continue
+    return None
+
+
 def note_headers(backend: str, headers: dict[str, str] | Any) -> None:
-    """Store daily rate-limit numbers seen in provider response headers."""
+    """Store rate-limit numbers seen in provider response headers."""
     try:
-        if hasattr(headers, "items"):
-            items = {str(k).lower(): str(v) for k, v in dict(headers).items()}
-        else:
+        if not hasattr(headers, "items"):
             return
+        items = {str(k).lower(): str(v) for k, v in dict(headers).items()}
         if backend == "groq":
-            remaining = items.get("x-ratelimit-remaining-tokens-day")
-            limit = items.get("x-ratelimit-limit-tokens-day")
-            if remaining is None and limit is None:
+            req_rem = _h(items, "x-ratelimit-remaining-requests")
+            req_lim = _h(items, "x-ratelimit-limit-requests")
+            tok_rem = _h(items, "x-ratelimit-remaining-tokens")
+            tok_lim = _h(items, "x-ratelimit-limit-tokens")
+            if req_rem is None and req_lim is None and tok_rem is None:
                 return
             state = _load_state()
             groq = state["groq"]
-            if remaining is not None:
-                try:
-                    groq["remaining_tokens_day"] = int(float(remaining))
-                except ValueError:
-                    pass
-            if limit is not None:
-                try:
-                    groq["limit_tokens_day"] = int(float(limit))
-                except ValueError:
-                    pass
-            if int(groq.get("remaining_tokens_day") or 0) > 0:
+            if req_rem is not None:
+                groq["remaining_requests_day"] = req_rem
+            if req_lim is not None:
+                groq["limit_requests_day"] = req_lim
+            if tok_rem is not None:
+                groq["remaining_tokens_minute"] = tok_rem
+            if tok_lim is not None:
+                groq["limit_tokens_minute"] = tok_lim
+            if (groq.get("remaining_requests_day") or 0) > 0:
                 groq["exhausted_until"] = 0
             _save_state(state)
     except Exception:
@@ -135,17 +161,23 @@ def note_headers(backend: str, headers: dict[str, str] | Any) -> None:
 def note_usage(backend: str, model: str, prompt_tokens: int, completion_tokens: int) -> None:
     """Account token usage of a finished completion against the daily quota."""
     try:
-        if backend != "cf":
-            return
-        price = _neuron_price(model or "")
-        if price is None:
-            return
         state = _load_state()
-        cf = state["cf"]
-        neurons = cf.get("neurons_used") or 0
-        neurons += prompt_tokens / 1_000_000 * price[0] + completion_tokens / 1_000_000 * price[1]
-        cf["neurons_used"] = round(neurons, 2)
-        _save_state(state)
+        if backend == "cf":
+            price = _neuron_price(model or "")
+            if price is not None:
+                cf = state["cf"]
+                neurons = cf.get("neurons_used") or 0
+                neurons += prompt_tokens / 1_000_000 * price[0] + completion_tokens / 1_000_000 * price[1]
+                cf["neurons_used"] = round(neurons, 2)
+                _save_state(state)
+        elif backend == "groq" and (model or "") in _GROQ_TPD:
+            groq = state["groq"]
+            groq["tokens_used_day"] = (groq.get("tokens_used_day") or 0) + prompt_tokens + completion_tokens
+            _save_state(state)
+        elif backend == "gemini":
+            gemini = state["gemini"]
+            gemini["requests_day"] = (gemini.get("requests_day") or 0) + 1
+            _save_state(state)
     except Exception:
         pass
 
@@ -179,60 +211,87 @@ def _row(backend: str, state: str, text: str, detail: str = "") -> dict[str, str
     return {"backend": backend, "state": state, "text": text, "detail": detail}
 
 
+def _state_by_pct(pct: float) -> str:
+    if pct >= 0.5:
+        return "green"
+    if pct >= 0.2:
+        return "orange"
+    return "red"
+
+
+def _groq_row(state: dict[str, Any]) -> dict[str, str]:
+    exhausted, until = _exhausted(state, "groq")
+    groq = state["groq"]
+    if exhausted:
+        return _row("groq", "red", f"закончился · обновится в {_reset_at_msk(datetime.fromtimestamp(until, timezone.utc))}")
+    candidates: list[tuple[float, str]] = []
+    used = groq.get("tokens_used_day") or 0
+    tpd = _GROQ_TPD.get(_groq_model())
+    tokens_left = None
+    if tpd:
+        tokens_left = max(0, tpd - used)
+        if tokens_left <= 0:
+            return _row("groq", "red", "закончился · обновится в 03:00 по МСК")
+        candidates.append((tokens_left / tpd, f"{_fmt_int(tokens_left)} из {_fmt_int(tpd)} токенов"))
+    req_rem, req_lim = groq.get("remaining_requests_day"), groq.get("limit_requests_day")
+    if req_rem is not None and req_lim:
+        if req_rem <= 0:
+            return _row("groq", "red", "закончился · обновится в 03:00 по МСК")
+        candidates.append((req_rem / req_lim, f"{_fmt_int(req_rem)} из {_fmt_int(req_lim)} запросов"))
+    if not candidates:
+        return _row("groq", "gray", "нет данных")
+    pct, text = min(candidates, key=lambda item: item[0])
+    detail = ""
+    tok_min = groq.get("remaining_tokens_minute")
+    if tok_min is not None:
+        detail = f"токенов в минуту сейчас доступно: {_fmt_int(tok_min)}"
+    if req_rem is not None and req_lim and not text.endswith("запросов"):
+        detail = f"запросов сегодня осталось: {_fmt_int(req_rem)} из {_fmt_int(req_lim)}"
+    return _row("groq", _state_by_pct(pct), text, detail)
+
+
+def _gemini_row(state: dict[str, Any]) -> dict[str, str]:
+    exhausted, until = _exhausted(state, "gemini")
+    if exhausted:
+        return _row("gemini", "red", f"закончился · обновится в {_reset_at_msk(datetime.fromtimestamp(until, timezone.utc))}")
+    used = state["gemini"].get("requests_day") or 0
+    pct = used / _GEMINI_APPROX_RPD
+    text = f"{_fmt_int(used)} запросов сегодня из ~{_fmt_int(_GEMINI_APPROX_RPD)}"
+    detail = "Google не сообщает точный остаток лимита — счётчик запросов этого приложения"
+    return _row("gemini", _state_by_pct(1 - pct) if pct < 1 else "red", text, detail)
+
+
+def _cf_row(state: dict[str, Any]) -> dict[str, str]:
+    exhausted, until = _exhausted(state, "cf")
+    cf = state["cf"]
+    used_api = cf.get("neurons_used_api")
+    used_est = cf.get("neurons_used") or 0
+    if exhausted:
+        return _row("cf", "red", f"закончился · обновится в {_reset_at_msk(datetime.fromtimestamp(until, timezone.utc))}")
+    used = used_api if used_api is not None else used_est
+    remaining = max(0.0, _CF_FREE_NEURONS - used)
+    text = f"{_fmt_int(remaining)} из {_fmt_int(_CF_FREE_NEURONS)} нейронов"
+    if remaining <= 0:
+        return _row("cf", "red", "закончился · обновится в 03:00 по МСК")
+    detail = ""
+    if used_api is None:
+        text += " (оценка)"
+        if cf.get("api_error"):
+            detail = f"точная аналитика Cloudflare недоступна ({cf['api_error']}) — показана оценка по токенам"
+        else:
+            detail = "показана оценка по токенам, точная аналитика ещё не отвечала"
+    return _row("cf", _state_by_pct(remaining / _CF_FREE_NEURONS), text, detail)
+
+
 def status() -> list[dict[str, str]]:
     """Quota rows for the left-menu indicator, one per backend."""
     state = _load_state()
-    rows: list[dict[str, str]] = [_row("ollama", "green", "без лимита")]
-
-    groq = state["groq"]
-    exhausted, until = _exhausted(state, "groq")
-    remaining, limit = groq.get("remaining_tokens_day"), groq.get("limit_tokens_day")
-    if exhausted:
-        rows.append(_row("groq", "red", f"закончился · обновится в {_reset_at_msk(datetime.fromtimestamp(until, timezone.utc))}"))
-    elif remaining is None:
-        rows.append(_row("groq", "gray", "нет данных"))
-    else:
-        pct = remaining / limit if limit else 0
-        if pct >= 0.5:
-            state_name = "green"
-        elif pct >= 0.2:
-            state_name = "orange"
-        else:
-            state_name = "red"
-        text = f"{_fmt_int(remaining)} из {_fmt_int(limit)} токенов" if limit else f"осталось {_fmt_int(remaining)} токенов"
-        if remaining <= 0:
-            rows.append(_row("groq", "red", "закончился · обновится в 03:00 по МСК"))
-        else:
-            rows.append(_row("groq", state_name, text))
-
-    gemini = state["gemini"]
-    exhausted, until = _exhausted(state, "gemini")
-    if exhausted:
-        rows.append(_row("gemini", "red", f"закончился · обновится в {_reset_at_msk(datetime.fromtimestamp(until, timezone.utc))}"))
-    else:
-        rows.append(_row("gemini", "green", "лимит не сообщается"))
-
-    cf = state["cf"]
-    exhausted, until = _exhausted(state, "cf")
-    used = cf.get("neurons_used_api")
-    if used is None:
-        used = cf.get("neurons_used") or 0
-    if exhausted:
-        rows.append(_row("cf", "red", f"закончился · обновится в {_reset_at_msk(datetime.fromtimestamp(until, timezone.utc))}"))
-    else:
-        remaining_neurons = max(0.0, _CF_FREE_NEURONS - used)
-        pct = remaining_neurons / _CF_FREE_NEURONS
-        if pct >= 0.5:
-            state_name = "green"
-        elif pct >= 0.2:
-            state_name = "orange"
-        else:
-            state_name = "red"
-        if remaining_neurons <= 0:
-            rows.append(_row("cf", "red", "закончился · обновится в 03:00 по МСК"))
-        else:
-            rows.append(_row("cf", state_name, f"{_fmt_int(remaining_neurons)} из {_fmt_int(_CF_FREE_NEURONS)} нейронов"))
-    return rows
+    return [
+        _row("ollama", "green", "без лимита"),
+        _groq_row(state),
+        _gemini_row(state),
+        _cf_row(state),
+    ]
 
 
 def _read_file(name: str) -> str:
@@ -247,6 +306,11 @@ def _groq_key() -> str:
     return key or _read_file("groq_key.txt")
 
 
+def _groq_model() -> str:
+    saved = _read_file("model.txt")
+    return saved if saved in _GROQ_TPD else "openai/gpt-oss-120b"
+
+
 def _cf_credentials() -> tuple[str, str]:
     account = os.environ.get("NOGGIT_CF_ACCOUNT_ID", "").strip() or os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     key = os.environ.get("NOGGIT_CF_API_KEY", "").strip() or os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
@@ -257,26 +321,18 @@ def _cf_credentials() -> tuple[str, str]:
     return account, key
 
 
-def _cf_model(model: str) -> str | None:
-    for known in _NEURONS_PER_MTOK:
-        if model == known:
-            return known
-    return None
-
-
 async def _refresh_groq(client: httpx.AsyncClient) -> None:
     key = _groq_key()
     if not key:
         return
-    model = "openai/gpt-oss-120b"
     try:
         response = await client.post(
             f"{_GROQ_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             json={
-                "model": model,
+                "model": _groq_model(),
                 "messages": [{"role": "user", "content": "ping"}],
-                "max_tokens": 1,
+                "max_tokens": 16,
                 "temperature": 0,
             },
             timeout=20.0,
@@ -294,7 +350,8 @@ async def _refresh_cf(client: httpx.AsyncClient) -> None:
     query = (
         "query($account: String!, $since: Time!, $until: Time!) { viewer { accounts(filter: "
         "{accountTag: $account}) { aiInferenceAdaptiveGroups(limit: 100, filter: {datetime_geq: "
-        "$since, datetime_lt: $until}) { dimensions { model } sum { inputTokens outputTokens } } } } }"
+        "$since, datetime_lt: $until}) { dimensions { modelId } sum { totalNeurons "
+        "totalInputTokens totalOutputTokens } } } } }"
     )
     try:
         response = await client.post(
@@ -313,26 +370,47 @@ async def _refresh_cf(client: httpx.AsyncClient) -> None:
         payload = response.json()
     except (httpx.HTTPError, ValueError):
         return
-    if response.status_code != 200 or payload.get("errors"):
+    if response.status_code != 200:
+        _record_cf_error(response.status_code)
         return
+    errors = payload.get("errors") or []
+    if errors:
+        message = str(errors[0].get("message", ""))[:120] if isinstance(errors[0], dict) else str(errors[0])[:120]
+        _record_cf_error(message)
     try:
         groups = payload["data"]["viewer"]["accounts"][0]["aiInferenceAdaptiveGroups"]
     except (KeyError, IndexError, TypeError):
         return
+    if not isinstance(groups, list):
+        return
     used = 0.0
+    exact = False
     for group in groups:
-        model = ((group.get("dimensions") or {}).get("model") or "")
+        totals = group.get("sum") or {}
+        neurons = totals.get("totalNeurons")
+        if neurons is not None:
+            used += neurons
+            exact = True
+            continue
+        model = ((group.get("dimensions") or {}).get("modelId") or "")
         price = _neuron_price(model)
         if price is None:
             continue
-        totals = group.get("sum") or {}
-        used += (totals.get("inputTokens") or 0) / 1_000_000 * price[0]
-        used += (totals.get("outputTokens") or 0) / 1_000_000 * price[1]
+        used += (totals.get("totalInputTokens") or 0) / 1_000_000 * price[0]
+        used += (totals.get("totalOutputTokens") or 0) / 1_000_000 * price[1]
     state = _load_state()
     cf = state["cf"]
-    cf["neurons_used_api"] = round(used, 2)
-    if used < _CF_FREE_NEURONS * 0.98:
-        cf["exhausted_until"] = 0
+    if exact or used > 0:
+        cf["neurons_used_api"] = round(used, 2)
+        cf.pop("api_error", None)
+        if used < _CF_FREE_NEURONS * 0.98:
+            cf["exhausted_until"] = 0
+        _save_state(state)
+
+
+def _record_cf_error(reason: str) -> None:
+    state = _load_state()
+    state["cf"]["api_error"] = reason
     _save_state(state)
 
 

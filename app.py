@@ -487,6 +487,7 @@ PAGE = r"""<!DOCTYPE html>
     align-items: center;
     justify-content: center;
     font-size: 18px;
+    line-height: 1;
   }
   #input {
     flex: 1;
