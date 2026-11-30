@@ -1,25 +1,28 @@
-# Creates a desktop shortcut "NoggitRedAssistant" with the app icon.
+# Creates desktop shortcuts with the app icon:
+#   NoggitRedAssistant          - starts the assistant (start_assistant.bat)
+#   NoggitRedAssistant Update   - updates via git pull (update_assistant.bat)
 # Run from the project folder:  powershell -ExecutionPolicy Bypass -File make_shortcut.ps1
 $ErrorActionPreference = "Stop"
 
 $project = Split-Path -Parent $MyInvocation.MyCommand.Path
-$bat = Join-Path $project "start_assistant.bat"
 $ico = Join-Path $project "assets\assistant.ico"
 
-if (-not (Test-Path $bat)) {
-    Write-Error "start_assistant.bat not found next to this script"
-    exit 1
+function New-Shortcut([string]$Name, [string]$Target, [string]$Description) {
+    if (-not (Test-Path $Target)) {
+        Write-Warning "$Name: target not found: $Target - skipped"
+        return
+    }
+    $desktop = [Environment]::GetFolderPath("Desktop")
+    $lnk = Join-Path $desktop "$Name.lnk"
+    $shell = New-Object -ComObject WScript.Shell
+    $sc = $shell.CreateShortcut($lnk)
+    $sc.TargetPath = $Target
+    $sc.WorkingDirectory = $project
+    if (Test-Path $ico) { $sc.IconLocation = "$ico,0" }
+    $sc.Description = $Description
+    $sc.Save()
+    Write-Host "Shortcut created: $lnk" -ForegroundColor Green
 }
 
-$desktop = [Environment]::GetFolderPath("Desktop")
-$lnk = Join-Path $desktop "NoggitRedAssistant.lnk"
-
-$shell = New-Object -ComObject WScript.Shell
-$sc = $shell.CreateShortcut($lnk)
-$sc.TargetPath = $bat
-$sc.WorkingDirectory = $project
-if (Test-Path $ico) { $sc.IconLocation = "$ico,0" }
-$sc.Description = "Noggit Red Assistant"
-$sc.Save()
-
-Write-Host "Shortcut created: $lnk" -ForegroundColor Green
+New-Shortcut "NoggitRedAssistant" (Join-Path $project "start_assistant.bat") "Noggit Red Assistant"
+New-Shortcut "NoggitRedAssistant Update" (Join-Path $project "update_assistant.bat") "Update Noggit Red Assistant (git pull)"
