@@ -2209,16 +2209,26 @@ document.getElementById('diag-clear').onclick = async () => {
   document.getElementById('diag-pre').textContent = 'Журнал очищен.';
 };
 diagModal.onclick = e => { if (e.target === diagModal) diagModal.hidden = true; };
-document.getElementById('diagbtn').onclick = async () => {
-  diagModal.hidden = false;
-  diagPre.textContent = 'Загружаю...';
+async function loadDiag() {
   try {
     const r = await fetch('/api/diagnostics');
     const d = await r.json();
     const lines = d.lines || [];
-    diagPre.textContent = lines.length ? lines.join('\n') : 'Журнал пуст. Запусти запрос к агенту — этапы и ошибки появятся здесь.';
-  } catch (e) { diagPre.textContent = 'Не удалось загрузить журнал.'; }
+    const body = document.getElementById('diag-body');
+    const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    const text = lines.length ? lines.join('\n') : 'Журнал пуст. Запусти запрос к агенту — этапы и ошибки появятся здесь.';
+    if (diagPre.textContent !== text) {
+      diagPre.textContent = text;
+      if (nearBottom) { body.scrollTop = body.scrollHeight; }
+    }
+  } catch (e) { }
+}
+document.getElementById('diagbtn').onclick = () => {
+  diagModal.hidden = false;
+  diagPre.textContent = 'Загружаю...';
+  loadDiag();
 };
+setInterval(() => { if (!diagModal.hidden) loadDiag(); }, 2000);
 document.getElementById('diag-copy').onclick = async () => {
   const btn = document.getElementById('diag-copy');
   try {
