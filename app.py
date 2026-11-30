@@ -2917,19 +2917,22 @@ async def chat(request: Request) -> StreamingResponse:
                     last_stage = ""
                     last_event_at = time.monotonic()
                     silent_secs = 0
+                    think_secs = 0
                     while True:
                         try:
                             item = await asyncio.wait_for(queue.get(), timeout=30)
                         except asyncio.TimeoutError:
                             silent_secs += 30
-                            stall_limit = 240 if thoughtful else 180
+                            stall_limit = 240 if thoughtful else 120
                             stream_idle = main.stream_idle_seconds()
+                            think_idle = main.reasoning_idle_seconds()
+                            think_secs = think_secs + 30 if think_idle < 35 else 0
                             _diag(
                                 "WAIT",
                                 f"нет событий уже {silent_secs} с — "
                                 + (
                                     "модель думает, поток провайдера активен"
-                                    if stream_idle < 10
+                                    if stream_idle < 10 or think_idle < 10
                                     else f"поток молчит уже {stream_idle:.0f} с"
                                 )
                                 + f"; последний этап: {last_stage or '(старт запроса)'}",
@@ -2939,6 +2942,13 @@ async def chat(request: Request) -> StreamingResponse:
                                 _diag(
                                     "STALL-THINKING",
                                     f"модель думает уже {silent_secs} с без видимого результата — обрываю запрос",
+                                )
+                                task.cancel()
+                            elif silent_secs >= 240 and think_secs >= 240:
+                                stalled[0] = "thinking"
+                                _diag(
+                                    "STALL-THINKING",
+                                    f"модель размышляет без результата уже {think_secs} с — обрываю запрос",
                                 )
                                 task.cancel()
                             elif silent_secs >= stall_limit and stream_idle >= stall_limit:

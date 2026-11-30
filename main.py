@@ -295,10 +295,16 @@ if BACKEND == "cf" and MODEL not in _CF_MODELS:
 
 
 _LAST_STREAM_ITEM_AT = time.monotonic()
+_LAST_REASONING_AT = 0.0
 
 
 def stream_idle_seconds() -> float:
     return time.monotonic() - _LAST_STREAM_ITEM_AT
+
+
+def reasoning_idle_seconds() -> float:
+    """Seconds since the last reasoning token from the provider (1e9 if none yet)."""
+    return time.monotonic() - _LAST_REASONING_AT if _LAST_REASONING_AT else 1e9
 
 
 def _note_stream_activity() -> None:
@@ -319,7 +325,16 @@ class _QuotaTrackingMixin:
             payload = dict(payload)
             payload["reasoning_effort"] = "low"
             print(f"[{self.backend.upper()}] быстрый режим: reasoning_effort=low", flush=True)
-        response = await super()._open_stream(payload)
+        try:
+            response = await super()._open_stream(payload)
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            print(
+                f"[{self.backend.upper()}] открытие стрима не удалось: {type(exc).__name__} "
+                f"status={status}: {str(exc)[:300]}",
+                flush=True,
+            )
+            raise
         _note_stream_activity()
         quota.note_headers(self.backend, dict(response.headers))
         return response
@@ -342,11 +357,14 @@ class _QuotaTrackingMixin:
         return ""
 
     async def _complete_and_close(self, request: Any):
+        global _LAST_REASONING_AT
         saw_tool_call = False
         async for item in super()._complete_and_close(request):
             _note_stream_activity()
             kind = item.__class__.__name__
-            if kind == "ModelToolCallStartedDelta":
+            if kind == "ModelReasoningTextDelta":
+                _LAST_REASONING_AT = time.monotonic()
+            elif kind == "ModelToolCallStartedDelta":
                 saw_tool_call = True
             elif kind == "ModelCompletionFinished":
                 usage = getattr(item, "usage", None)
@@ -549,7 +567,7 @@ class TrackedOpenAICompletionConfig(CompletionConfigBase):
         return provider
 
 
-_GROQ_TPM_TOKEN_BUDGET = 6800
+_GROQ_TPM_TOKEN_BUDGET = 3800
 _TOOL_RESULT_CHAR_CAP = 4000
 _TOOL_RESULT_KEEP_HEAD = 2500
 _TOOL_RESULT_KEEP_TAIL = 600
