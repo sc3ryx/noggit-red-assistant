@@ -253,7 +253,7 @@ PAGE = r"""<!DOCTYPE html>
   #bar-inner { max-width: 820px; margin: 0 auto; }
 
   #chatlist {
-    width: 232px;
+    width: 264px;
     flex: none;
     border-right: 1px solid var(--border-soft);
     background: var(--bg-panel);
@@ -370,8 +370,8 @@ PAGE = r"""<!DOCTYPE html>
   #quotabox { margin: 10px 6px 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
   .quota-title { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); opacity: .75; }
   .quota-row { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-dim); }
-  .quota-row .q-name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .quota-row .q-text { flex: 1; text-align: right; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .quota-row .q-name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+  .quota-row .q-text { flex: 1; text-align: right; font-size: 11.5px; min-width: 0; }
   .q-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #7a7a83; }
   @keyframes qpulse {
     0%, 100% { box-shadow: 0 0 3px rgba(255,255,255,.15); }
@@ -832,8 +832,12 @@ PAGE = r"""<!DOCTYPE html>
     font-size: 13px;
     font-weight: 500;
     box-shadow: none;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
   }
   #mode button:hover { color: var(--text); transform: none; box-shadow: none; }
+  #mode-btn svg { flex: none; color: var(--text-dim); transition: transform .2s ease; }
+  #mode.open #mode-btn svg { transform: rotate(180deg); }
+  #mode-cur { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #mode button.sel { background: transparent; color: var(--text-dim); }
   #mode-menu {
     position: absolute; top: calc(100% + 6px); left: 0; right: 0;
@@ -937,7 +941,10 @@ PAGE = r"""<!DOCTYPE html>
       </div>
     </div>
     <div id="mode">
-      <button id="mode-btn" title="Выбрать режим ответов">🧠 Вдумчивый ▾</button>
+      <button id="mode-btn" title="Выбрать режим ответов">
+        <span id="mode-cur">🧠 Вдумчивый</span>
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
       <div id="mode-menu" hidden>
         <button id="mode-think" data-mode="think">🧠 Вдумчивый<span class="mode-desc">точнее понимает задачу и проверяет результат, но отвечает дольше</span></button>
         <button id="mode-fast" data-mode="fast">⚡ Быстрый<span class="mode-desc">отвечает быстрее</span></button>
@@ -1074,16 +1081,23 @@ let thoughtfulMode = localStorage.getItem('noggit_mode') !== 'fast';
 function setMode(think) {
   thoughtfulMode = think;
   localStorage.setItem('noggit_mode', think ? 'think' : 'fast');
-  modeBtn.textContent = (think ? '🧠 Вдумчивый' : '⚡ Быстрый') + ' ▾';
+  document.getElementById('mode-cur').textContent = think ? '🧠 Вдумчивый' : '⚡ Быстрый';
   modeThink.classList.toggle('sel', think);
   modeFast.classList.toggle('sel', !think);
 }
 setMode(thoughtfulMode);
-modeBtn.onclick = (e) => { e.stopPropagation(); modeMenu.hidden = !modeMenu.hidden; };
-modeThink.onclick = () => { setMode(true); modeMenu.hidden = true; };
-modeFast.onclick = () => { setMode(false); modeMenu.hidden = true; };
+modeBtn.onclick = (e) => {
+  e.stopPropagation();
+  modeMenu.hidden = !modeMenu.hidden;
+  modeBtn.closest('#mode').classList.toggle('open', !modeMenu.hidden);
+};
+modeThink.onclick = () => { setMode(true); modeMenu.hidden = true; modeBtn.closest('#mode').classList.remove('open'); };
+modeFast.onclick = () => { setMode(false); modeMenu.hidden = true; modeBtn.closest('#mode').classList.remove('open'); };
 document.addEventListener('click', (e) => {
-  if (!modeMenu.hidden && !document.getElementById('mode').contains(e.target)) modeMenu.hidden = true;
+  if (!modeMenu.hidden && !document.getElementById('mode').contains(e.target)) {
+    modeMenu.hidden = true;
+    modeBtn.closest('#mode').classList.remove('open');
+  }
 });
 const chatitems = document.getElementById('chatitems');
 const newchat = document.getElementById('newchat');
