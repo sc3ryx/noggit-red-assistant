@@ -381,13 +381,8 @@ PAGE = r"""<!DOCTYPE html>
     transition: stroke-dashoffset .2s ease;
   }
   #upring-txt { font-size: 11.5px; font-weight: 600; color: var(--text); }
-  #quotabox { margin: 10px 6px 2px; padding: 8px 10px; border: 2px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
+  #quotabox { margin: 10px 6px 2px; padding: 8px 10px; border: 2px solid rgba(224, 82, 77, .55); border-radius: 12px; animation: redPulse 2.8s ease-in-out infinite; display: flex; flex-direction: column; gap: 6px; }
   .quota-title { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #fff; }
-  #quotabox.alert { animation: qboxpulse 2.6s ease-in-out infinite; }
-  @keyframes qboxpulse {
-    0%, 100% { border-color: rgba(255,82,82,.28); box-shadow: 0 0 2px rgba(255,82,82,.08); }
-    50% { border-color: rgba(255,82,82,.55); box-shadow: 0 0 9px rgba(255,82,82,.22); }
-  }
   .quota-row { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-dim); }
   .quota-row .q-name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
   .quota-row .q-text { flex: 1; text-align: right; font-size: 11.5px; min-width: 0; }
@@ -2011,8 +2006,6 @@ async function checkQuota() {
       el.querySelector('.q-text').textContent = row.text || '';
       if (row.detail) { el.dataset.tip = row.detail; } else { el.removeAttribute('data-tip'); }
     }
-    const box = document.getElementById('quotabox');
-    if (box) { box.classList.toggle('alert', rows.some((row) => row.state === 'red')); }
   } catch (e) { }
 }
 setInterval(checkQuota, 30000);
