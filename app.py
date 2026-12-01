@@ -574,7 +574,7 @@ PAGE = r"""<!DOCTYPE html>
   }
   .file {
     display: inline-flex; align-items: center; gap: 6px;
-    max-width: 100%;
+    max-width: 100%; min-width: 0; overflow: hidden;
     background: var(--bg-panel-2);
     border: 2px solid rgba(224, 82, 77, .55);
     border-radius: 20px;
@@ -590,7 +590,7 @@ PAGE = r"""<!DOCTYPE html>
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    flex: none; max-width: 170px;
+    flex: 0 1 auto; min-width: 0; max-width: 170px;
   }
   .file a:hover { color: var(--accent-soft); }
   .file .size { color: var(--accent-soft); font-size: 11px; letter-spacing: .02em; flex: none; }
