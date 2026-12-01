@@ -12,6 +12,7 @@ Four user-configured locations:
 import json
 import re
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 from mistralai import agents
@@ -269,6 +270,19 @@ async def copy_map_files(map_name: str, destination: str = "", kinds: str = "roo
     }
 
 
+_ARCHIVE_STAMP_RE = re.compile(r"edited_(\d{8}-\d{6})")
+
+
+def _archive_sort_key(path: Path) -> tuple[float, float]:
+    match = _ARCHIVE_STAMP_RE.fullmatch(path.stem)
+    if match:
+        try:
+            return (datetime.strptime(match.group(1), "%Y%m%d-%H%M%S").timestamp(), path.stat().st_mtime)
+        except ValueError:
+            pass
+    return (0.0, path.stat().st_mtime)
+
+
 @agents.tool(model_access="direct")
 async def export_edited_files(pattern: str = "") -> dict[str, object]:
     """Deliver edited files to the user's delivery folder (upconverter_output, set once via
@@ -293,7 +307,7 @@ async def export_edited_files(pattern: str = "") -> dict[str, object]:
     if not mask:
         archives = sorted(
             (p for p in WORKSPACE_DIR.iterdir() if p.is_file() and p.name.startswith("edited_") and p.suffix.lower() in (".rar", ".zip")),
-            key=lambda p: p.stat().st_mtime,
+            key=_archive_sort_key,
         )
         if not archives:
             raise agents.ToolError(
