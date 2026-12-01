@@ -111,6 +111,14 @@ class TileMathTests(unittest.TestCase):
         info = run(tile_from_world_coords(-17000.0, 0.0))
         self.assertEqual(info["tile_col_0based"], 63)
 
+    def test_out_of_bounds_coords_rejected(self):
+        from main import tile_from_world_coords
+
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(tile_from_world_coords(999999.0, 0.0))
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(tile_from_world_coords(0.0, -999999.0))
+
     def test_bbox_spans_two_tiles(self):
         from main import tiles_in_bbox
 

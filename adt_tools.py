@@ -754,7 +754,8 @@ async def adt_shape_terrain(
     relative to the existing terrain, in yards.
     preset: "peak" (mountain with sharp ridged crests), "hill" (smooth rounded hill),
     "plateau" (flat top, steep stylized sides), "canyon" (deepening with stepped walls).
-    center_x/center_y/radius: area in world yards (same convention as adt_adjust_terrain).
+    center_x/center_y/radius: area in world yards (same convention as adt_adjust_terrain):
+    1 chunk = 33.33 yards, 1 tile = 533.33 yards, so radius=100 covers ~3 chunks around the center.
     noise: 0..1 amount of natural unevenness (0 = perfectly smooth). terrace: 0 or 2..10 -
     quantize the shape into N stylized steps (Warcraft plateaus/canyons). seed: any int,
     different seeds give different natural variations.
@@ -1331,10 +1332,17 @@ async def adt_edit_doodads(
     out: str | None = None,
 ) -> str:
     """Move/rotate/scale an existing M2 doodad placement in a WotLK 3.3.5 ADT by its
-    unique_id (find ids with adt_info); rotations in radians, scale 1.0 = normal.
+    unique_id (find ids with adt_info); rotations in RADIANS, not degrees (360 degrees =
+    6.283 radians), scale 1.0 = normal.
     Edits the file in place (same name; previous version auto-backed up) unless 'out' is given."""
     _require_finite(move_x=move_x, move_y=move_y, move_z=move_z,
                     rotate_x=rotate_x, rotate_y=rotate_y, rotate_z=rotate_z, scale=scale)
+    for name, value in (("rotate_x", rotate_x), ("rotate_y", rotate_y), ("rotate_z", rotate_z)):
+        if abs(value) > 6.3:
+            raise agents.ToolError(
+                f"{name}={value} выглядит как градусы. Повороты задаются в РАДИАНАХ: "
+                "360° = 6.283 rad, 90° = 1.571 rad, 45° = 0.785 rad. Пересчитай и повтори."
+            )
     if scale is not None and (scale <= 0 or not math.isfinite(scale)):
         raise agents.ToolError("scale must be a positive finite number")
     target = _resolve(path)

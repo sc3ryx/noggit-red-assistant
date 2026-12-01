@@ -121,6 +121,22 @@ class AutoUnpackMergeTests(WorkspaceTestCase):
         with self.assertRaises(workspace_tools.agents.ToolError):
             workspace_tools.auto_unpack(self.ws / "mymap.zip", "../escape")
 
+    def test_preexisting_symlink_replaced_not_written_through(self):
+        outside = self._tmp / "outside.txt"
+        outside.write_bytes(b"outside")
+        (self.ws / "unpacked/mymap").mkdir(parents=True, exist_ok=True)
+        link = self.ws / "unpacked/mymap/link.adt"
+        try:
+            link.symlink_to(outside)
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        self.make_zip("mymap.zip", {"link.adt": b"from archive"})
+        folder, count = workspace_tools.auto_unpack(self.ws / "mymap.zip")
+        self.assertEqual(count, 1)
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(link.read_bytes(), b"from archive")
+        self.assertEqual(outside.read_bytes(), b"outside")
+
 
 class AutoCheckChangedTests(WorkspaceTestCase):
     def test_reports_ok_and_broken_files(self):

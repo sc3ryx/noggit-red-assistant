@@ -3419,6 +3419,9 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                 if fresh:
                     stage = "Загружаю историю чата" if chat["messages"] else "Запускаю модель"
                     yield json.dumps({"stage": stage}, ensure_ascii=False) + "\n"
+                    if len(_agent_sessions) > 100:
+                        for old_cid in list(_agent_sessions)[: len(_agent_sessions) - 50]:
+                            _agent_sessions.pop(old_cid, None)
                     _agent_sessions[cid] = await main.agent.start_session()
                     session = _agent_sessions[cid]
                     _diag("SESSION", "новая сессия агента")

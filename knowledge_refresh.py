@@ -41,6 +41,11 @@ ALLOWED_DOMAINS = (
 )
 AUTO_MAX_BYTES = 512 * 1024
 ERROR_LOG_MAX_BYTES = 100_000
+_INJECTION_RE = re.compile(
+    r"ignore (?:all )?(?:previous|above) instructions|disregard (?:all )?(?:previous|above) "
+    r"instructions|system\s*prompt|you are now\b|new (?:top )?instructions?\s*:",
+    re.I,
+)
 
 
 def last_refresh_time() -> float:
@@ -111,6 +116,9 @@ async def refresh_once() -> str:
                 continue
             text = " ".join(str(page.get("text", "")).split())[:MAX_CHARS]
             if not text:
+                continue
+            if _INJECTION_RE.search(text):
+                _log_error(f"prompt injection skipped: {url}")
                 continue
             known.add(url)
             added.append(url)

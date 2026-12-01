@@ -817,8 +817,15 @@ async def tile_from_world_coords(x: float, y: float) -> dict[str, float]:
     0-based chunk-within-tile indices.
     """
     adt_size = 533.33333
-    tile_row = math.floor(32.0 - y / adt_size)  # 0-based row
-    tile_col = math.floor(32.0 - x / adt_size)  # 0-based column
+    map_half = 32.0 * adt_size
+    if not (-map_half <= x <= map_half and -map_half <= y <= map_half):
+        raise agents.ToolError(
+            f"Координаты ({x}, {y}) вне границ карты WoW. Допустимый диапазон: "
+            f"{-map_half:.1f}..{map_half:.1f} ярдов по обеим осям. Проверь, что переданы "
+            "мировые координаты (yard), а не индексы тайлов или проценты."
+        )
+    tile_row = max(0, min(63, math.floor(32.0 - y / adt_size)))  # 0-based row
+    tile_col = max(0, min(63, math.floor(32.0 - x / adt_size)))  # 0-based column
     local_x = (32.0 - x / adt_size) - tile_col  # 0..1 within tile
     local_y = (32.0 - y / adt_size) - tile_row
     return {

@@ -499,19 +499,25 @@ def auto_unpack(target: Path, folder: str = "") -> tuple[str, int]:
         extracted = 0
         written_total = 0
         for info in members:
-            member_target = (dest / info.filename).resolve()
+            raw_member = dest / info.filename
+            if raw_member.is_symlink():
+                raw_member.unlink()
+            member_target = raw_member.resolve()
             if dest.resolve() not in member_target.parents and member_target != dest.resolve():
                 continue
             if info.is_dir() or info.filename.endswith("/"):
-                member_target.mkdir(parents=True, exist_ok=True)
+                raw_member.mkdir(parents=True, exist_ok=True)
                 continue
-            member_target.parent.mkdir(parents=True, exist_ok=True)
+            raw_member.parent.mkdir(parents=True, exist_ok=True)
             if hasattr(archive, "extract_member"):
                 archive.extract_member(info, dest)
-                written_total += member_target.stat().st_size
+                if raw_member.is_symlink():
+                    raw_member.unlink(missing_ok=True)
+                    continue
+                written_total += raw_member.stat().st_size
             else:
                 try:
-                    with archive.open(info) as src, open(member_target, "wb") as out:
+                    with archive.open(info) as src, open(raw_member, "wb") as out:
                         while chunk := src.read(1024 * 1024):
                             written_total += len(chunk)
                             if written_total > MAX_EXTRACT_TOTAL_BYTES:
@@ -521,7 +527,7 @@ def auto_unpack(target: Path, folder: str = "") -> tuple[str, int]:
                                 )
                             out.write(chunk)
                 except agents.ToolError:
-                    member_target.unlink(missing_ok=True)
+                    raw_member.unlink(missing_ok=True)
                     raise
             if written_total > MAX_EXTRACT_TOTAL_BYTES:
                 raise agents.ToolError(

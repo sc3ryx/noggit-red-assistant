@@ -172,7 +172,9 @@ async def fetch_web_page(url: str) -> dict[str, object]:
     if not await asyncio.to_thread(_is_public, clean):
         return {"error": "Private or local addresses are not allowed - only public web pages."}
     try:
-        raw = await asyncio.to_thread(_fetch, clean)
+        raw = await asyncio.wait_for(asyncio.to_thread(_fetch, clean), timeout=30.0)
+    except asyncio.TimeoutError:
+        return {"error": "fetch timed out after 30 s"}
     except Exception as exc:
         return {"error": f"fetch failed: {exc}"}
     text = _strip_html(raw)
