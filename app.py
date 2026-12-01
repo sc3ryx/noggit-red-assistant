@@ -1065,9 +1065,9 @@ PAGE = r"""<!DOCTYPE html>
       <div class="logo">N</div>
       <div class="brand-name">Noggit <span class="red-word">Red</span> Ассистент</div>
     </div>
+    <button id="exportchat" title="Скачать текущую переписку в Markdown-файле">⬇ Экспорт чата</button>
     <button id="newchat" title="Начать новый чат">+ Новый чат</button>
     <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
-    <button id="exportchat" title="Скачать текущую переписку в Markdown-файле">⬇ Экспорт чата</button>
     <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🔧 Журнал диагностики</button>
     <button id="pathsbtn" title="Папки: клиент 3.3.5, Noggit Red, MapUpconverter и куда падает результат конвертации">📁 Пути к папкам</button>
     <button id="kbbtn" title="База знаний: поиск по справочникам WoW/Noggit — те же документы, что использует агент">📚 База знаний</button>
