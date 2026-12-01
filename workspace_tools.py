@@ -171,7 +171,27 @@ def resolve_file_fuzzy(path: str):
         for p in sorted(WORKSPACE_DIR.rglob(f"*_{x}_{y}.{ext}")):
             if p.is_file():
                 return p
+    # zone-named tile ("icecrown_29_21.adt" -> "northrend_29_21.adt"): the model
+    # keeps building paths from the zone it was given; the same tile exists
+    # under the continent map name once copy_map_files resolved the zone.
+    zone_tile = re.fullmatch(r"([a-z]+)[ _](-?\d+)[ _](-?\d+)\.(\w+)", base.lower())
+    if zone_tile:
+        zone, x, y, ext = zone_tile.groups()
+        resolved, _note = _zone_map_for_tile(zone)
+        if resolved:
+            for p in sorted(WORKSPACE_DIR.rglob(f"{resolved}_{x}_{y}.{ext}")):
+                if p.is_file():
+                    return p
     return target
+
+
+def _zone_map_for_tile(zone: str) -> tuple[str, str]:
+    try:
+        from paths_tools import resolve_zone_to_map
+
+        return resolve_zone_to_map(zone)
+    except Exception:
+        return "", ""
 
 
 def _is_groq() -> bool:
