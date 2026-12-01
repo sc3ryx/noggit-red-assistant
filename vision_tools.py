@@ -29,6 +29,7 @@ def _vdiag(kind: str, msg: str) -> None:
     except Exception:
         pass
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+_VISION_LOCK = asyncio.Lock()
 
 
 def _pull_vision_model(host: str, model: str) -> bool:
@@ -94,6 +95,7 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
         "prompt": question,
         "images": [b64],
         "stream": False,
+        "keep_alive": 0,
     }).encode("utf-8")
 
     def _generate() -> dict:
@@ -106,38 +108,41 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
         with urllib.request.urlopen(request, timeout=300) as response:
             return json.loads(response.read().decode("utf-8", "replace"))
 
-    try:
-        body = await asyncio.to_thread(_generate)
-    except urllib.error.HTTPError as exc:
-        if exc.code != 404:
-            raise agents.ToolError(
-                f"Ollama вернула ошибку {exc.code} для модели зрения '{model}' "
-                f"на {host}. Попробуй ещё раз или перезапусти Ollama."
-            ) from exc
-        pulled = await asyncio.to_thread(_pull_vision_model, host, model)
-        if not pulled:
-            raise agents.ToolError(
-                f"Модель зрения '{model}' не скачана, и автоскачивание не удалось "
-                "(проверь интернет и запущенную Ollama — подробности в журнале диагностики). "
-                f"Либо скачай сам одной командой: ollama pull {model}"
-            ) from exc
+    vision_started = time.monotonic()
+    async with _VISION_LOCK:
         try:
             body = await asyncio.to_thread(_generate)
-        except Exception as exc2:
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise agents.ToolError(
+                    f"Ollama вернула ошибку {exc.code} для модели зрения '{model}' "
+                    f"на {host}. Попробуй ещё раз или перезапусти Ollama."
+                ) from exc
+            pulled = await asyncio.to_thread(_pull_vision_model, host, model)
+            if not pulled:
+                raise agents.ToolError(
+                    f"Модель зрения '{model}' не скачана, и автоскачивание не удалось "
+                    "(проверь интернет и запущенную Ollama — подробности в журнале диагностики). "
+                    f"Либо скачай сам одной командой: ollama pull {model}"
+                ) from exc
+            try:
+                body = await asyncio.to_thread(_generate)
+            except Exception as exc2:
+                raise agents.ToolError(
+                    f"Модель зрения скачана, но не ответила ({exc2}). Попробуй ещё раз."
+                ) from exc2
+        except urllib.error.URLError as exc:
+            reason = str(getattr(exc, "reason", exc))
             raise agents.ToolError(
-                f"Модель зрения скачана, но не ответила ({exc2}). Попробуй ещё раз."
-            ) from exc2
-    except urllib.error.URLError as exc:
-        reason = str(getattr(exc, "reason", exc))
-        raise agents.ToolError(
-            f"Не могу подключиться к Ollama на {host} ({reason}). "
-            "Похоже, программа Ollama не запущена — открой её и попробуй ещё раз."
-        ) from exc
-    except TimeoutError:
-        raise agents.ToolError(
-            "Модель зрения отвечала слишком долго. "
-            "Попробуй скриншот поменьше или вопрос покороче."
-        ) from None
+                f"Не могу подключиться к Ollama на {host} ({reason}). "
+                "Похоже, программа Ollama не запущена — открой её и попробуй ещё раз."
+            ) from exc
+        except TimeoutError:
+            raise agents.ToolError(
+                "Модель зрения отвечала слишком долго. "
+                "Попробуй скриншот поменьше или вопрос покороче."
+            ) from None
+    _vdiag("VISION_DONE", f"{model} ответила за {time.monotonic() - vision_started:.1f} с")
 
     description = str(body.get("response", "")).strip()
     if not description:
