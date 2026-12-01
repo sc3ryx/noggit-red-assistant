@@ -3481,7 +3481,7 @@ async def chat(request: Request) -> StreamingResponse:
                     elif kind == "EntryAdded":
                         entry = event.entry
                         if entry.__class__.__name__ == "UnknownEntry":
-                            queue.put_nowait({"stage": "🤔 Думаю над ответом…"})
+                            queue.put_nowait({"stage": "Думаю над ответом…"})
                         elif entry.__class__.__name__ == "ToolCallEntry":
                             tool_call_count[0] += 1
                             _tool_timing_start(tool_pending, entry.name.split(".")[-1], time.monotonic())

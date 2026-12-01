@@ -1,7 +1,8 @@
 [project]
 name = "noggit-red-assistant"
 version = "0.1.0"
-description = "Add your description here"
+description = "Autonomous AI agent for editing WoW maps (ADT/WDT/WDL) with Noggit Red - local, Ollama-powered"
+license = "MIT"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
