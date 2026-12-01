@@ -1351,10 +1351,16 @@ async def adt_edit_doodads(
         what.append(f"rotated by ({rotate_x}, {rotate_y}, {rotate_z}) rad")
     if scale is not None:
         what.append(f"scaled to {scale}")
+    mcrf_note = (
+        " WARNING: MCRF is not recalculated - if the object crossed a chunk/tile border it "
+        "may not render; check with adt_verify_edit or adt_check."
+        if (move_x or move_y or move_z) else ""
+    )
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}': {found} M2 doodad "
         f"placement(s) with unique_id={unique_id} " + "; ".join(what) + ". "
-        "The previous version was automatically backed up (restore via restore_backup). Verify in the client."
+        "The previous version was automatically backed up (restore via restore_backup). "
+        f"Verify in the client.{mcrf_note}"
     )
 
 
@@ -1390,10 +1396,16 @@ async def adt_edit_wmos(
         what.append(f"moved by ({move_x}, {move_y}, {move_z})")
     if rotate_x or rotate_y or rotate_z:
         what.append(f"rotated by ({rotate_x}, {rotate_y}, {rotate_z}) rad")
+    mcrf_note = (
+        " WARNING: MCRF is not recalculated - if the object crossed a chunk/tile border it "
+        "may not render; check with adt_verify_edit or adt_check."
+        if (move_x or move_y or move_z) else ""
+    )
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}': {found} WMO "
         f"placement(s) with unique_id={unique_id} " + "; ".join(what) + ". "
-        "The previous version was automatically backed up (restore via restore_backup). Verify in the client."
+        "The previous version was automatically backed up (restore via restore_backup). "
+        f"Verify in the client.{mcrf_note}"
     )
 
 
@@ -1452,6 +1464,22 @@ async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
     ]
     found.sort()
     if not found:
+        all_adt = sorted(
+            p for p in WORKSPACE_DIR.rglob("*")
+            if p.is_file() and p.suffix.lower() == ".adt"
+        )
+        if all_adt:
+            examples = ", ".join(
+                p.relative_to(WORKSPACE_DIR).as_posix() for p in all_adt[:5]
+            )
+            more = "" if len(all_adt) <= 5 else f" (и ещё {len(all_adt) - 5})"
+            raise agents.ToolError(
+                f"Файлы .adt в workspace есть, но под паттерн '{pattern}' не попадает ни один. "
+                f"Реальные файлы: {examples}{more}. "
+                "Вызывай adt_detect_format с точным относительным путём из этого списка "
+                "или с pattern='*.adt'. НЕ склеивай имя карты с шаблонным tile_name "
+                "вида map<row>_<col> - такого файла в workspace нет."
+            )
         raise agents.ToolError(
             f"No .adt files in the workspace matching '{pattern}'. "
             "If the map exists on disk: locate_map_files('<map>') then copy_map_files('<map>') "

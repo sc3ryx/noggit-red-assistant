@@ -2675,6 +2675,16 @@ async def upload(request: Request) -> JSONResponse:
     if upload_obj is None or not hasattr(upload_obj, "filename"):
         return JSONResponse({"error": "no file in request"}, status_code=400)
     filename = upload_obj.filename.replace("\\", "/").split("/")[-1] or "file.bin"
+    filename = filename.strip().strip(".")
+    invalid_chars = set(':*?"<>|')
+    if (
+        not filename
+        or ".." in filename
+        or any(ch in invalid_chars for ch in filename)
+        or filename.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL"}
+        or filename.split(".")[0].upper().startswith(("COM", "LPT"))
+    ):
+        return JSONResponse({"error": "invalid file name"}, status_code=400)
     target = WORKSPACE_DIR / filename
     written = 0
     try:
@@ -2775,7 +2785,7 @@ def _pack_changed(changed: list[str]) -> str | None:
         dest = WORKSPACE_DIR / f"{CHANGES_PREFIX}{stamp}.rar"
         try:
             result = subprocess.run(
-                [rar, "a", "-r0", str(dest)] + names,
+                [rar, "a", "-r0", str(dest), "--"] + names,
                 cwd=WORKSPACE_DIR, capture_output=True, timeout=120,
             )
             if result.returncode == 0 and dest.is_file():
@@ -3897,7 +3907,7 @@ TEXT_EXTS = {
     ".txt", ".md", ".sql", ".json", ".csv", ".lua", ".toc", ".xml", ".html",
     ".css", ".js", ".py", ".ini", ".cfg", ".conf", ".log", ".yaml", ".yml",
 }
-ARCHIVE_EXTS = {".zip", ".rar"}
+ARCHIVE_EXTS = {".zip", ".rar", ".7z"}
 MAX_PREVIEW_BYTES = 200_000
 
 

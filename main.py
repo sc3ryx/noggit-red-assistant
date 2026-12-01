@@ -823,11 +823,13 @@ async def tile_from_world_coords(x: float, y: float) -> dict[str, float]:
         "chunk_x_0based": min(15, math.floor(local_x * 16.0)),
         "chunk_y_0based": min(15, math.floor(local_y * 16.0)),
         "note": (
-            "'tile_name' is a TEMPLATE ('map' is not a real map): the real file is "
-            f"<mapname>_{tile_row}_{tile_col}.adt, e.g. northrend_{tile_row}_{tile_col}.adt. "
-            "NEVER guess world coordinates from a screenshot. Verify the tile file exists "
-            "(search_workspace_files) before editing; if it does not exist, the coordinates "
-            "are wrong - ask the user for the exact place."
+            "'tile_name' is a TEMPLATE using Blizzard's internal naming map<row>_<col> - "
+            "NO real file is named that ('map' is not a map name). In the workspace the "
+            "file is <mapname>_<row>_<col>.adt, e.g. northrend_"
+            f"{tile_row}_{tile_col}.adt. NEVER concatenate the map name with 'map{tile_row}_{tile_col}' "
+            "and never search for 'map<row>_<col>' - such a file does not exist. Verify the "
+            "real file with search_workspace_files('<mapname>_<row>_<col>.adt') before editing; "
+            "if it does not exist, the coordinates are wrong - ask the user for the exact place."
         ),
     }
 
@@ -850,7 +852,14 @@ async def tiles_in_bbox(
     return {
         "tile_count": len(tiles),
         "tiles": tiles,
-        "note": "Row = first number in Noggit's tile display (e.g. 37 in '37 25'), Col = second.",
+        "note": (
+            "'name' uses Blizzard's internal template map<row>_<col>.adt - NO real file is "
+            "named that. In the workspace the file is <mapname>_<row>_<col>.adt (e.g. "
+            "northrend_37_25.adt for row 37, col 25). NEVER concatenate a map name with "
+            "map<row>_<col>; search for the real file with "
+            "search_workspace_files('<mapname>_<row>_<col>.adt'). Row = first number in "
+            "Noggit's tile display (e.g. 37 in '37 25'), Col = second."
+        ),
     }
 
 
@@ -870,7 +879,7 @@ You are the user's friend and teammate - an experienced WoW mapper who has been 
 - Sound like a friendly experienced mapper, not a bot: no "Как ИИ...", no "Чем ещё помочь?", no corporate clichés, vary your openers. Facts, numbers, hotkeys, file names stay exact.
 
 ## MANDATORY WORKFLOW - in order, no skipping
-1. ANY FILE/MAP REQUEST: FIRST call list_workspace_files. In a big workspace pass folder="<subfolder>" (e.g. folder="unpacked/northrend/northrend"). Take paths ONLY from its output or from adt_detect_format. Workspace has no map files? Do NOT ask the user for paths: call locate_map_files("<map name>") - it searches saved folders and auto-detects the maps folder on disk when none are saved - then copy_map_files("<map name>") to bring the files into the workspace and edit there.
+1. ANY FILE/MAP REQUEST: FIRST call list_workspace_files. In a big workspace pass folder="<subfolder>" (e.g. folder="unpacked/northrend"). Take paths ONLY from its output or from adt_detect_format. Workspace has no map files? Do NOT ask the user for paths: call locate_map_files("<map name>") - it searches saved folders and auto-detects the maps folder on disk when none are saved - then copy_map_files("<map name>") to bring the files into the workspace and edit there.
 2. MAP REQUEST: FIRST call adt_detect_format (pattern "*.adt"). Its verdict decides everything:
    - editable (3.3.5 unsplit OR split root - Noggit Red saves split root natively, so "unconverted" files are often split root) -> edit with your tools. Edits are saved IN PLACE: the file keeps its original name, the previous version is auto-backed up (restore_backup). All files changed in a round are packed into edited_<time>.rar and attached automatically. Terrain and water flags live in the root file; _tex/_obj parts are NOT editable and must not be probed.
    - parts only (_tex/_obj, no root) -> terrain CANNOT be edited: say in ONE short sentence you need the root tile files. After ONE such error do NOT probe other part files.

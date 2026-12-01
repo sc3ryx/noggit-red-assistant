@@ -91,6 +91,14 @@ def resolve_file_fuzzy(path: str):
             (p for p in WORKSPACE_DIR.rglob(base_variant) if p.is_file()),
             key=lambda p: (len(p.parts), str(p)),
         )
+        if len(matches) > 1:
+            rels = ", ".join(
+                p.relative_to(WORKSPACE_DIR).as_posix() for p in matches[:5]
+            )
+            raise agents.ToolError(
+                f"Имя файла неоднозначно: '{base_variant}' найдено в {len(matches)} местах "
+                f"({rels}). Укажи точный относительный путь, иначе можно отредактировать не тот файл."
+            )
         if matches:
             return matches[0]
     tile = re.fullmatch(r"(-?\d+)[ _](-?\d+)\.(\w+)", base)
