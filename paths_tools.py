@@ -223,13 +223,9 @@ def _resolve_destination(destination: str, map_name: str) -> Path:
     if destination:
         dest = Path(destination)
     else:
-        delivery = load_paths()["upconverter_output"]
-        if not delivery:
-            raise agents.ToolError(
-                "Не указана папка выгрузки готовых файлов. Попроси пользователя назначить её "
-                "через set_paths (upconverter_output), либо передай destination явно."
-            )
-        dest = Path(delivery) / map_name
+        import workspace_tools
+
+        dest = workspace_tools.UNPACKED_DIR / map_name
     dest.mkdir(parents=True, exist_ok=True)
     return dest
 
@@ -358,9 +354,11 @@ async def locate_map_files(map_name: str) -> dict[str, object]:
 
 @agents.tool(model_access="direct")
 async def copy_map_files(map_name: str, destination: str = "", kinds: str = "root,wdt,wdl") -> dict[str, object]:
-    """Copy a map's source files (from the saved read-only locations) into a delivery folder -
-    default destination is <upconverter_output>/<map> (created as needed); the assistant never
-    writes into client_wotlk or the Noggit Red folder. kinds: comma list from
+    """Copy a map's source files (from the saved read-only locations) into the workspace at
+    unpacked/<map> by default, so the editing tools (adt_detect_format, adt_info, terrain edits)
+    can work with them right away - this is the standard step after locate_map_files. Pass an
+    explicit destination to copy elsewhere (e.g. the delivery folder for conversion). The
+    assistant never writes into client_wotlk or the Noggit Red folder. kinds: comma list from
     root,tex,obj,lod,wdt,wdl (default root,wdt,wdl). Existing files at the destination are
     overwritten with the source copy. Returns copied file names and the destination path."""
     map_name = _clean(map_name)

@@ -792,7 +792,7 @@ async def adt_shape_terrain(
             value = round(value / step) * step
         return value
 
-    def transform(value: float, pos_x: float, pos_y: float) -> float:
+    def transform(value: float, pos_x: float, pos_y: float, pos_z: float) -> float:
         dist = math.dist((pos_x, pos_y), (center_x, center_y))
         if dist >= radius:
             return value
@@ -1180,13 +1180,13 @@ def _edit_mcnk_heights(
         raise agents.ToolError(
             f"MCVT subchunk is too small ({cvt_size} bytes, expected {145 * 4}) - file is corrupt"
         )
-    pos_x, pos_y, _pos_z = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+    pos_x, pos_y, pos_z = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
     changed = 0
     for i in range(145):
         value_off = cvt_off + 8 + i * 4
         (value,) = struct.unpack_from("<f", data, value_off)
         off_a, off_b = _MCVT_OFFSETS[i]
-        new_value = transform(value, pos_x + off_a, pos_y + off_b)
+        new_value = transform(value, pos_x + off_a, pos_y + off_b, pos_z)
         if new_value != value:
             struct.pack_into("<f", data, value_off, new_value)
             changed += 1
@@ -1222,11 +1222,11 @@ async def adt_adjust_terrain(
         raise agents.ToolError("modes 'dome'/'bowl' need center_x, center_y and a radius > 0")
     _validate_chunk_scope(chunk_ix, chunk_iy)
 
-    def transform(value: float, pos_x: float, pos_y: float) -> float:
+    def transform(value: float, pos_x: float, pos_y: float, pos_z: float) -> float:
         if mode == "shift":
             return value + amount
         if mode == "flatten_to":
-            return amount
+            return amount - pos_z
         if mode in ("dome", "bowl"):
             if center_x is None or center_y is None or radius is None or radius <= 0:
                 raise agents.ToolError("modes 'dome'/'bowl' need center_x, center_y and radius")
@@ -1454,7 +1454,9 @@ async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
     if not found:
         raise agents.ToolError(
             f"No .adt files in the workspace matching '{pattern}'. "
-            "Attach the map archive first (list_workspace_files shows what is there)."
+            "If the map exists on disk: locate_map_files('<map>') then copy_map_files('<map>') "
+            "brings the tiles into the workspace (unpacked/<map>). Otherwise ask the user to "
+            "attach the map archive."
         )
     total = len(found)
     files_all = [_classify_adt(p) for p in found]

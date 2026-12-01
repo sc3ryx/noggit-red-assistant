@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 import paths_tools
+import workspace_tools
 
 
 def run(coro):
@@ -55,24 +56,48 @@ class PathsToolsTest(unittest.TestCase):
         with self.assertRaises(paths_tools.agents.ToolError):
             run(paths_tools.locate_map_files("northrend"))
 
-    def test_copy_map_files_to_delivery(self):
-        out = Path(self._tmp.name) / "delivery"
-        out.mkdir()
-        run(paths_tools.set_paths(client_wotlk=str(self.client), noggit_red=str(self.noggit), upconverter_output=str(out)))
-        result = run(paths_tools.copy_map_files("northrend"))
-        self.assertEqual(result["destination"], str(out / "northrend"))
+    def test_copy_map_files_defaults_to_workspace(self):
+        ws = Path(self._tmp.name) / "workspace"
+        unpacked = ws / "unpacked"
+        unpacked.mkdir(parents=True)
+        run(paths_tools.set_paths(client_wotlk=str(self.client), noggit_red=str(self.noggit)))
+        with mock.patch.object(workspace_tools, "UNPACKED_DIR", unpacked), mock.patch.object(
+            workspace_tools, "WORKSPACE_DIR", ws
+        ):
+            result = run(paths_tools.copy_map_files("northrend"))
+        self.assertEqual(result["destination"], str(unpacked / "northrend"))
         self.assertEqual(result["copied_count"], 4)
         self.assertEqual(result["already_in_place"], 0)
         self.assertIn("northrend_16_12.adt", result["copied"])
         self.assertIn("northrend_16_13.adt", result["copied"])
         self.assertIn("northrend.wdt", result["copied"])
         self.assertNotIn("northrend_16_12_tex.adt", result["copied"])
-        self.assertFalse((self.client / "World" / "Maps" / "northrend" / "northrend_16_13.adt").exists())
+        self.assertTrue((unpacked / "northrend" / "northrend_16_12.adt").is_file())
+        self.assertTrue((unpacked / "northrend" / "northrend.wdt").is_file())
 
-    def test_copy_map_files_requires_delivery_folder(self):
+    def test_copy_map_files_never_writes_to_sources(self):
+        ws = Path(self._tmp.name) / "workspace"
+        unpacked = ws / "unpacked"
+        unpacked.mkdir(parents=True)
         run(paths_tools.set_paths(client_wotlk=str(self.client), noggit_red=str(self.noggit)))
-        with self.assertRaises(paths_tools.agents.ToolError):
+        client_files = {
+            p.name: p.read_bytes() for p in (self.client / "World" / "Maps" / "northrend").iterdir()
+        }
+        noggit_files = {
+            p.name: p.read_bytes() for p in (self.noggit / "World" / "Maps" / "northrend").iterdir()
+        }
+        with mock.patch.object(workspace_tools, "UNPACKED_DIR", unpacked), mock.patch.object(
+            workspace_tools, "WORKSPACE_DIR", ws
+        ):
             run(paths_tools.copy_map_files("northrend"))
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in (self.client / "World" / "Maps" / "northrend").iterdir()},
+            client_files,
+        )
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in (self.noggit / "World" / "Maps" / "northrend").iterdir()},
+            noggit_files,
+        )
 
     def test_copy_map_files_explicit_destination_and_kinds(self):
         run(paths_tools.set_paths(noggit_red=str(self.noggit)))

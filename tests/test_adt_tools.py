@@ -126,8 +126,10 @@ class TerrainEditTests(WorkspaceTestCase):
         run(adt_tools.adt_adjust_terrain("plain.adt", "flatten_to", -25.0))
         edited = (self.ws / "plain.adt").read_bytes()
         for off in mcnk_offsets_by_index(edited).values():
+            pos_z = struct.unpack_from("<fff", edited, off + 8 + 0x68)[2]
+            self.assertAlmostEqual(pos_z + mcvt_values(edited, off)[0], -25.0, places=3)
             for value in mcvt_values(edited, off):
-                self.assertAlmostEqual(value, -25.0, places=3)
+                self.assertAlmostEqual(value, -25.0 - pos_z, places=3)
 
     def test_chunk_scope_edits_only_selected_chunk(self):
         self.write("plain.adt", build_adt(height=10.0))

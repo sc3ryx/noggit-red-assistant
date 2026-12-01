@@ -98,11 +98,11 @@ async def adt_batch_terrain(
     if mode in ("dome", "bowl") and radius <= 0:
         raise agents.ToolError("radius must be greater than zero")
 
-    def transform(value: float, pos_x: float, pos_y: float) -> float:
+    def transform(value: float, pos_x: float, pos_y: float, pos_z: float) -> float:
         if mode == "shift":
             return value + amount
         if mode == "flatten_to":
-            return amount
+            return amount - pos_z
         dist = ((pos_x - center_x) ** 2 + (pos_y - center_y) ** 2) ** 0.5
         factor = max(0.0, 1.0 - dist / radius)
         return value + amount * factor if mode == "dome" else value - amount * factor

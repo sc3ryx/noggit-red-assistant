@@ -28,11 +28,16 @@ class ZoneStyleProfileTests(unittest.TestCase):
                     mcly_chunks={(0, 0): (0,), (1, 1): (1,)},
                 )
             )
+        empty_ws = self._tmp / "workspace"
+        empty_ws.mkdir()
         self._patch = mock.patch.object(
             style_tools, "load_paths", return_value={"client_wotlk": str(self._tmp / "maps")}
         )
         self._patch.start()
         self.addCleanup(self._patch.stop)
+        self._ws_patch = mock.patch.object(workspace_tools, "WORKSPACE_DIR", empty_ws)
+        self._ws_patch.start()
+        self.addCleanup(self._ws_patch.stop)
         self._saved = Path(style_tools.__file__).parent / "paths.json"
 
     def tearDown(self):
