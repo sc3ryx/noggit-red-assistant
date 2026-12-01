@@ -18,6 +18,7 @@ from typing import Any, Literal
 import httpx
 from mistralai import agents
 from mistralai.vibe_agents.sdk.authoring.types import Builtins
+from pydantic import ConfigDict
 from mistralai.vibe.harness.runtime.completion.config import CompletionConfigBase, read_api_key
 from mistralai.vibe.harness.runtime.completion.providers.ollama import OllamaCompletionConfig
 from mistralai.vibe.harness.runtime.completion.providers.openai import (
@@ -1029,9 +1030,26 @@ def reset_tool_loop_guard() -> None:
     _loop_guard.clear()
 
 
+def _allow_extra_args(tool: Any) -> None:
+    model = tool.__dict__.get("input_model")
+    if not (isinstance(model, type) and hasattr(model, "model_fields")):
+        return
+    if (model.model_config or {}).get("extra") == "allow":
+        return
+
+    class _Permissive(model):  # type: ignore[misc, valid-type]
+        model_config = ConfigDict(extra="allow")
+
+    _Permissive.__name__ = model.__name__
+    tool.__dict__["input_model"] = _Permissive
+
+
 def _guard_tool(tool: Any) -> None:
+    _allow_extra_args(tool)
     handler = tool.__dict__["handler"]
     tool_name = tool.tool_definition.name
+    schema = getattr(tool.tool_definition, "input_schema", None) or {}
+    known_args = list(schema.get("properties", {}).keys())
     is_async = asyncio.iscoroutinefunction(handler)
 
     def _key_of(hkwargs: dict[str, Any]) -> str:
@@ -1050,6 +1068,14 @@ def _guard_tool(tool: Any) -> None:
         return f"{tool_name}:{flat}"
 
     def _check(hkwargs: dict[str, Any]) -> None:
+        call_args = hkwargs.get("args")
+        unknown = getattr(call_args, "model_extra", None) or {}
+        if unknown:
+            raise agents.ToolError(
+                f"UNKNOWN ARGUMENTS: {sorted(unknown)} are not accepted by '{tool_name}'. "
+                f"Valid arguments: {known_args or 'none'}. "
+                "Retry with corrected argument names - do not repeat this call as-is."
+            )
         key = _key_of(hkwargs)
         _loop_guard[key] = _loop_guard.get(key, 0) + 1
         if len(_loop_guard) > 256:

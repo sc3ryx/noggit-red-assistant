@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 
 from mistralai import agents
@@ -73,3 +74,34 @@ class LoopGuardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnknownArgumentsTest(unittest.TestCase):
+    def setUp(self):
+        main.reset_tool_loop_guard()
+
+    def tearDown(self):
+        main.reset_tool_loop_guard()
+
+    def test_real_tool_rejects_unknown_argument(self):
+        tool = next(
+            t for t in (*main._ALL_TOOLS, *main._GROQ_TOOLS)
+            if t.tool_definition.name == "adt_detect_format"
+        )
+        self.assertEqual(tool.__dict__["input_model"].model_config.get("extra"), "allow")
+        with self.assertRaises(agents.ToolError) as ctx:
+            asyncio.run(tool.invoke(path="some/file.adt"))
+        self.assertIn("UNKNOWN ARGUMENTS", str(ctx.exception))
+        self.assertIn("pattern", str(ctx.exception))
+
+    def test_unknown_call_does_not_count_toward_loop_guard(self):
+        tool = next(
+            t for t in (*main._ALL_TOOLS, *main._GROQ_TOOLS)
+            if t.tool_definition.name == "adt_detect_format"
+        )
+        main.reset_tool_loop_guard()
+        for _ in range(3):
+            with self.assertRaises(agents.ToolError):
+                asyncio.run(tool.invoke(path="some/file.adt"))
+        key = [k for k in main._loop_guard if k.startswith("adt_detect_format")]
+        self.assertEqual(key, [])
