@@ -241,3 +241,30 @@ class SelfCheckNoteTest(unittest.TestCase):
 
     def test_non_action_without_changes_is_silent(self):
         self.assertEqual(app._self_check_note([], 0, [], False), "")
+
+
+class ToolTimingTest(unittest.TestCase):
+    def test_finish_matches_pending_by_name(self):
+        pending = [("show_paths", 100.0), ("adt_check", 102.0)]
+        spent = app._tool_timing_finish(pending, {}, "adt_check", 104.5)
+        self.assertAlmostEqual(spent, 2.5)
+        self.assertEqual(pending, [("show_paths", 100.0)])
+
+    def test_finish_accumulates_per_name(self):
+        pending: list = []
+        app._tool_timing_start(pending, "adt_check", 10.0)
+        app._tool_timing_start(pending, "adt_check", 20.0)
+        by_name: dict = {}
+        self.assertAlmostEqual(app._tool_timing_finish(pending, by_name, "adt_check", 13.0), 3.0)
+        self.assertAlmostEqual(app._tool_timing_finish(pending, by_name, "adt_check", 21.5), 1.5)
+        self.assertAlmostEqual(by_name["adt_check"], 4.5)
+        self.assertEqual(pending, [])
+
+    def test_finish_without_start_returns_none(self):
+        self.assertIsNone(app._tool_timing_finish([], {}, "show_paths", 5.0))
+
+    def test_finish_falls_back_to_first_pending(self):
+        pending = [("mystery", 1.0)]
+        spent = app._tool_timing_finish(pending, {}, "adt_check", 2.0)
+        self.assertAlmostEqual(spent, 1.0)
+        self.assertEqual(pending, [])

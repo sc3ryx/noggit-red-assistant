@@ -3188,6 +3188,27 @@ THOUGHTFUL_SUFFIX = (
 )
 
 
+def _tool_timing_start(pending: list[tuple[str, float]], name: str, now: float) -> None:
+    pending.append((name, now))
+
+
+def _tool_timing_finish(
+    pending: list[tuple[str, float]],
+    by_name: dict[str, float],
+    name: str,
+    now: float,
+) -> float | None:
+    match_idx = next((i for i, (n, _) in enumerate(pending) if n == name), None)
+    if match_idx is None:
+        if not pending:
+            return None
+        match_idx = 0
+    _, started = pending.pop(match_idx)
+    spent = now - started
+    by_name[name] = by_name.get(name, 0.0) + spent
+    return spent
+
+
 def _self_check_note(
     changed: list[str],
     tool_error_count: int,
@@ -3343,6 +3364,9 @@ async def chat(request: Request) -> StreamingResponse:
                 tool_call_count = [0]
                 tool_error_count = [0]
                 tool_error_names: list[str] = []
+                tool_pending: list[tuple[str, float]] = []
+                tool_seconds_total = [0.0]
+                tool_seconds_by_name: dict[str, float] = {}
                 partial_text = [""]
                 stalled = [None]
                 stage_names: list[str] = []
@@ -3366,6 +3390,7 @@ async def chat(request: Request) -> StreamingResponse:
                             queue.put_nowait({"stage": "🤔 Думаю над ответом…"})
                         elif entry.__class__.__name__ == "ToolCallEntry":
                             tool_call_count[0] += 1
+                            _tool_timing_start(tool_pending, entry.name.split(".")[-1], time.monotonic())
                             stage = _stage_for_tool(entry.name)
                             stage_names.append(stage)
                             try:
@@ -3383,6 +3408,12 @@ async def chat(request: Request) -> StreamingResponse:
                         entry = event.entry
                         if entry.__class__.__name__ == "ToolResultEntry":
                             tool_name = (entry.name or "инструмент").split(".")[-1]
+                            spent = _tool_timing_finish(
+                                tool_pending, tool_seconds_by_name, tool_name, time.monotonic()
+                            )
+                            if spent is not None:
+                                tool_seconds_total[0] += spent
+                            spent_txt = f" за {spent:.1f} с" if spent is not None else ""
                             outcome = (
                                 "ошибка, пробую по-другому"
                                 if entry.is_error
@@ -3403,14 +3434,14 @@ async def chat(request: Request) -> StreamingResponse:
                                     tool_error_count[0] += 1
                                     if len(tool_error_names) < 8:
                                         tool_error_names.append(tool_name)
-                                    _diag("TOOL_ERROR", f"{tool_name}: {err_text[:4000]}")
+                                    _diag("TOOL_ERROR", f"{tool_name}: {err_text[:4000]}{spent_txt}")
                             else:
                                 try:
                                     total = sum(
                                         len(str(getattr(block, "text", "") or ""))
                                         for block in entry.content or ()
                                     )
-                                    _diag("TOOL_RESULT", f"{tool_name}: {total} символов")
+                                    _diag("TOOL_RESULT", f"{tool_name}: {total} символов{spent_txt}")
                                 except Exception:
                                     pass
                             queue.put_nowait({
@@ -3703,7 +3734,14 @@ async def chat(request: Request) -> StreamingResponse:
                             f"ответ {len(reply_text)} символов за {time.monotonic() - started_at:.0f} с, "
                             f"шагов={turn_counter[0]}, вызовов_инструментов={tool_call_count[0]}, "
                             f"ошибок_инструментов={tool_error_count[0]}"
-                            + (f" ({', '.join(tool_error_names)})" if tool_error_names else ""),
+                            + (f" ({', '.join(tool_error_names)})" if tool_error_names else "")
+                            + f", время_инструментов={tool_seconds_total[0]:.1f} с"
+                            + (
+                                f" (дольше всех {max(tool_seconds_by_name, key=tool_seconds_by_name.get)} "
+                                f"{max(tool_seconds_by_name.values()):.1f} с)"
+                                if tool_seconds_by_name
+                                else ""
+                            ),
                         )
                         yield json.dumps(
                             {
