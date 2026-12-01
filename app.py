@@ -38,6 +38,7 @@ from workspace_tools import WORKSPACE_DIR, auto_unpack, list_backups, list_files
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 _page_lock = asyncio.Lock()
 _agent_sessions: dict[str, object] = {}
+_ACTIVE_RUNS: set[str] = set()
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -1731,9 +1732,9 @@ async function doSend(opts) {
   send.textContent = '\u2715';
   send.title = 'Остановить';
   busy = true;
-  status.textContent = '🐵 Агент работает...';
+  status.textContent = '🐵 Агент работает... (Enter — дополнить запрос, Esc — остановить)';
   const tickTimer = setInterval(() => {
-    if (busy) status.textContent = '🐵 Агент работает... ' + Math.round((performance.now() - t0) / 1000) + ' с';
+    if (busy) status.textContent = '🐵 Агент работает... ' + Math.round((performance.now() - t0) / 1000) + ' с (Enter — дополнить)';
   }, 1000);
   const phrases = ['Анализирую запрос…', 'Изучаю файлы и историю чата…', 'Ищу решение…', 'Готовлю ответ…'];
   let phraseIx = 0;
@@ -1947,6 +1948,26 @@ send.onclick = () => {
   if (busy) { if (activeAbort) activeAbort.abort(); return; }
   doSend();
 };
+
+async function doSteer() {
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  input.style.height = 'auto';
+  input.style.height = Math.min(140, input.scrollHeight) + 'px';
+  addMsg(text, 'user');
+  try {
+    const r = await fetch('/api/chat/steer', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, message: text })
+    });
+    const d = await r.json();
+    if (!r.ok || d.error) { addMsg('⚠️ ' + (d.error || 'Не удалось передать сообщение агенту.'), 'bot'); }
+    else { addMsg('✅ Сообщение передано агенту — он учтёт его в работе. Остановка — Esc.', 'bot'); }
+  } catch (err) {
+    addMsg('⚠️ Ошибка передачи сообщения агенту — повтори его после ответа.', 'bot');
+  }
+}
 
 const tipEl = document.createElement('div');
 tipEl.id = 'tooltip';
@@ -2199,7 +2220,7 @@ async function checkHealth() {
   } catch (e) { }
 }
 input.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); }
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (busy) { doSteer(); } else { doSend(); } }
 });
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && (e.key === 'n' || e.key === 'т')) {
@@ -3229,6 +3250,7 @@ async def chat(request: Request) -> StreamingResponse:
                             queue.put_nowait({"delta": event.text})
 
                 main.reset_tool_loop_guard()
+                _ACTIVE_RUNS.add(cid)
                 task = asyncio.create_task(
                     session.run(full_message, on_event=on_event)
                 )
@@ -3545,6 +3567,7 @@ async def chat(request: Request) -> StreamingResponse:
                                     ensure_ascii=False,
                                 ) + "\n"
                 finally:
+                    _ACTIVE_RUNS.discard(cid)
                     watch.cancel()
                     if not task.done():
                         task.cancel()
@@ -3653,6 +3676,45 @@ async def preview(request: Request) -> JSONResponse:
             {"kind": "text", "content": target.read_text(encoding="utf-8", errors="replace")}
         )
     return JSONResponse({"kind": "binary"})
+
+
+async def chat_steer(request: Request) -> JSONResponse:
+    """Add a message to the agent's RUNNING turn (mid-run steering)."""
+    body = await request.json()
+    text = str(body.get("message") or "").strip()
+    cid = str(body.get("chat_id") or "").strip()
+    if not text:
+        return JSONResponse({"error": "пустое сообщение"}, status_code=400)
+    session = _agent_sessions.get(cid)
+    if session is None or cid not in _ACTIVE_RUNS:
+        return JSONResponse(
+            {"error": "агент сейчас не работает — отправь это как обычный запрос"},
+            status_code=409,
+        )
+    try:
+        turn = await session.send_message(text[:8000])
+    except Exception as exc:
+        _diag("STEER-ERROR", f"{exc.__class__.__name__}: {str(exc)[:200]}")
+        return JSONResponse(
+            {"error": "агент не принял сообщение — отправь его после ответа ещё раз"},
+            status_code=409,
+        )
+    if getattr(turn, "started", False):
+        try:
+            await session.cancel()
+        except Exception:
+            pass
+        _agent_sessions.pop(cid, None)
+        _ACTIVE_RUNS.discard(cid)
+        return JSONResponse(
+            {"error": "агент уже завершил работу — отправь сообщение ещё раз обычным способом"},
+            status_code=409,
+        )
+    chat = chat_store.load_chat(cid)
+    if chat is not None:
+        chat_store.append_and_save(chat, "user", text, [])
+    _diag("STEER", f"chat={cid} текст={text[:200]!r}")
+    return JSONResponse({"ok": True})
 
 
 async def chat_truncate(request: Request) -> JSONResponse:
@@ -4238,6 +4300,7 @@ app = Starlette(
         Route("/api/upload", upload, methods=["POST"]),
         Route("/api/chat", chat, methods=["POST"]),
         Route("/api/chat/truncate", chat_truncate, methods=["POST"]),
+        Route("/api/chat/steer", chat_steer, methods=["POST"]),
         Route("/api/export", export_files, methods=["POST"]),
         Route("/api/workspace/clear", workspace_clear, methods=["POST"]),
         Route("/api/health", health),

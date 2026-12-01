@@ -119,3 +119,83 @@ class SniffImageExtTest(unittest.TestCase):
         self.assertEqual(app._sniff_image_ext(b"RIFF" + b"0" * 4 + b"WEBP"), ".webp")
         self.assertEqual(app._sniff_image_ext(b"BM" + b"0" * 10), ".bmp")
         self.assertEqual(app._sniff_image_ext(b"PK\x03\x04" + b"0" * 8), "")
+
+
+class ChatSteerTest(unittest.TestCase):
+    def _request(self, payload):
+        import json as json_mod
+
+        request = type("R", (), {})()
+
+        async def json():
+            return payload
+
+        request.json = json
+        return request, json_mod
+
+    def _call(self, payload):
+        import asyncio
+
+        request, _ = self._request(payload)
+        return asyncio.run(app.chat_steer(request))
+
+    def test_steer_rejects_when_agent_not_running(self):
+        from unittest import mock
+
+        with mock.patch.object(app, "_agent_sessions", {}), mock.patch.object(app, "_ACTIVE_RUNS", set()):
+            response = self._call({"chat_id": "c1", "message": "hello"})
+        self.assertEqual(response.status_code, 409)
+
+    def test_steer_injects_into_running_session(self):
+        import json as json_mod
+        from unittest import mock
+
+        calls = []
+
+        class FakeTurn:
+            started = False
+
+        class FakeSession:
+            async def send_message(self, content):
+                calls.append(content)
+                return FakeTurn()
+
+        saved = {}
+
+        def fake_append(chat, role, text, atts):
+            saved["role"] = role
+            saved["text"] = text
+
+        with mock.patch.object(app, "_agent_sessions", {"c1": FakeSession()}), \
+                mock.patch.object(app, "_ACTIVE_RUNS", {"c1"}), \
+                mock.patch.object(app.chat_store, "load_chat", lambda cid: {"id": cid}), \
+                mock.patch.object(app.chat_store, "append_and_save", fake_append), \
+                mock.patch.object(app, "_diag", lambda *a, **k: None):
+            response = self._call({"chat_id": "c1", "message": "поднять рельеф"})
+        self.assertEqual(json_mod.loads(response.body), {"ok": True})
+        self.assertEqual(calls, ["поднять рельеф"])
+        self.assertEqual(saved["role"], "user")
+
+    def test_steer_cancels_when_session_started_new_turn(self):
+        import json as json_mod
+        from unittest import mock
+
+        class FakeTurn:
+            started = True
+
+        cancelled = []
+
+        class FakeSession:
+            async def send_message(self, content):
+                return FakeTurn()
+
+            async def cancel(self):
+                cancelled.append(True)
+
+        with mock.patch.object(app, "_agent_sessions", {"c1": FakeSession()}), \
+                mock.patch.object(app, "_ACTIVE_RUNS", {"c1"}), \
+                mock.patch.object(app, "_diag", lambda *a, **k: None):
+            response = self._call({"chat_id": "c1", "message": "hi"})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(cancelled, [True])
+        self.assertEqual(app._agent_sessions, {})
