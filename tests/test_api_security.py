@@ -71,14 +71,14 @@ class ExportWhitelistTest(unittest.TestCase):
 
     def test_export_into_delivery_allowed(self):
         r = make_client().post("/api/export", json={"dest": str(self.delivery), "files": ["note.txt"]})
-        self.assertEqual(r.json(), {"copied": 1})
+        self.assertEqual(r.json(), {"copied": 1, "errors": []})
         self.assertTrue((self.delivery / "note.txt").is_file())
 
     def test_export_into_delivery_subfolder_allowed(self):
         sub = self.delivery / "sub"
         sub.mkdir()
         r = make_client().post("/api/export", json={"dest": str(sub), "files": ["note.txt"]})
-        self.assertEqual(r.json(), {"copied": 1})
+        self.assertEqual(r.json(), {"copied": 1, "errors": []})
 
     def test_export_outside_delivery_blocked(self):
         outside = self._tmp / "elsewhere"

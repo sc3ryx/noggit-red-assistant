@@ -2723,6 +2723,9 @@ def _find_image_duplicate(target: Path, size: int) -> str | None:
 
 
 async def upload(request: Request) -> JSONResponse:
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > MAX_UPLOAD_BYTES + 64 * 1024:
+        return JSONResponse({"error": "file larger than 1 GB"}, status_code=413)
     form = await request.form()
     upload_obj = form.get("file")
     if upload_obj is None or not hasattr(upload_obj, "filename"):
@@ -2735,10 +2738,12 @@ async def upload(request: Request) -> JSONResponse:
         or ".." in filename
         or any(ch in invalid_chars for ch in filename)
         or filename.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL"}
-        or filename.split(".")[0].upper().startswith(("COM", "LPT"))
+        or re.match(r"^(?:COM|LPT)\d+$", filename.split(".")[0], re.IGNORECASE)
     ):
         return JSONResponse({"error": "invalid file name"}, status_code=400)
     target = WORKSPACE_DIR / filename
+    if target.is_symlink() or target.is_dir():
+        return JSONResponse({"error": "invalid file name"}, status_code=400)
     written = 0
     try:
         with open(target, "wb") as out:
@@ -3376,9 +3381,11 @@ def _harness_reject_details(exc: BaseException) -> tuple[str, str]:
     return str(code), str(msg)[:400]
 
 
-async def chat(request: Request) -> StreamingResponse:
+async def chat(request: Request) -> StreamingResponse | JSONResponse:
     body = await request.json()
     message = (body.get("message") or "").strip()
+    if len(message) > 100_000:
+        return JSONResponse({"error": "сообщение слишком длинное"}, status_code=400)
     thoughtful = bool(body.get("thoughtful"))
     requested_cid = (body.get("chat_id") or "").strip()
     regenerate = bool(body.get("regenerate"))
@@ -3932,16 +3939,17 @@ async def export_files(request: Request) -> JSONResponse:
     if not isinstance(names, list) or not names:
         return JSONResponse({"error": "no files selected"}, status_code=400)
     copied = 0
+    errors: list[str] = []
     for name in names[:200]:
         try:
             src_file = resolve_in_workspace(str(name))
             if not src_file.is_file():
                 continue
-            shutil.copy2(src_file, Path(dest) / src_file.name)
+            shutil.copy2(src_file, dest_path / src_file.name)
             copied += 1
-        except Exception:
-            continue
-    return JSONResponse({"copied": copied})
+        except Exception as exc:
+            errors.append(f"{name}: {exc}")
+    return JSONResponse({"copied": copied, "errors": errors})
 
 
 async def workspace_clear(request: Request) -> JSONResponse:
@@ -4157,6 +4165,8 @@ async def download(request: Request) -> FileResponse | JSONResponse:
     try:
         target = resolve_in_workspace(name)
     except Exception:
+        return JSONResponse({"error": "invalid path"}, status_code=400)
+    if target.is_symlink() or not target.resolve().is_relative_to(WORKSPACE_DIR.resolve()):
         return JSONResponse({"error": "invalid path"}, status_code=400)
     if not target.is_file():
         return JSONResponse({"error": "file not found"}, status_code=404)
@@ -4666,7 +4676,12 @@ async def lifespan(_app):
     yield
 
 
+async def _invalid_json(request: Request, _exc: Exception) -> JSONResponse:
+    return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+
+
 app = Starlette(
+    exception_handlers={json.JSONDecodeError: _invalid_json},
     middleware=[Middleware(LocalGuardMiddleware)],
     routes=[
         Route("/", index),

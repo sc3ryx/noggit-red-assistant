@@ -66,6 +66,124 @@ class UploadNameValidationTest(unittest.TestCase):
         self.assertEqual(r.json()["saved"], "note.txt")
         self.assertTrue((self.ws / "note.txt").is_file())
 
+    def test_upload_into_existing_folder_rejected(self):
+        (self.ws / "folder").mkdir()
+        r = self.client.post(
+            "/api/upload",
+            files={"file": ("folder", b"x")},
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(r.status_code, 400)
+
+    def test_upload_over_symlink_rejected(self):
+        real = self.ws / "real.txt"
+        real.write_bytes(b"real")
+        try:
+            (self.ws / "link.txt").symlink_to(real)
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        r = self.client.post(
+            "/api/upload",
+            files={"file": ("link.txt", b"x")},
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(real.read_bytes(), b"real")
+
+    def test_comfort_name_allowed(self):
+        r = self.client.post(
+            "/api/upload",
+            files={"file": ("COMfort.txt", b"x")},
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(r.status_code, 200)
+
+    def test_com_device_name_rejected(self):
+        r = self.client.post(
+            "/api/upload",
+            files={"file": ("COM1.txt", b"x")},
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(r.status_code, 400)
+
+    def test_oversize_content_length_rejected(self):
+        r = self.client.post(
+            "/api/upload",
+            files={"file": ("note.txt", b"x")},
+            headers={
+                "Sec-Fetch-Site": "same-origin",
+                "content-length": str(app.MAX_UPLOAD_BYTES + 128 * 1024),
+            },
+        )
+        self.assertEqual(r.status_code, 413)
+
+
+class DownloadValidationTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = Path(__import__("tempfile").mkdtemp(prefix="noggit_download_tests_"))
+        self.ws = self._tmp / "workspace"
+        self.ws.mkdir()
+        patches = [
+            mock.patch.object(app, "WORKSPACE_DIR", self.ws),
+            mock.patch.object(workspace_tools, "WORKSPACE_DIR", self.ws),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(lambda: shutil.rmtree(self._tmp, ignore_errors=True))
+        self.client = make_client()
+
+    def test_symlink_download_rejected(self):
+        secret = self._tmp / "secret.txt"
+        secret.write_bytes(b"secret")
+        try:
+            (self.ws / "link.txt").symlink_to(secret)
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        r = self.client.get(
+            "/api/download/link.txt",
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(r.status_code, 400)
+
+    def test_directory_download_not_found(self):
+        (self.ws / "folder").mkdir()
+        r = self.client.get(
+            "/api/download/folder",
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(r.status_code, 404)
+
+    def test_regular_file_download_ok(self):
+        (self.ws / "note.txt").write_bytes(b"hello")
+        r = self.client.get(
+            "/api/download/note.txt",
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.content, b"hello")
+
+
+class ChatInputValidationTest(unittest.TestCase):
+    def setUp(self):
+        self.client = make_client()
+
+    def test_invalid_json_body_returns_400(self):
+        r = self.client.post(
+            "/api/chat",
+            content=b"{not json",
+            headers={"Sec-Fetch-Site": "same-origin", "Content-Type": "application/json"},
+        )
+        self.assertEqual(r.status_code, 400)
+
+    def test_oversize_message_returns_400(self):
+        r = self.client.post(
+            "/api/chat",
+            json={"message": "x" * 100_001},
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(r.status_code, 400)
+
 
 class PreviewSevenZipTest(unittest.TestCase):
     def setUp(self):
