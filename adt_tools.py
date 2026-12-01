@@ -297,6 +297,51 @@ async def adt_water_report(path: str) -> dict[str, object]:
     }
 
 
+_WATER_TYPE_MASK = 0x4 | 0x8 | 0x10 | 0x20
+
+
+@agents.tool(model_access="direct")
+async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
+    """Fix MCNK water flag / MCLQ data mismatches in a WotLK 3.3.5 ADT - the usual cause of
+    water visible in Noggit but missing in the client (and vice versa).
+    If a chunk has MCLQ data but no water flag, sets the River flag (0x4).
+    If a chunk claims water but has no MCLQ data, clears its water-type bits (River/Ocean/Magma/Slime).
+    Does not touch MH2O, ofsMCLQ or sizeLiquid. Saves to a NEW <name>_edited.adt (never overwrites the original).
+    Run adt_water_report first; verify with adt_check afterwards."""
+    target = _resolve(path)
+    data = bytearray(_load_adt(target))
+
+    flag_added = 0
+    flag_cleared = 0
+    touched_chunks: list[list[int]] = []
+    for mcnk_off in _mcnks(data):
+        flags = struct.unpack_from("<I", data, mcnk_off + 8)[0]
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        mclq_off, _mclq_size = _find_subchunk(data, mcnk_off, "MCLQ")
+        claimed = bool(flags & _WATER_TYPE_MASK)
+        if mclq_off is not None and not claimed:
+            struct.pack_into("<I", data, mcnk_off + 8, flags | 0x4)
+            flag_added += 1
+            touched_chunks.append([index_x, index_y])
+        elif mclq_off is None and claimed:
+            struct.pack_into("<I", data, mcnk_off + 8, flags & ~_WATER_TYPE_MASK)
+            flag_cleared += 1
+            touched_chunks.append([index_x, index_y])
+
+    if flag_added == 0 and flag_cleared == 0:
+        raise agents.ToolError(
+            "nothing to fix: no flag/data mismatches found (run adt_water_report for details)"
+        )
+    result = _edited_path(target, out)
+    result.write_bytes(bytes(data))
+    return (
+        f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
+        f"(water flag set on {flag_added} chunks, cleared on {flag_cleared}; "
+        f"chunks: {touched_chunks[:64]}). "
+        "The original file was not modified. Verify with adt_check and test in the client."
+    )
+
+
 def _edit_mcnk_heights(
     data: bytearray,
     mcnk_off: int,

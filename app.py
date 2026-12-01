@@ -183,10 +183,11 @@ PAGE = r"""<!DOCTYPE html>
   }
   .err-head svg { flex: none; }
   .err-body { color: var(--text); font-size: 14.5px; line-height: 1.55; }
-  .atts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .atts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; max-width: 100%; }
   .att {
     font-size: 12.5px;
     display: inline-flex; align-items: center; gap: 6px;
+    max-width: 100%;
     background: var(--bg-panel-2);
     border: 2px solid rgba(224, 82, 77, .55);
     animation: redPulse 2.8s ease-in-out infinite;
@@ -199,8 +200,9 @@ PAGE = r"""<!DOCTYPE html>
   }
   .att::before { content: "↓"; color: var(--accent-soft); font-weight: 700; }
   .att:hover { border-color: var(--accent); background: var(--bg-hover); transform: translateY(-1px); }
-  .att .sz { color: var(--accent-soft); font-size: 11.5px; }
-  .att .ico { font-size: 14px; line-height: 1; display: inline-flex; }
+  .att .sz { color: var(--accent-soft); font-size: 11.5px; flex: none; }
+  .att .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .att .ico { font-size: 14px; line-height: 1; display: inline-flex; flex: none; }
   .ico-svg { flex: none; display: inline-block; vertical-align: -3.5px; }
   .chip .ico-svg { vertical-align: -3.5px; }
   .chip-x {
@@ -324,6 +326,8 @@ PAGE = r"""<!DOCTYPE html>
     cursor: pointer; transition: border-color .2s ease, background .2s ease;
   }
   #backend-btn:hover { border-color: rgba(224, 82, 77, .75); }
+  #backend-btn svg { flex: none; color: var(--text-dim); transition: transform .2s ease; }
+  #backendbox.open #backend-btn svg { transform: rotate(180deg); }
   #backend-cur { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #backend-menu {
     position: absolute; top: calc(100% + 6px); left: 0; right: 0;
@@ -947,6 +951,7 @@ PAGE = r"""<!DOCTYPE html>
     <div id="backendbox">
       <button id="backend-btn" title="Где работает агент: локально (Ollama) или онлайн (Groq)">
         <span id="backend-cur">🖥 Ollama</span>
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
       <div id="backend-menu" hidden>
         <button id="be-ollama" class="be-opt" data-be="ollama">🖥 Ollama (локально)<span class="m-sub">бесплатно, работает офлайн</span></button>
@@ -1280,6 +1285,7 @@ function addAttachments(div, names) {
     else { ico.textContent = iconFor(n); }
     a.appendChild(ico);
     const label = document.createElement('span');
+    label.className = 'name';
     label.textContent = n;
     a.appendChild(label);
     if (fileSizes[n] !== undefined) {
@@ -1954,15 +1960,22 @@ function backendLabel(b) { return b === 'groq' ? '\ud83d\ude80 Groq' : (b === 'g
 function setBackendLabel(b) {
   currentBackend = b;
   localStorage.setItem('noggit_backend', b);
-  backendCur.textContent = backendLabel(b) + ' \u25be';
+  backendCur.textContent = backendLabel(b);
   document.getElementById('be-ollama').classList.toggle('sel', b === 'ollama');
   document.getElementById('be-groq').classList.toggle('sel', b === 'groq');
   document.getElementById('be-gemini').classList.toggle('sel', b === 'gemini');
   document.getElementById('be-cf').classList.toggle('sel', b === 'cf');
 }
-backendBtn.onclick = (e) => { e.stopPropagation(); backendMenu.hidden = !backendMenu.hidden; };
+backendBtn.onclick = (e) => {
+  e.stopPropagation();
+  backendMenu.hidden = !backendMenu.hidden;
+  backendBox.classList.toggle('open', !backendMenu.hidden);
+};
 document.addEventListener('click', (e) => {
-  if (!backendMenu.hidden && !backendBox.contains(e.target)) backendMenu.hidden = true;
+  if (!backendMenu.hidden && !backendBox.contains(e.target)) {
+    backendMenu.hidden = true;
+    backendBox.classList.remove('open');
+  }
 });
 groqKeyInput.addEventListener('click', e => e.stopPropagation());
 groqKeyInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); switchBackend('groq'); } });
@@ -1985,6 +1998,7 @@ async function switchBackend(b) {
     if (d.backend) {
       setBackendLabel(d.backend);
       backendMenu.hidden = true;
+      backendBox.classList.remove('open');
       if (key) { if (b === 'groq') groqKeyInput.value = ''; else if (b === 'gemini') geminiKeyInput.value = ''; else if (b === 'cf') cfKeyInput.value = ''; }
       await checkHealth();
     } else {
@@ -2952,6 +2966,7 @@ async def chat(request: Request) -> StreamingResponse:
                             partial_text[0] += event.text
                             queue.put_nowait({"delta": event.text})
 
+                main.reset_tool_loop_guard()
                 task = asyncio.create_task(
                     session.run(full_message, on_event=on_event)
                 )
