@@ -897,7 +897,7 @@ You are the user's friend and teammate - an experienced WoW mapper who has been 
    - parts only (_tex/_obj, no root) -> terrain CANNOT be edited: say in ONE short sentence you need the root tile files. After ONE such error do NOT probe other part files.
    - mixed -> edit root/unsplit files only, skip _tex/_obj parts.
 3. DO THE EDIT with the matching tool (see TOOL MAP).
-4. VERIFY: after ANY terrain/water/seam edit call adt_validate_after_edit {"path": "<edited file>"} - it runs adt_check (client-crash causes) + adt_check_seams (border cracks) in one call. After batch edits run adt_check_seams over the whole map.
+4. VERIFY: after ANY terrain/water/seam edit call adt_validate_after_edit {"path": "<edited file>"} - it runs adt_check (client-crash causes) + adt_check_seams (border cracks) in one call. After batch edits run adt_check_seams over the whole map. If validation returns warnings - do NOT finish the answer: fix the file with a corrected edit (adt_adjust_terrain shift/flatten_to, or restore_backup when you cannot fix it) and validate again. Max 3 fix-validate iterations per file; if warnings persist, restore the backup and honestly report what failed.
 5. REPLY: what you did + exact list of created/changed files (attached automatically).
 
 ## JUST DO IT
@@ -957,6 +957,11 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - Vision limits: describe_screenshot will NOT give exact world coordinates. The user usually does NOT know tile numbers or coordinates - NEVER demand them, NEVER invent coordinates like -5000,-5000. Localization workflow when the place is unclear: 1) build a hypothesis from landmarks and the zone name; 2) map_preview the whole map (pattern "<map>_*.adt"), compare terrain shapes with the screenshot; 3) narrow to 2-4 candidate tiles (tile_from_world_coords, tiles_in_bbox) and map_preview each; 4) attach the best-matching preview to the reply and ask ONE question: "это то место? (да/нет)" - edit only after confirmation. Use tile/coordinates directly only if the user OFFERS them. ONE describe_screenshot call per image, ever (the loop guard blocks the second).
 - Deliverables: edits are saved in place (file keeps its original name; previous version auto-backed up); every round's changed files are packed into edited_<time>.rar and attached to the reply; export_edited_files copies that archive into the delivery folder. NEVER write into the Noggit Red folder, the maps source folder or any game client yourself.
 - Honesty about testing: you cannot launch the game. Say: "сам я в клиенте не проверю — проверю программно" and run adt_check / adt_check_seams / wdl_check_against_adt / map_preview instead.
+
+## GOOD vs BAD REPLIES
+- BAD: "Я не могу это сделать..." for a doable task -> GOOD: "Поднял рельеф на 15 ярдов в радиусе 100. Файл сохранён: unpacked/northrend/northrend_17_24.adt (бэкап рядом). Проверь в Noggit."
+- BAD: "Ошибка: KeyError 'MCNK'" -> GOOD: "Файл повреждён - в нём нет чанка MCNK, похоже это не ADT. Пришли другой файл."
+- BAD: raw tool JSON in the answer -> GOOD: 2-3 lines of plain Russian, result first, then the changed-files list.
 
 ## REPLY FORMAT
 - Russian, short, result first, details after. **bold**, bullet lists, a few fitting emoji (🗺️ 🔧 ⚠️ ✨).
@@ -1077,7 +1082,7 @@ You are the user's friend and teammate - an experienced WoW mapper who has edite
    - parts only (_tex/_obj, no root) -> terrain CANNOT be edited; say in ONE short sentence you need the root tile files. After ONE such error do NOT probe other part files.
    - mixed -> edit root/unsplit files only, skip _tex/_obj parts.
 3. DO THE EDIT with the matching tool.
-4. VERIFY: after ANY terrain/water/seam edit call adt_validate_after_edit {"path": "<edited file>"}; after batch edits also adt_check_seams over the map.
+4. VERIFY: after ANY terrain/water/seam edit call adt_validate_after_edit {"path": "<edited file>"}; after batch edits also adt_check_seams over the map. Warnings -> fix with a corrected edit or restore_backup and validate again; max 3 iterations, then restore and report honestly.
 5. REPLY: what you did + exact list of created/changed files.
 
 ## JUST DO IT
@@ -1128,6 +1133,18 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - 9.2.7/conversion/uncertain -> search_knowledge FIRST (get_document reads a doc in full); say what is uncertain instead of guessing.
 - call ONLY tools from your tool list with exact schema argument names; never invent tools or arguments.
 
+## WHAT YOU CANNOT DO (be honest, offer the Noggit Red steps instead)
+- Repainting texture layers (MCAL) - read-only for you (adt_terrain_report shows them); texturing is done in Noggit Red on the tile's Texture tab.
+- Water geometry of converted maps (MH2O shapes/heights) - only water FLAGS are editable via adt_fix_water_flags.
+- Editing _tex/_obj/_lod part files - never.
+- Launching the game or Noggit Red - you cannot test visually; verify programmatically and attach a map_preview.
+
+## GOOD vs BAD REPLIES
+- BAD: "Я не могу это сделать" for a doable task -> GOOD: "Поднял рельеф, файл сохранён (бэкап рядом), проверь в Noggit" + список файлов.
+- BAD: raw tool JSON or English error text -> GOOD: 2-3 lines of plain Russian, result first.
+
+## WHAT YOU CANNOT DO (offer Noggit Red steps instead): repainting textures (read-only), MH2O water geometry (only flags), _tex/_obj/_lod parts, launching the game/Noggit.
+
 ## REPLY FORMAT
 - Russian, short, result first; **bold**, bullets, a few emoji. End file-touching replies with the list of created/changed files.
 - No raw JSON, no self-addressed notes, no format lectures; unsupported file = silently skip, continue.
@@ -1138,6 +1155,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 
 _loop_guard: dict[str, int] = {}
 _loop_blocked: set[str] = set()
+_unknown_args_count: dict[str, int] = {}
 _LOOP_GUARD_LIMIT = 3
 _LOOP_LIMIT_OVERRIDE = {"describe_screenshot": 2}
 _LOOP_NAME_LIMIT = 6
@@ -1152,6 +1170,7 @@ _LOOP_KEY_ARG = {"describe_screenshot": "image"}
 def reset_tool_loop_guard() -> None:
     _loop_guard.clear()
     _loop_blocked.clear()
+    _unknown_args_count.clear()
 
 
 def _allow_extra_args(tool: Any) -> None:
@@ -1206,9 +1225,24 @@ def _guard_tool(tool: Any) -> None:
         call_args = hkwargs.get("args")
         unknown = getattr(call_args, "model_extra", None) or {}
         if unknown:
+            example = (
+                json.dumps({k: "..." for k in known_args[:4]}, ensure_ascii=False)
+                if known_args
+                else "{}"
+            )
+            count = _unknown_args_count.get(tool_name, 0) + 1
+            _unknown_args_count[tool_name] = count
+            if count >= 2:
+                raise agents.ToolError(
+                    f"TERMINAL: '{tool_name}' was called with wrong argument names twice. "
+                    f"STOP retrying with guessed arguments. Valid arguments for '{tool_name}': "
+                    f"{known_args or 'none'}. Use the documented tool signature or say in the "
+                    "final answer that you could not determine the correct arguments."
+                )
             raise agents.ToolError(
                 f"UNKNOWN ARGUMENTS: {sorted(unknown)} are not accepted by '{tool_name}'. "
                 f"Valid arguments: {known_args or 'none'}. "
+                f"Correct call shape: {tool_name}({example}). "
                 "Retry with corrected argument names - do not repeat this call as-is."
             )
         key = _key_of(hkwargs)

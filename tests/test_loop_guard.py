@@ -22,6 +22,11 @@ class _FakeTool:
         return "ok"
 
 
+class _ArgsWithExtra:
+    def __init__(self, extra):
+        self.model_extra = extra
+
+
 class LoopGuardTest(unittest.TestCase):
     def setUp(self):
         main.reset_tool_loop_guard()
@@ -40,6 +45,29 @@ class LoopGuardTest(unittest.TestCase):
         self._call(tool, args={"path": "x"})
         with self.assertRaises(agents.ToolError):
             self._call(tool, args={"path": "x"})
+
+    def test_unknown_args_error_shows_example_then_terminal(self):
+        tool = _FakeTool("list_workspace_files")
+        main._guard_tool(tool)
+        with self.assertRaises(agents.ToolError) as ctx:
+            self._call(tool, args=_ArgsWithExtra({"bogus": 1}))
+        self.assertIn("UNKNOWN ARGUMENTS", str(ctx.exception))
+        self.assertIn("list_workspace_files(", str(ctx.exception))
+        with self.assertRaises(agents.ToolError) as ctx2:
+            self._call(tool, args=_ArgsWithExtra({"bogus": 1}))
+        self.assertIn("TERMINAL", str(ctx2.exception))
+        self.assertNotIn("UNKNOWN ARGUMENTS", str(ctx2.exception))
+
+    def test_unknown_args_counter_resets_between_requests(self):
+        tool = _FakeTool("list_workspace_files")
+        main._guard_tool(tool)
+        with self.assertRaises(agents.ToolError):
+            self._call(tool, args=_ArgsWithExtra({"bogus": 1}))
+        main.reset_tool_loop_guard()
+        main._guard_tool(tool)
+        with self.assertRaises(agents.ToolError) as ctx:
+            self._call(tool, args=_ArgsWithExtra({"bogus": 1}))
+        self.assertIn("UNKNOWN ARGUMENTS", str(ctx.exception))
 
     def test_blocked_calls_excluded_from_terminal_counts(self):
         tool = _FakeTool("list_workspace_files")

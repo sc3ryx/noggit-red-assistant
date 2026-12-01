@@ -529,3 +529,19 @@ class TerrainGenerationTests(WorkspaceTestCase):
         self.write("flat.adt", build_adt(height=50.0))
         with self.assertRaises(adt_tools.agents.ToolError):
             run(adt_tools.adt_erode("flat.adt"))
+
+    def test_erode_profile_overrides_params_and_rejects_unknown(self):
+        def heights(ix, iy):
+            values = [50.0] * 145
+            if (ix, iy) == (3, 4):
+                values[4 * 9 + 4] = 90.0
+            return values
+
+        self.write("plain.adt", build_adt(chunk_heights=heights))
+        run(adt_tools.adt_erode("plain.adt", profile="hills"))
+        heights_after = self._all_heights("plain.adt")
+        self.assertLess(max(heights_after), 88.0)
+        self.write("flat.adt", build_adt(height=50.0))
+        with self.assertRaises(adt_tools.agents.ToolError) as ctx:
+            run(adt_tools.adt_erode("flat.adt", profile="lava"))
+        self.assertIn("mountain", str(ctx.exception))

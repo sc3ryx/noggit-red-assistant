@@ -818,8 +818,9 @@ async def adt_shape_terrain(
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"(preset={preset}, height={height}, noise={noise}, terrace={terrace}; "
         f"{changed_chunks} chunks, {changed_vertices} vertices updated). "
-        "The previous version was automatically backed up. Now run adt_terrain_qa, "
-        "optionally adt_erode for weathering, then adt_check."
+        "The previous version was automatically backed up. Next steps: adt_terrain_qa {\"path\": "
+        f"\"{result.relative_to(WORKSPACE_DIR).as_posix()}\"}}, then adt_check {{\"path\": "
+        f"\"{result.relative_to(WORKSPACE_DIR).as_posix()}\"}}."
     )
 
 
@@ -849,9 +850,17 @@ def _global_height_grid(data: bytes) -> tuple[list[list[float | None]], int]:
     return grid_out, seams
 
 
+_ERODE_PROFILES = {
+    "mountain": (20, 3.0, 100),
+    "hills": (8, 1.0, 400),
+    "plains": (5, 0.6, 200),
+}
+
+
 @agents.tool(model_access="direct")
 async def adt_erode(
     path: str,
+    profile: str = "",
     passes: int = 12,
     talus: float = 1.2,
     droplets: int = 250,
@@ -862,10 +871,19 @@ async def adt_erode(
     slippage smoothens overly steep slopes) plus simple hydraulic droplets (carve small
     gullies and deposit sediment downhill), in place (auto-backed up). Also averages the
     duplicated border vertices between neighbouring chunks, which removes small height
-    seams. passes: 5..40 thermal passes. talus: min height difference (yards) that starts
-    slipping - bigger = only the steepest walls erode. droplets: 0..2000 hydraulic
-    droplets (0 = thermal only). Run adt_terrain_qa + adt_check afterwards and
-    wdl_sync_from_adt after big height changes."""
+    seams. profile: "mountain" (passes=20, talus=3.0, droplets=100 - steep rock keeps its
+    shape), "hills" (passes=8, talus=1.0, droplets=400 - gentle smoothing), "plains"
+    (passes=5, talus=0.6, droplets=200 - light touch). When profile is set it OVERRIDES
+    passes/talus/droplets. Manual tuning: passes: 5..40 thermal passes. talus: min height
+    difference (yards) that starts slipping - bigger = only the steepest walls erode.
+    droplets: 0..2000 hydraulic droplets (0 = thermal only). Run adt_terrain_qa +
+    adt_check afterwards and wdl_sync_from_adt after big height changes."""
+    if profile:
+        if profile not in _ERODE_PROFILES:
+            raise agents.ToolError(
+                f"unknown profile '{profile}'. Available: {', '.join(_ERODE_PROFILES)}"
+            )
+        passes, talus, droplets = _ERODE_PROFILES[profile]
     target = _resolve(path)
     data = bytearray(_load_adt(target))
     passes = int(passes)
@@ -976,8 +994,10 @@ async def adt_erode(
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"({changed_vertices} vertices weathered, {seams_before} border mismatches averaged). "
-        "The previous version was automatically backed up. Now run adt_terrain_qa and "
-        "adt_check; if heights changed a lot, run wdl_sync_from_adt."
+        "The previous version was automatically backed up. Next steps: adt_terrain_qa {\"path\": "
+        f"\"{result.relative_to(WORKSPACE_DIR).as_posix()}\"}}, then adt_check {{\"path\": "
+        f"\"{result.relative_to(WORKSPACE_DIR).as_posix()}\"}}; if heights changed a lot, "
+        "run wdl_sync_from_adt."
     )
 
 
@@ -1261,7 +1281,9 @@ async def adt_adjust_terrain(
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"({changed_chunks} chunks, {changed_vertices} vertices updated). "
-        "The previous version was automatically backed up (restore via restore_backup). Verify with adt_check and test in the client."
+        "The previous version was automatically backed up (restore via restore_backup). "
+        "Next steps: adt_validate_after_edit {\"path\": "
+        f"\"{result.relative_to(WORKSPACE_DIR).as_posix()}\"}}; then test in the client."
     )
 
 
