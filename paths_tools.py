@@ -406,10 +406,18 @@ async def copy_map_files(map_name: str, destination: str = "", kinds: str = "roo
     skipped = 0
     for name, source in selected.items():
         target = dest / name
-        if source.exists() and target.exists() and source.samefile(target):
+        if source.exists() and target.exists():
+            try:
+                if source.samefile(target):
+                    skipped += 1
+                    continue
+            except OSError:
+                pass
+        try:
+            shutil.copy2(source, target)
+        except shutil.SameFileError:
             skipped += 1
             continue
-        shutil.copy2(source, target)
     return {
         "destination": str(dest),
         "copied": sorted(selected),
@@ -467,8 +475,17 @@ async def export_edited_files(pattern: str = "") -> dict[str, object]:
         shutil.copy2(archive, target)
         return {"destination": str(dest), "copied": [archive.name], "copied_count": 1}
     copied: list[str] = []
+    ws_res = WORKSPACE_DIR.resolve()
     for path in sorted(WORKSPACE_DIR.rglob("*")):
         if not path.is_file() or not fnmatch(path.name.lower(), mask.lower()):
+            continue
+        if path.is_symlink():
+            path.unlink(missing_ok=True)
+            continue
+        try:
+            if ws_res not in path.resolve().parents:
+                continue
+        except OSError:
             continue
         rel = path.relative_to(WORKSPACE_DIR)
         target = dest / rel

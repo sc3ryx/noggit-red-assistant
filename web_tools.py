@@ -5,6 +5,7 @@ import html as html_mod
 import ipaddress
 import re
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -69,7 +70,15 @@ def _strip_html(raw: str) -> str:
     return raw.strip()
 
 
+_SEARCH_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_SEARCH_CACHE_TTL = 3600.0
+
+
 def _ddg_search(query: str, limit: int = 6) -> list[dict[str, str]]:
+    now = time.monotonic()
+    cached = _SEARCH_CACHE.get(query.lower())
+    if cached is not None and now - cached[0] < _SEARCH_CACHE_TTL:
+        return cached[1][:limit]
     encoded = urllib.parse.quote_plus(query)
     page = _fetch(f"https://html.duckduckgo.com/html/?q={encoded}")
     results: list[dict[str, str]] = []
@@ -95,6 +104,12 @@ def _ddg_search(query: str, limit: int = 6) -> list[dict[str, str]]:
         results.append({"title": title, "url": href, "snippet": snippet})
         if len(results) >= limit:
             break
+    _SEARCH_CACHE[query.lower()] = (now, results)
+    if len(_SEARCH_CACHE) > 64:
+        for key in [
+            k for k, (ts, _) in _SEARCH_CACHE.items() if now - ts >= _SEARCH_CACHE_TTL
+        ]:
+            _SEARCH_CACHE.pop(key, None)
     return results
 
 

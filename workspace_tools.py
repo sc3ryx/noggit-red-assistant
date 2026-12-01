@@ -294,12 +294,16 @@ async def restore_backup(name: str) -> str:
     if not backup_path.is_file():
         raise agents.ToolError(f"Бэкап '{name}' не найден.")
     rel_without_bak = rel.removesuffix(".bak")
-    match = re.match(r"^(.*)\.\d{8}-\d{6}(?:_\d+)?(\.[^.]+)$", rel_without_bak)
+    match = re.match(r"^(?:(.+)\.)?\d{8}-\d{6}(?:_\d+)?(?:\.([^.]+))?$", rel_without_bak)
     if not match:
         raise agents.ToolError(
             f"Cannot map backup '{name}' back to a workspace file."
         )
-    restored = WORKSPACE_DIR / (match.group(1) + match.group(2))
+    if match.group(1):
+        restored_name = ".".join(p for p in (match.group(1), match.group(2)) if p)
+    else:
+        restored_name = rel_without_bak
+    restored = WORKSPACE_DIR / restored_name
     restored.parent.mkdir(parents=True, exist_ok=True)
     if restored.exists():
         backup_file(restored)
@@ -367,7 +371,9 @@ _RAR_TOOL: list[tuple[str, str]] = []
 def _find_rar_tool() -> str:
     """Find an unpacker executable: unrar, WinRAR or 7-Zip (Windows paths included)."""
     if _RAR_TOOL:
-        return _RAR_TOOL[0][0]
+        if Path(_RAR_TOOL[0][0]).exists():
+            return _RAR_TOOL[0][0]
+        _RAR_TOOL.clear()
     candidates: list[str] = []
     for name in ("unrar", "rar", "7z"):
         exe = shutil.which(name)
@@ -479,6 +485,40 @@ def _open_archive(target: Path):
     raise agents.ToolError(f"Неподдерживаемый тип архива '{suffix}'. Поддерживаются .zip, .rar и .7z.")
 
 
+def _member_path_safe(name: str) -> bool:
+    if not name or name.startswith(("/", "\\")) or (len(name) > 1 and name[1] == ":"):
+        return False
+    return ".." not in re.split(r"[\\\\/]+", name)
+
+
+def _finish_bulk_extract(dest: Path, members: list) -> tuple[int, int]:
+    dest_res = dest.resolve()
+    extracted = 0
+    written_total = 0
+    for info in members:
+        path = dest / info.filename
+        if path.is_symlink():
+            path.unlink(missing_ok=True)
+            continue
+        if info.is_dir() or info.filename.endswith("/") or not path.is_file():
+            continue
+        try:
+            if dest_res not in path.resolve().parents:
+                path.unlink(missing_ok=True)
+                continue
+            written_total += path.stat().st_size
+        except OSError:
+            continue
+        extracted += 1
+    if written_total > MAX_EXTRACT_TOTAL_BYTES:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise agents.ToolError(
+            "Распаковка остановлена: извлечено больше чем 2 ГБ реальных данных — "
+            "архив повреждён или это zip-бомба. Распакуй выборочно."
+        )
+    return extracted, written_total
+
+
 def auto_unpack(target: Path, folder: str = "", pattern: str = "") -> tuple[str, int]:
     """Unpack an archive into a workspace folder, merging into any existing folder without deleting it:
     files from the archive are overwritten, all other files (e.g. user edits) are kept. pattern: optional
@@ -511,6 +551,15 @@ def auto_unpack(target: Path, folder: str = "", pattern: str = "") -> tuple[str,
                 raise agents.ToolError("Архив распаковывается больше чем в 2 ГБ — распакуй выборочно.")
         extracted = 0
         written_total = 0
+        bulk = (
+            hasattr(archive, "extract_to")
+            and not pattern.strip()
+            and all(_member_path_safe(info.filename) for info in members)
+        )
+        if bulk:
+            archive.extract_to(dest)
+            extracted, written_total = _finish_bulk_extract(dest, members)
+            return dest.relative_to(WORKSPACE_DIR).as_posix(), extracted
         for info in members:
             raw_member = dest / info.filename
             if raw_member.is_symlink():
