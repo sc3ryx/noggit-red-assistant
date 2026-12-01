@@ -35,3 +35,7 @@ cf_key.txt
 cf_key.txt.tmp
 client.txt
 upconverter_dir.txt
+
+# Knowledge base index (rebuilt automatically from knowledge/*.md)
+knowledge/_index.db
+knowledge/_index.tmp

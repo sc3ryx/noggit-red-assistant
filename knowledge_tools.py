@@ -1,49 +1,318 @@
-"""Knowledge base search tool for the Noggit Red assistant."""
+"""Knowledge base search for the Noggit Red assistant.
+
+Documents live in knowledge/*.md. Sections are indexed into an SQLite FTS5
+database (knowledge/_index.db) that rebuilds itself whenever any .md file is
+newer than the index. Document metadata (category, WoW version, source,
+credibility) comes from a built-in registry. Russian queries are expanded with
+a RU/EN synonym map (вода -> MH2O, тайл -> tile, ...), and if FTS5 is
+unavailable or matches nothing the tool falls back to keyword counting.
+"""
 
 import os
+import re
+import sqlite3
 from pathlib import Path
 
 from mistralai import agents
 
 KNOWLEDGE_DIR = Path(__file__).resolve().parent / "knowledge"
+DB_PATH = KNOWLEDGE_DIR / "_index.db"
+SCHEMA_VERSION = 1
+TEXT_CAP = 24_000
+
+DOC_META: dict[str, dict[str, str]] = {
+    "01_noggit_red_guide": {
+        "title": "Noggit Red — гайд по редактору",
+        "category": "noggit",
+        "wow_version": "3.3.5 / 9.2.7",
+        "source": "project notes",
+        "credibility": "practice-verified",
+    },
+    "02_errors_and_fixes": {
+        "title": "Ошибки и исправления",
+        "category": "errors",
+        "wow_version": "3.3.5 / 9.2.7",
+        "source": "project notes",
+        "credibility": "practice-verified",
+    },
+    "03_modern_927_and_conversion": {
+        "title": "Современный клиент 9.2.7 и конвертация",
+        "category": "conversion",
+        "wow_version": "9.2.7",
+        "source": "project notes",
+        "credibility": "practice-verified",
+    },
+    "04_adt_format": {
+        "title": "Формат ADT — чанки и структура",
+        "category": "formats",
+        "wow_version": "3.3.5 / 9.2.7",
+        "source": "project notes + wowdev.wiki",
+        "credibility": "documentation + code",
+    },
+    "05_sources": {
+        "title": "Источники знаний",
+        "category": "sources",
+        "wow_version": "any",
+        "source": "project notes",
+        "credibility": "documentation",
+    },
+    "06_tools_and_databases": {
+        "title": "Инструменты и базы данных",
+        "category": "tools",
+        "wow_version": "any",
+        "source": "project notes",
+        "credibility": "practice-verified",
+    },
+    "07_workflows": {
+        "title": "Рабочие процессы (workflows)",
+        "category": "workflows",
+        "wow_version": "3.3.5 / 9.2.7",
+        "source": "project notes",
+        "credibility": "practice-verified",
+    },
+    "08_faq_and_errors": {
+        "title": "FAQ и частые ошибки",
+        "category": "errors",
+        "wow_version": "3.3.5 / 9.2.7",
+        "source": "project notes",
+        "credibility": "practice-verified",
+    },
+}
+
+SYNONYMS: dict[str, tuple[str, ...]] = {
+    "вода": ("water", "mh2o", "mclq", "liquid"),
+    "воды": ("water", "mh2o", "mclq"),
+    "воде": ("water", "mh2o"),
+    "воду": ("water", "mh2o"),
+    "water": ("вода", "mh2o", "liquid"),
+    "mh2o": ("вода", "water"),
+    "mclq": ("вода", "water"),
+    "тайл": ("tile", "adt"),
+    "тайла": ("tile", "adt"),
+    "тайлу": ("tile", "adt"),
+    "тайлов": ("tile", "adt"),
+    "tile": ("тайл", "adt"),
+    "adt": ("тайл",),
+    "конвертация": ("conversion", "unsplit", "split"),
+    "конвертации": ("conversion", "unsplit", "split"),
+    "конвертированная": ("conversion", "unsplit"),
+    "conversion": ("конвертация",),
+    "швы": ("seams", "стыки"),
+    "швов": ("seams",),
+    "seams": ("швы", "стыки"),
+    "стыки": ("seams",),
+    "рельеф": ("terrain", "mcvt", "heights"),
+    "рельефа": ("terrain", "mcvt"),
+    "terrain": ("рельеф", "mcvt"),
+    "высоты": ("mcvt", "heights"),
+    "высот": ("mcvt", "heights"),
+    "высоту": ("mcvt", "heights"),
+    "heights": ("mcvt",),
+    "mcvt": ("heights", "высоты"),
+    "текстур": ("texture", "blp", "mcly"),
+    "текстуры": ("texture", "blp", "mcly"),
+    "текстура": ("texture", "blp"),
+    "texture": ("текстура", "blp"),
+    "объект": ("m2", "wmo", "doodad"),
+    "объекты": ("m2", "wmo", "doodad"),
+    "doodad": ("m2", "объекты"),
+    "ошибка": ("error", "fix"),
+    "ошибки": ("error", "fix"),
+    "ошибок": ("error", "fix"),
+    "error": ("ошибка", "fix"),
+    "исправить": ("fix", "error"),
+    "починить": ("fix",),
+    "fix": ("исправить",),
+    "клавиши": ("hotkey",),
+    "горячие": ("hotkey",),
+    "hotkey": ("клавиши",),
+    "декор": ("doodad", "m2"),
+}
 
 
-def _sections() -> list[tuple[str, str]]:
-    result: list[tuple[str, str]] = []
-    for path in sorted(KNOWLEDGE_DIR.glob("*.md")):
+def _doc_meta(stem: str) -> dict[str, str]:
+    if stem in DOC_META:
+        return dict(DOC_META[stem])
+    if stem.startswith("_auto_updates"):
+        return {
+            "title": "Автообновление из интернета",
+            "category": "web",
+            "wow_version": "any",
+            "source": "auto web refresh",
+            "credibility": "unverified",
+        }
+    return {
+        "title": stem,
+        "category": "general",
+        "wow_version": "any",
+        "source": "unknown",
+        "credibility": "unverified",
+    }
+
+
+def _sections(kb_dir: Path) -> list[tuple[Path, str, str]]:
+    result: list[tuple[Path, str, str]] = []
+    for path in sorted(kb_dir.glob("*.md")):
         current_title = path.stem
         current_lines: list[str] = []
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.startswith("## "):
                 if current_lines:
-                    result.append((f"{path.stem} / {current_title}", "\n".join(current_lines)))
+                    result.append((path, f"{path.stem} / {current_title}", "\n".join(current_lines)))
                 current_title = line[3:].strip()
                 current_lines = [line]
             else:
                 current_lines.append(line)
         if current_lines:
-            result.append((f"{path.stem} / {current_title}", "\n".join(current_lines)))
+            result.append((path, f"{path.stem} / {current_title}", "\n".join(current_lines)))
     return result
+
+
+def _expand_terms(query: str) -> list[str]:
+    raw = re.findall(r"\w+", query.lower())
+    terms: list[str] = []
+    for term in raw:
+        if len(term) < 3 or term in terms:
+            continue
+        terms.append(term)
+        for extra in SYNONYMS.get(term, ()):
+            if extra not in terms:
+                terms.append(extra)
+    return terms[:12]
+
+
+def _is_stale(kb_dir: Path, db_path: Path) -> bool:
+    if not db_path.exists():
+        return True
+    db_mtime = db_path.stat().st_mtime
+    for path in kb_dir.glob("*.md"):
+        if path.stat().st_mtime > db_mtime:
+            return True
+    return False
+
+
+def _build_index(kb_dir: Path, db_path: Path) -> None:
+    db_path.parent.mkdir(exist_ok=True)
+    tmp_path = db_path.with_suffix(".tmp")
+    if tmp_path.exists():
+        tmp_path.unlink()
+    conn = sqlite3.connect(tmp_path)
+    try:
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.execute(
+            "CREATE VIRTUAL TABLE kb USING fts5("
+            "doc UNINDEXED, section UNINDEXED, body, "
+            "path UNINDEXED, category UNINDEXED, wow_version UNINDEXED, "
+            "source UNINDEXED, credibility UNINDEXED)"
+        )
+        rows = []
+        for path, section, body in _sections(kb_dir):
+            meta = _doc_meta(path.stem)
+            rows.append(
+                (meta["title"], section, body, path.name, meta["category"],
+                 meta["wow_version"], meta["source"], meta["credibility"])
+            )
+        conn.executemany("INSERT INTO kb VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        conn.commit()
+    finally:
+        conn.close()
+    os.replace(tmp_path, db_path)
+
+
+def _fts_search(query: str, kb_dir: Path, db_path: Path) -> list[dict[str, object]]:
+    if _is_stale(kb_dir, db_path):
+        _build_index(kb_dir, db_path)
+    terms = _expand_terms(query)
+    if not terms:
+        return []
+    match = " OR ".join(f'"{t}"' for t in terms)
+    conn = sqlite3.connect(db_path)
+    try:
+        cursor = conn.execute(
+            "SELECT section, body, doc, category, wow_version, source, credibility "
+            "FROM kb WHERE kb MATCH ? ORDER BY rank", (match,)
+        )
+        return [
+            {
+                "section": row[0],
+                "text": row[1],
+                "doc": row[2],
+                "category": row[3],
+                "wow_version": row[4],
+                "source": row[5],
+                "credibility": row[6],
+            }
+            for row in cursor.fetchall()
+        ]
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+
+
+def _keyword_search(query: str, kb_dir: Path) -> list[dict[str, object]]:
+    terms = [t for t in re.findall(r"\w+", query.lower()) if len(t) > 2]
+    scored: list[tuple[float, Path, str, str]] = []
+    for path, section, body in _sections(kb_dir):
+        haystack = (section + "\n" + body).lower()
+        score = float(sum(haystack.count(term) for term in terms))
+        if score > 0:
+            scored.append((score, path, section, body))
+    scored.sort(key=lambda item: -item[0])
+    return [
+        {**_doc_meta(path.stem), "section": section, "text": body}
+        for _, path, section, body in scored
+    ]
+
+
+def _search(query: str, kb_dir: Path = KNOWLEDGE_DIR) -> list[dict[str, object]]:
+    results: list[dict[str, object]] = []
+    try:
+        results = _fts_search(query, kb_dir, kb_dir / "_index.db")
+    except sqlite3.Error:
+        results = []
+    if not results:
+        results = _keyword_search(query, kb_dir)
+    return results
 
 
 @agents.tool(model_access="direct")
 async def search_knowledge(query: str) -> list[dict[str, object]]:
-    """Search the built-in Noggit/WoW-modding knowledge base.
-
-    Use it for hotkeys, workflows, known bugs/errors (including 9.2.7 and modern-client
-    conversion), and format details. Returns the most relevant sections with their titles.
+    """Search the built-in Noggit/WoW-modding knowledge base (guides, hotkeys,
+    error catalog, 9.2.7/conversion, ADT format, workflows). Understands Russian
+    and English queries; Russian terms are auto-expanded (вода -> MH2O/water,
+    тайл -> tile). Returns the most relevant sections with titles and metadata
+    (doc, category, wow_version, source, credibility). Read it BEFORE guessing
+    or searching the web.
     """
-    terms = [t for t in query.lower().replace(",", " ").split() if len(t) > 2]
-    scored: list[tuple[float, str, str]] = []
-    for title, body in _sections():
-        haystack = (title + "\n" + body).lower()
-        score = float(sum(haystack.count(term) for term in terms))
-        if score > 0:
-            scored.append((score, title, body))
-    scored.sort(key=lambda item: -item[0])
+    results = _search(query)
     groq = os.environ.get("NOGGIT_BACKEND", "").strip().lower() == "groq"
     top, body_cap = (2, 1200) if groq else (6, 2600)
-    return [
-        {"section": title, "text": body[:body_cap]}
-        for _, title, body in scored[:top]
-    ]
+    capped: list[dict[str, object]] = []
+    for item in results[:top]:
+        capped.append({**item, "text": str(item["text"])[:body_cap]})
+    return capped
+
+
+@agents.tool(model_access="direct")
+async def get_document(name: str) -> dict[str, object]:
+    """Read one knowledge base document in full by its file name or title
+    (e.g. 'adt_format', 'errors_and_fixes'). Use after search_knowledge when a
+    section looks relevant but is truncated. Lists available documents in the
+    error message when nothing matches.
+    """
+    wanted = name.strip().lower().replace(" ", "_")
+    matches: list[Path] = []
+    for path in sorted(KNOWLEDGE_DIR.glob("*.md")):
+        stem = path.stem.lower()
+        if wanted and (wanted in stem or wanted in _doc_meta(path.stem)["title"].lower()):
+            matches.append(path)
+    if not matches:
+        available = ", ".join(p.stem for p in sorted(KNOWLEDGE_DIR.glob("*.md")))
+        raise agents.ToolError(
+            f"Документ '{name}' не найден в базе знаний. Доступные документы: {available}."
+        )
+    path = matches[0]
+    meta = _doc_meta(path.stem)
+    text = path.read_text(encoding="utf-8")[:TEXT_CAP]
+    return {**meta, "doc": path.stem, "text": text}

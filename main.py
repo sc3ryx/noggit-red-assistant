@@ -90,7 +90,7 @@ from adt_tools import (
 from crash_tools import analyze_crash_log
 from history_tools import search_chat_history
 from diagram_tools import annotate_screenshot, draw_diagram
-from knowledge_tools import search_knowledge
+from knowledge_tools import get_document, search_knowledge
 from client_tools import install_map_to_client
 from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_terrain
 from map_tools import adt_check_seams, adt_fix_seams, adt_validate_after_edit, map_preview
@@ -896,7 +896,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - broken distant horizon after terrain edits -> wdl_sync_from_adt
 - in-game coordinates to tiles -> tile_from_world_coords, tiles_in_bbox
 - preview -> map_preview ONLY when the user explicitly asks to see the map ("покажи превью"). NEVER automatically after edits.
-- Noggit UI, hotkeys, modding how-to -> search_knowledge FIRST (it has guides, error catalog, 9.2.7/conversion, ADT format), quote hotkeys with get_hotkey.
+- Noggit UI, hotkeys, modding how-to -> search_knowledge FIRST (it has guides, error catalog, 9.2.7/conversion, ADT format), quote hotkeys with get_hotkey; a truncated section -> get_document reads the whole document.
 - earlier chats or "как в прошлый раз" -> search_chat_history; web only if the knowledge base has no answer: web_search / search_youtube / fetch_web_page - cite the source.
 - attached screenshot -> describe_screenshot (ATTACHED FILES ONLY - you have NO access to the user's screen; never claim to see it; if asked what is on the screen, ask them to attach a screenshot). Show where to click with annotate_screenshot, schemes with draw_diagram.
 - crash log -> analyze_crash_log
@@ -934,6 +934,7 @@ _ALL_TOOLS = [
         list_archive_contents,
         extract_archive,
         search_knowledge,
+        get_document,
         search_chat_history,
         web_search,
         search_youtube,
@@ -978,6 +979,7 @@ _GROQ_TOOLS = [
     write_workspace_file,
     extract_archive,
     search_knowledge,
+    get_document,
     adt_check,
     adt_water_report,
     adt_fix_water_flags,
@@ -1058,7 +1060,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - broken distant horizon -> wdl_sync_from_adt
 - coordinates -> tile_from_world_coords
 - preview -> map_preview ONLY when the user explicitly asks.
-- 9.2.7/conversion/uncertain -> search_knowledge FIRST; say what is uncertain instead of guessing.
+- 9.2.7/conversion/uncertain -> search_knowledge FIRST (get_document reads a doc in full); say what is uncertain instead of guessing.
 - call ONLY tools from your tool list with exact schema argument names; never invent tools or arguments.
 
 ## REPLY FORMAT

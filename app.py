@@ -2581,6 +2581,7 @@ STAGE_NAMES = {
     "list_archive_contents": "Смотрю содержимое архива",
     "extract_archive": "Распаковываю архив",
     "search_knowledge": "Ищу в базе знаний",
+    "get_document": "Читаю документ из базы знаний",
     "web_search": "Ищу в интернете",
     "search_youtube": "Ищу видео на YouTube",
     "fetch_web_page": "Читаю страницу из интернета",
