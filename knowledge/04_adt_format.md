@@ -57,7 +57,8 @@ WoW coordinate system / ADT math:
 Editing rules implemented by the agent's tools:
 - All edits are performed in place on float/int fields only (sizes never change), so all
   offsets (MCIN, MHDR, header sub-chunk offsets) stay valid.
-- Output is always written to a NEW file (suffix _edited) - never overwrite the original.
+- Edits are written IN PLACE: the file keeps its original name; the previous version is
+  auto-backed up (workspace backups/, restorable via restore_backup).
 - After editing, verify with adt_check/adt_info and test in the game client before use.
 - Supported for editing: 3.3.5 unsplit tiles AND modern split root files (terrain heights,
   seams, MCNK water flags). _tex/_obj/_lod parts are never edited. MH2O water geometry

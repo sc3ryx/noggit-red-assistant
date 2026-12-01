@@ -66,3 +66,46 @@ class WorkspaceListingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkspaceClearTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        self._tmp = Path(tempfile.mkdtemp(prefix="noggit_clear_tests_"))
+        self._patch = mock.patch.object(app, "WORKSPACE_DIR", self._tmp)
+        self._patch.start()
+        self.addCleanup(self._patch.stop)
+        self.addCleanup(lambda: __import__("shutil").rmtree(self._tmp, ignore_errors=True))
+
+    def _call(self):
+        import asyncio
+
+        request = type("R", (), {})()
+
+        async def json():
+            return {}
+
+        request.json = json
+        return asyncio.run(app.workspace_clear(request))
+
+    def test_clear_removes_all_content_and_keeps_dir(self):
+        (self._tmp / "northrend.rar").write_bytes(b"rar")
+        sub = self._tmp / "unpacked" / "map"
+        sub.mkdir(parents=True)
+        (sub / "tile.adt").write_bytes(b"adt")
+        response = self._call()
+        import json as json_mod
+
+        data = json_mod.loads(response.body)
+        self.assertEqual(data["deleted"], 2)
+        self.assertTrue(self._tmp.exists())
+        self.assertEqual(list(self._tmp.iterdir()), [])
+
+    def test_clear_empty_workspace(self):
+        import json as json_mod
+
+        data = json_mod.loads(self._call().body)
+        self.assertEqual(data["deleted"], 0)

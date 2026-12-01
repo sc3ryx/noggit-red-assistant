@@ -878,6 +878,14 @@ PAGE = r"""<!DOCTYPE html>
     transition: all .18s ease;
   }
   #exportbtn:hover { background: rgba(224, 82, 77, .18); color: #fff; transform: none; box-shadow: none; }
+  #cleanbtn {
+    background: var(--bg-panel-2); color: var(--text-dim);
+    border: 2px solid rgba(224, 82, 77, .35); border-radius: 20px;
+    padding: 6px 16px; font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
+    box-shadow: none; flex: none; cursor: pointer;
+    transition: all .18s ease;
+  }
+  #cleanbtn:hover { color: var(--accent-soft); border-color: rgba(224, 82, 77, .55); transform: none; box-shadow: none; }
 
   #quick { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 8px; }
   #quick button {
@@ -1075,6 +1083,7 @@ PAGE = r"""<!DOCTYPE html>
     </div>
     <div id="exportrow">
       <button id="exportbtn" title="Скопировать файлы в папку с картой Noggit">📤 Экспорт</button>
+      <button id="cleanbtn" title="Удалить ВСЕ файлы рабочей папки">🧹 Очистить</button>
     </div>
     <div id="files"></div>
   </aside>
@@ -2204,6 +2213,17 @@ document.getElementById('export-close').onclick = () => { exportModal.hidden = t
 exportModal.onclick = e => { if (e.target === exportModal) exportModal.hidden = true; };
 let exportDir = null;
 document.getElementById('exportbtn').onclick = () => { if (busy) { showBusyWarn('⚠️ Дождись ответа агента — потом открой экспорт.'); return; } openExport(); };
+document.getElementById('cleanbtn').onclick = () => {
+  if (busy) { showBusyWarn('⚠️ Дождись ответа агента — потом очищай рабочую папку.'); return; }
+  askConfirm('Удалить ВСЕ файлы рабочей папки? Архивы, распакованные карты и результаты правок будут стёрты. Восстановить их будет нельзя (бэкапы правок в папке backups останутся).', async () => {
+    try {
+      const r = await fetch('/api/workspace/clear', { method: 'POST' });
+      const d = await r.json();
+      addMsg(d.deleted !== undefined ? '🧹 Рабочая папка очищена: удалено записей — ' + d.deleted + '.' : (d.error || 'Ошибка очистки.'), 'bot');
+    } catch (e) { addMsg('Ошибка очистки: ' + e, 'bot'); }
+    refreshFiles();
+  });
+};
 
 async function openExport() {
   const list = document.getElementById('export-list');
@@ -3535,6 +3555,25 @@ async def export_files(request: Request) -> JSONResponse:
     return JSONResponse({"copied": copied})
 
 
+async def workspace_clear(request: Request) -> JSONResponse:
+    """Delete ALL files and folders inside the workspace (irreversible)."""
+    deleted = 0
+    if WORKSPACE_DIR.exists():
+        for entry in list(WORKSPACE_DIR.iterdir()):
+            try:
+                if entry.is_dir() and not entry.is_symlink():
+                    import shutil
+
+                    shutil.rmtree(entry, ignore_errors=True)
+                    deleted += 1
+                else:
+                    entry.unlink(missing_ok=True)
+                    deleted += 1
+            except OSError:
+                continue
+    return JSONResponse({"deleted": deleted})
+
+
 async def files(request: Request) -> JSONResponse:
     return JSONResponse(list_files())
 
@@ -4162,6 +4201,7 @@ app = Starlette(
         Route("/api/chat", chat, methods=["POST"]),
         Route("/api/chat/truncate", chat_truncate, methods=["POST"]),
         Route("/api/export", export_files, methods=["POST"]),
+        Route("/api/workspace/clear", workspace_clear, methods=["POST"]),
         Route("/api/health", health),
         Route("/api/quota", quota_info),
         Route("/api/backend", backend_info),

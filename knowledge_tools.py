@@ -77,6 +77,27 @@ DOC_META: dict[str, dict[str, str]] = {
         "source": "project notes",
         "credibility": "practice-verified",
     },
+    "09_adt_chunks_reference": {
+        "title": "Справочник чанков ADT (MVER..MH2O, версии)",
+        "category": "formats",
+        "wow_version": "3.3.5 / 9.2.7",
+        "source": "wowdev.wiki ADT/v18 + real files",
+        "credibility": "documentation + code",
+    },
+    "10_wdt_wdl_reference": {
+        "title": "Справочник WDT и WDL",
+        "category": "formats",
+        "wow_version": "3.3.5 / 9.2.7",
+        "source": "wowdev.wiki WDT/WDL + real files",
+        "credibility": "documentation + code",
+    },
+    "11_errors_catalog": {
+        "title": "Каталог ошибок: симптомы и решения",
+        "category": "errors",
+        "wow_version": "3.3.5 / 9.2.7",
+        "source": "wowdev.wiki + project notes + issues",
+        "credibility": "mixed (per record)",
+    },
 }
 
 SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -232,6 +253,13 @@ def _fts_search(query: str, kb_dir: Path, db_path: Path) -> list[dict[str, objec
             "SELECT section, body, doc, category, wow_version, source, credibility "
             "FROM kb WHERE kb MATCH ? ORDER BY rank", (match,)
         )
+        rows = cursor.fetchall()[:40]
+        core = [t for t in re.findall(r"\w+", query.lower()) if len(t) > 2]
+        def _score(row: tuple) -> tuple:
+            title_hits = sum(1 for t in core if t in row[0].lower())
+            return (-title_hits, len(rows))
+        indexed = list(enumerate(rows))
+        indexed.sort(key=lambda pair: (_score(pair[1]), pair[0]))
         return [
             {
                 "section": row[0],
@@ -242,7 +270,7 @@ def _fts_search(query: str, kb_dir: Path, db_path: Path) -> list[dict[str, objec
                 "source": row[5],
                 "credibility": row[6],
             }
-            for row in cursor.fetchall()
+            for _, row in indexed
         ]
     except sqlite3.OperationalError:
         return []

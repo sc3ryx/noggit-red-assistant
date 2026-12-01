@@ -123,3 +123,20 @@ class KnowledgeToolsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RealKbQualityTests(unittest.TestCase):
+    def test_water_symptom_hits_error_catalog(self):
+        results = _search("почему пропадает вода в клиенте 9.2.7", knowledge_tools.KNOWLEDGE_DIR)
+        self.assertTrue(results)
+        self.assertIn("errors_catalog", str(results[0]["section"]))
+
+    def test_mcvt_question_hits_chunk_reference(self):
+        results = _search("как изменить высоты MCVT", knowledge_tools.KNOWLEDGE_DIR)
+        self.assertTrue(results)
+        self.assertIn("MCVT", str(results[0]["section"]))
+
+    def test_wdt_reference_indexed(self):
+        results = _search("WDT MAOF тайлы не открываются", knowledge_tools.KNOWLEDGE_DIR)
+        self.assertTrue(results)
+        self.assertTrue(any("wdt" in str(r["section"]).lower() for r in results))
