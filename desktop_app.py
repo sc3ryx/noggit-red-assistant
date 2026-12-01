@@ -67,7 +67,10 @@ def main() -> int:
                 pass
         return 0
     webview.settings["ALLOW_DOWNLOADS"] = True
-    webview.create_window("Noggit AI Studio", URL, width=1440, height=920, min_size=(980, 640))
+    webview.create_window(
+        "Noggit AI Studio", URL, width=1440, height=920, min_size=(980, 640),
+        text_select=True,
+    )
     webview.start(icon=_window_icon())
     return 0
 

@@ -2350,6 +2350,11 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && (e.key === 'n' || e.key === 'т')) {
     e.preventDefault();
     if (!busy) startEmptyChat();
+  } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyC' && !window.getSelection().isCollapsed) {
+    const sel = String(window.getSelection());
+    if (sel && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(sel).catch(() => { });
+    }
   } else if (e.key === 'Escape' && busy && activeAbort) {
     activeAbort.abort();
   }

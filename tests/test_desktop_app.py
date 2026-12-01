@@ -41,3 +41,10 @@ class PortHelpersTest(unittest.TestCase):
         self.assertTrue(desktop_app._wait_ready(8932, timeout=5.0))
         self.assertTrue(result)
         result[0].close()
+
+
+class TextSelectTest(unittest.TestCase):
+    def test_window_created_with_text_select(self):
+        import inspect
+        src = inspect.getsource(desktop_app.main)
+        self.assertIn("text_select=True", src)
