@@ -4,7 +4,6 @@ Reuses the low-level ADT internals from adt_tools. All edits write NEW files
 (<stem>_edited.adt), originals are never modified.
 """
 
-import fnmatch
 import struct
 from pathlib import Path
 
@@ -18,10 +17,11 @@ from adt_tools import (
     _find_subchunk,
     _load_adt,
     _mcnks,
+    _require_finite,
 )
-from workspace_tools import WORKSPACE_DIR, resolve_in_workspace
+from workspace_tools import WORKSPACE_DIR, match_pattern, resolve_in_workspace
 
-MAX_BATCH_FILES = 64
+_RESULT_DETAIL_CAP = 100
 
 
 def _workspace_adts(pattern: str) -> list[Path]:
@@ -30,7 +30,7 @@ def _workspace_adts(pattern: str) -> list[Path]:
     pattern = pattern.lower()
     found = [
         p for p in WORKSPACE_DIR.rglob("*")
-        if p.is_file() and p.suffix.lower() == ".adt" and fnmatch.fnmatch(p.name.lower(), pattern)
+        if p.is_file() and p.suffix.lower() == ".adt" and match_pattern(p, pattern)
     ]
     found.sort()
     if not found:
@@ -38,9 +38,34 @@ def _workspace_adts(pattern: str) -> list[Path]:
             f"No .adt files in the workspace matching '{pattern}'. "
             "Attach the map archive first."
         )
-    if len(found) > MAX_BATCH_FILES:
-        found = found[:MAX_BATCH_FILES]
     return found
+
+
+def _batch_summary(
+    found: int,
+    results: list[dict[str, object]],
+) -> dict[str, object]:
+    saved = sum(1 for r in results if "saved_as" in r)
+    skipped = sum(1 for r in results if "skipped" in r)
+    errors = sum(1 for r in results if "error" in r)
+    summary: dict[str, object] = {
+        "files_found": found,
+        "processed": len(results),
+        "files_saved": saved,
+        "files_skipped": skipped,
+        "files_with_errors": errors,
+        "complete": True,
+    }
+    if len(results) > _RESULT_DETAIL_CAP:
+        summary["complete"] = True
+        summary["results_truncated_note"] = (
+            f"showing first {_RESULT_DETAIL_CAP} of {len(results)} per-file results; "
+            "the counts above cover ALL files"
+        )
+        summary["results"] = results[:_RESULT_DETAIL_CAP]
+    else:
+        summary["results"] = results
+    return summary
 
 
 def _batch_edited_path(target: Path) -> Path:
@@ -69,10 +94,13 @@ async def adt_batch_terrain(
     mode: "shift" (amount<0 lowers), "dome", "bowl" (need center_x/center_y/radius; world coords work across tile borders),
     "flatten_to" (Z=amount). Saves *_edited.adt, originals untouched.
     """
+    _require_finite(amount=amount, center_x=center_x, center_y=center_y, radius=radius)
     if mode not in ("shift", "dome", "bowl", "flatten_to"):
         raise agents.ToolError(f"unknown mode '{mode}'; use shift, dome, bowl or flatten_to")
     if mode in ("dome", "bowl") and (center_x is None or center_y is None or radius is None):
         raise agents.ToolError("modes 'dome'/'bowl' need center_x, center_y and radius")
+    if mode in ("dome", "bowl") and radius <= 0:
+        raise agents.ToolError("radius must be greater than zero")
 
     def transform(value: float, pos_x: float, pos_y: float) -> float:
         if mode == "shift":
@@ -83,8 +111,9 @@ async def adt_batch_terrain(
         factor = max(0.0, 1.0 - dist / radius)
         return value + amount * factor if mode == "dome" else value - amount * factor
 
+    tiles = _workspace_adts(pattern)
     results: list[dict[str, object]] = []
-    for target in _workspace_adts(pattern):
+    for target in tiles:
         try:
             data = bytearray(_load_adt(target))
             changed_chunks = 0
@@ -111,8 +140,7 @@ async def adt_batch_terrain(
         except Exception as exc:
             results.append({"file": _rel(target), "error": f"unreadable: {exc}"})
 
-    saved = sum(1 for r in results if "saved_as" in r)
-    return {"processed": len(results), "files_saved": saved, "results": results}
+    return _batch_summary(len(tiles), results)
 
 
 @agents.tool(model_access="direct")
@@ -131,6 +159,10 @@ async def adt_batch_objects(
     """Move/rotate/scale ONE placement (same unique_id) across MANY ADT tiles - for objects on tile borders.
     pattern: filename wildcard. kind: "doodads" (M2) or "wmos". Find unique_id with adt_info. Saves *_edited.adt.
     """
+    _require_finite(move_x=move_x, move_y=move_y, move_z=move_z,
+                    rotate_x=rotate_x, rotate_y=rotate_y, rotate_z=rotate_z, scale=scale)
+    if scale is not None and scale <= 0:
+        raise agents.ToolError("scale must be greater than zero")
     if kind not in ("doodads", "wmos"):
         raise agents.ToolError("kind must be 'doodads' or 'wmos'")
     chunk_name = "MDDF" if kind == "doodads" else "MODF"
@@ -138,8 +170,9 @@ async def adt_batch_objects(
     delta_pos = (move_x, move_y, move_z) if (move_x or move_y or move_z) else None
     delta_rot = (rotate_x, rotate_y, rotate_z) if (rotate_x or rotate_y or rotate_z) else None
 
+    tiles = _workspace_adts(pattern)
     results: list[dict[str, object]] = []
-    for target in _workspace_adts(pattern):
+    for target in tiles:
         try:
             data = bytearray(_load_adt(target))
             found, _ = _edit_objects(data, chunk_name, entry_size, unique_id, delta_pos, delta_rot, scale)
@@ -151,8 +184,7 @@ async def adt_batch_objects(
         except Exception as exc:
             results.append({"file": _rel(target), "error": f"unreadable: {exc}"})
 
-    saved = sum(1 for r in results if "saved_as" in r)
-    return {"processed": len(results), "files_saved": saved, "results": results}
+    return _batch_summary(len(tiles), results)
 
 
 def _wdt_tile_list(wdt: Path) -> list[tuple[int, int]]:
@@ -218,7 +250,7 @@ async def adt_audit_map(map_name: str | None = None) -> dict[str, object]:
     declared = _wdt_tile_list(wdt)
     tile_reports: list[dict[str, object]] = []
     total_problems = 0
-    for target in tiles_on_disk[:MAX_BATCH_FILES]:
+    for target in tiles_on_disk:
         report: dict[str, object] = {"file": _rel(target)}
         problems: list[str] = []
         try:
@@ -269,7 +301,7 @@ async def adt_audit_map(map_name: str | None = None) -> dict[str, object]:
                 have.add((int(parts[1]), int(parts[2])))
         missing = [[r, c] for r, c in expected_tiles if (r, c) not in have]
 
-    return {
+    result: dict[str, object] = {
         "map": prefix,
         "wdt": _rel(wdt),
         "wdt_flags": mphd_flags,
@@ -278,6 +310,15 @@ async def adt_audit_map(map_name: str | None = None) -> dict[str, object]:
         "tiles_found_on_disk": len(tiles_on_disk),
         "tiles_missing_on_disk": missing[:32],
         "tiles_audited": len(tile_reports),
+        "tiles_healthy": sum(1 for r in tile_reports if not r["problems"]),
+        "tiles_with_problems": sum(1 for r in tile_reports if r["problems"]),
         "total_problems": total_problems,
-        "tiles": tile_reports,
+        "tiles": tile_reports[:_RESULT_DETAIL_CAP],
     }
+    if len(tile_reports) > _RESULT_DETAIL_CAP:
+        summary_note = (
+            f"showing first {_RESULT_DETAIL_CAP} of {len(tile_reports)} tile reports; "
+            "the counts above cover ALL tiles"
+        )
+        result["tiles_truncated_note"] = summary_note
+    return result

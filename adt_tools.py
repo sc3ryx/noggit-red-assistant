@@ -6,13 +6,18 @@ is never overwritten. Only 3.3.5 unsplit ADTs are supported (the format Noggit R
 saves); modern split ADTs (root/_tex/_obj) are rejected with a clear error.
 """
 
-import fnmatch
+import math
 import struct
 from pathlib import Path
 
 from mistralai import agents
 
-from workspace_tools import WORKSPACE_DIR, resolve_in_workspace, resolve_file_fuzzy
+from workspace_tools import (
+    WORKSPACE_DIR,
+    match_pattern,
+    resolve_file_fuzzy,
+    resolve_in_workspace,
+)
 
 TILE_SIZE = 533.33333
 
@@ -45,6 +50,17 @@ def _load_adt(path: Path) -> bytes:
         raise agents.ToolError(
             f"'{path.name}' — современный split-ADT (root/_tex/_obj); инструменты рельефа "
             "работают только с WotLK 3.3.5 unsplit-ADT (какие сохраняет Noggit Red)."
+        )
+    for name, offset, size in _chunks(data):
+        if name == "MCIN" and size != 256 * 16:
+            raise agents.ToolError(
+                f"'{path.name}' — файл повреждён или усечён: чанк MCIN содержит {size // 16} "
+                f"энтри вместо 256."
+            )
+    mcnk_count = sum(1 for _ in _mcnks(data))
+    if mcnk_count != 256:
+        raise agents.ToolError(
+            f"'{path.name}' — файл усечён или повреждён: найдено {mcnk_count} MCNK-чанков вместо 256."
         )
     return data
 
@@ -342,20 +358,50 @@ async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
     )
 
 
+_MCVT_UNIT = TILE_SIZE / 16 / 8
+_MCVT_OFFSETS: list[tuple[float, float]] = []
+for _k in range(9):
+    for _col in range(9):
+        _MCVT_OFFSETS.append((-_col * _MCVT_UNIT, -_k * _MCVT_UNIT))
+    if _k < 8:
+        for _col in range(8):
+            _MCVT_OFFSETS.append(((-_col - 0.5) * _MCVT_UNIT, (-_k - 0.5) * _MCVT_UNIT))
+
+
+def _require_finite(**named: float | None) -> None:
+    for name, value in named.items():
+        if value is not None and not math.isfinite(value):
+            raise agents.ToolError(
+                f"parameter '{name}' must be a finite number (got {value})"
+            )
+
+
+def _validate_chunk_scope(chunk_ix: int | None, chunk_iy: int | None) -> None:
+    if (chunk_ix is None) != (chunk_iy is None):
+        raise agents.ToolError("chunk_ix and chunk_iy must be passed together")
+    if chunk_ix is not None and not (0 <= chunk_ix <= 15 and 0 <= chunk_iy <= 15):
+        raise agents.ToolError("chunk_ix/chunk_iy must be within 0..15")
+
+
 def _edit_mcnk_heights(
     data: bytearray,
     mcnk_off: int,
     transform,
 ) -> int:
-    cvt_off, _ = _find_subchunk(data, mcnk_off, "MCVT")
+    cvt_off, cvt_size = _find_subchunk(data, mcnk_off, "MCVT")
     if cvt_off is None:
         return 0
+    if cvt_size < 145 * 4:
+        raise agents.ToolError(
+            f"MCVT subchunk is too small ({cvt_size} bytes, expected {145 * 4}) - file is corrupt"
+        )
     pos_x, pos_y, _pos_z = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
     changed = 0
     for i in range(145):
         value_off = cvt_off + 8 + i * 4
         (value,) = struct.unpack_from("<f", data, value_off)
-        new_value = transform(value, pos_x, pos_y)
+        off_a, off_b = _MCVT_OFFSETS[i]
+        new_value = transform(value, pos_x + off_a, pos_y + off_b)
         if new_value != value:
             struct.pack_into("<f", data, value_off, new_value)
             changed += 1
@@ -382,14 +428,14 @@ async def adt_adjust_terrain(
     target = _resolve(path)
     data = bytearray(_load_adt(target))
     mode = mode.strip().lower()
-
-    def in_scope(pos_x: float, pos_y: float) -> bool:
-        if center_x is not None and radius is not None and center_y is not None:
-            dist = ((pos_x - center_x) ** 2 + (pos_y - center_y) ** 2) ** 0.5
-            return dist <= radius
-        if chunk_ix is not None and chunk_iy is not None:
-            return True
-        return center_x is None and chunk_ix is None
+    if mode not in ("shift", "dome", "bowl", "flatten_to"):
+        raise agents.ToolError(f"unknown mode '{mode}'; use shift, dome, bowl or flatten_to")
+    _require_finite(amount=amount, center_x=center_x, center_y=center_y, radius=radius)
+    if mode in ("dome", "bowl") and (
+        center_x is None or center_y is None or radius is None or radius <= 0
+    ):
+        raise agents.ToolError("modes 'dome'/'bowl' need center_x, center_y and a radius > 0")
+    _validate_chunk_scope(chunk_ix, chunk_iy)
 
     def transform(value: float, pos_x: float, pos_y: float) -> float:
         if mode == "shift":
@@ -414,8 +460,6 @@ async def adt_adjust_terrain(
             if chunk_index_x != chunk_ix or chunk_index_y != chunk_iy:
                 continue
         pos_x, pos_y, _ = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
-        if not in_scope(pos_x, pos_y):
-            continue
         changed = _edit_mcnk_heights(data, mcnk_off, transform)
         if changed:
             changed_chunks += 1
@@ -501,6 +545,10 @@ async def adt_edit_doodads(
     """Move/rotate/scale an existing M2 doodad placement in a WotLK 3.3.5 ADT by its
     unique_id (find ids with adt_info); rotations in radians, scale 1.0 = normal.
     Saves to a NEW file, never overwrites the original."""
+    _require_finite(move_x=move_x, move_y=move_y, move_z=move_z,
+                    rotate_x=rotate_x, rotate_y=rotate_y, rotate_z=rotate_z, scale=scale)
+    if scale is not None and (scale <= 0 or not math.isfinite(scale)):
+        raise agents.ToolError("scale must be a positive finite number")
     target = _resolve(path)
     data = bytearray(_load_adt(target))
     found, _ = _edit_objects(
@@ -540,6 +588,8 @@ async def adt_edit_wmos(
     """Move/rotate an existing WMO placement in a WotLK 3.3.5 ADT by its unique_id
     (find ids with adt_info); rotations in radians. Saves to a NEW file, never
     overwrites the original."""
+    _require_finite(move_x=move_x, move_y=move_y, move_z=move_z,
+                    rotate_x=rotate_x, rotate_y=rotate_y, rotate_z=rotate_z)
     target = _resolve(path)
     data = bytearray(_load_adt(target))
     found, _ = _edit_objects(
@@ -562,7 +612,7 @@ async def adt_edit_wmos(
     )
 
 
-_MAX_FORMAT_FILES = 64
+_FORMAT_FILES_DETAIL_CAP = 100
 
 
 def _classify_adt(path: Path) -> dict[str, object]:
@@ -609,7 +659,7 @@ async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
     pattern = pattern.lower()
     found = [
         p for p in WORKSPACE_DIR.rglob("*")
-        if p.is_file() and p.suffix.lower() == ".adt" and fnmatch.fnmatch(p.name.lower(), pattern)
+        if p.is_file() and p.suffix.lower() == ".adt" and match_pattern(p, pattern)
     ]
     found.sort()
     if not found:
@@ -618,12 +668,11 @@ async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
             "Attach the map archive first (list_workspace_files shows what is there)."
         )
     total = len(found)
-    scanned = found[:_MAX_FORMAT_FILES]
-    files = [_classify_adt(p) for p in scanned]
+    files_all = [_classify_adt(p) for p in found]
 
     counts = {"unsplit_335": 0, "split_927": 0, "split_927_root": 0, "not_adt": 0, "unreadable": 0}
     water_tiles = 0
-    for f in files:
+    for f in files_all:
         fmt = str(f.get("format", "unreadable"))
         counts[fmt] = counts.get(fmt, 0) + 1
         if fmt in ("unsplit_335", "split_927", "split_927_root") and f.get("water"):
@@ -659,12 +708,19 @@ async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
         )
         state = "unknown"
 
-    return {
+    result = {
         "verdict": verdict,
         "state": state,
         "matched": total,
-        "scanned": len(scanned),
+        "scanned": total,
+        "complete": True,
         "counts": counts,
         "tiles_with_water": water_tiles,
-        "files": files,
+        "files": files_all[:_FORMAT_FILES_DETAIL_CAP],
     }
+    if len(files_all) > _FORMAT_FILES_DETAIL_CAP:
+        result["files_truncated_note"] = (
+            f"Listed only the first {_FORMAT_FILES_DETAIL_CAP} of {len(files_all)} files; "
+            "counts above cover ALL files."
+        )
+    return result

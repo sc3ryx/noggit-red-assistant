@@ -1,0 +1,224 @@
+import asyncio
+import math
+import struct
+
+import adt_tools
+from adt_tools import TILE_SIZE, _MCVT_OFFSETS
+
+from _base import WorkspaceTestCase
+from _synth import CHUNK_SIZE, build_adt, build_split_root, mcnk_flags, mcnk_offsets_by_index, mcvt_values
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+class AdtReadingTests(WorkspaceTestCase):
+    def test_read_valid_adt(self):
+        self.write("plain.adt", build_adt())
+        info = run(adt_tools.adt_info("plain.adt"))
+        self.assertEqual(info["chunks_mcnk"], 256)
+        self.assertEqual(info["chunks_without_height_data"], 0)
+        self.assertEqual(info["terrain_height_range"], [50.0, 50.0])
+
+    def test_check_valid_adt_clean(self):
+        self.write("plain.adt", build_adt())
+        report = run(adt_tools.adt_check("plain.adt"))
+        self.assertEqual(report["warnings"], ["no problems detected"])
+
+    def test_reject_truncated_adt(self):
+        full = build_adt()
+        self.write("broken.adt", full[: len(full) - 900])
+        with self.assertRaises(adt_tools.agents.ToolError) as ctx:
+            run(adt_tools.adt_info("broken.adt"))
+        self.assertIn("усечён", str(ctx.exception))
+
+    def test_reject_wrong_mcin_size(self):
+        data = bytearray(build_adt())
+        mcin_start = data.index(b"NICM")
+        struct.pack_into("<I", data, mcin_start + 4, 255 * 16)
+        self.write("broken.adt", bytes(data))
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_info("broken.adt"))
+
+    def test_reject_non_adt(self):
+        self.write("notes.adt", b"not a wow file at all")
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_info("notes.adt"))
+
+
+class TerrainEditTests(WorkspaceTestCase):
+    def test_shift_updates_all_vertices_and_keeps_original(self):
+        self.write("plain.adt", build_adt(height=10.0))
+        run(adt_tools.adt_adjust_terrain("plain.adt", "shift", 3.5))
+        original = (self.ws / "plain.adt").read_bytes()
+        edited = (self.ws / "plain_edited.adt").read_bytes()
+        self.assertEqual(original, build_adt(height=10.0))
+        for off in mcnk_offsets_by_index(edited).values():
+            for value in mcvt_values(edited, off):
+                self.assertAlmostEqual(value, 13.5, places=3)
+
+    def test_flatten_to_sets_absolute_height(self):
+        self.write("plain.adt", build_adt(height=10.0))
+        run(adt_tools.adt_adjust_terrain("plain.adt", "flatten_to", -25.0))
+        edited = (self.ws / "plain_edited.adt").read_bytes()
+        for off in mcnk_offsets_by_index(edited).values():
+            for value in mcvt_values(edited, off):
+                self.assertAlmostEqual(value, -25.0, places=3)
+
+    def test_chunk_scope_edits_only_selected_chunk(self):
+        self.write("plain.adt", build_adt(height=10.0))
+        run(adt_tools.adt_adjust_terrain("plain.adt", "shift", 5.0, chunk_ix=3, chunk_iy=7))
+        edited = (self.ws / "plain_edited.adt").read_bytes()
+        offsets = mcnk_offsets_by_index(edited)
+        self.assertTrue(all(v > 10.0 for v in mcvt_values(edited, offsets[(3, 7)])))
+        self.assertTrue(all(v == 10.0 for v in mcvt_values(edited, offsets[(3, 6)])))
+        self.assertTrue(all(v == 10.0 for v in mcvt_values(edited, offsets[(4, 7)])))
+
+    def test_chunk_scope_rejects_half_pair_and_out_of_range(self):
+        self.write("plain.adt", build_adt())
+        for kwargs in (
+            {"chunk_ix": 3},
+            {"chunk_iy": 3},
+            {"chunk_ix": 16, "chunk_iy": 0},
+            {"chunk_ix": 0, "chunk_iy": -1},
+        ):
+            with self.assertRaises(adt_tools.agents.ToolError):
+                run(adt_tools.adt_adjust_terrain("plain.adt", "shift", 1.0, **kwargs))
+
+    def test_rejects_unknown_mode_and_non_finite(self):
+        self.write("plain.adt", build_adt())
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_adjust_terrain("plain.adt", "mountain", 1.0))
+        for bad in (float("nan"), float("inf")):
+            with self.assertRaises(adt_tools.agents.ToolError):
+                run(adt_tools.adt_adjust_terrain("plain.adt", "shift", bad))
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_adjust_terrain(
+                "plain.adt", "dome", 10.0, center_x=0.0, center_y=0.0, radius=0.0
+            ))
+
+    def test_dome_peak_and_falloff(self):
+        self.write("plain.adt", build_adt(height=10.0))
+        amount, radius = 30.0, 100.0
+        run(adt_tools.adt_adjust_terrain(
+            "plain.adt", "dome", amount, center_x=0.0, center_y=0.0, radius=radius
+        ))
+        edited = (self.ws / "plain_edited.adt").read_bytes()
+        values = mcvt_values(edited, mcnk_offsets_by_index(edited)[(0, 0)])
+        self.assertAlmostEqual(values[0] - 10.0, amount, places=2)
+        for value in values:
+            self.assertGreaterEqual(value, 10.0 - 1e-6)
+            self.assertLessEqual(value, 10.0 + amount + 1e-6)
+
+    def test_dome_world_coords_falloff_per_vertex(self):
+        def positions(ix, iy):
+            return (ix * CHUNK_SIZE, iy * CHUNK_SIZE, 0.0)
+
+        self.write("plain.adt", build_adt(height=0.0, chunk_pos=positions))
+        amount, radius = 20.0, TILE_SIZE / 2
+        run(adt_tools.adt_adjust_terrain(
+            "plain.adt", "dome", amount, center_x=0.0, center_y=0.0, radius=radius
+        ))
+        edited = (self.ws / "plain_edited.adt").read_bytes()
+        for (ix, iy), off in mcnk_offsets_by_index(edited).items():
+            pos_x, pos_y, _ = struct.unpack_from("<fff", edited, off + 8 + 0x68)
+            values = mcvt_values(edited, off)
+            for i, value in enumerate(values):
+                off_a, off_b = _MCVT_OFFSETS[i]
+                dist = math.hypot(pos_x + off_a, pos_y + off_b)
+                factor = max(0.0, 1.0 - dist / radius)
+                self.assertAlmostEqual(value, amount * factor, places=2, msg=(ix, iy, i))
+
+    def test_dome_is_continuous_across_chunk_border(self):
+        def positions(ix, iy):
+            return (ix * CHUNK_SIZE, iy * CHUNK_SIZE, 0.0)
+
+        self.write("plain.adt", build_adt(height=0.0, chunk_pos=positions))
+        run(adt_tools.adt_adjust_terrain(
+            "plain.adt", "dome", 25.0,
+            center_x=7 * CHUNK_SIZE, center_y=8 * CHUNK_SIZE, radius=TILE_SIZE,
+        ))
+        edited = (self.ws / "plain_edited.adt").read_bytes()
+        offsets = mcnk_offsets_by_index(edited)
+        left = mcvt_values(edited, offsets[(7, 8)])
+        right = mcvt_values(edited, offsets[(8, 8)])
+        for k in range(9):
+            self.assertAlmostEqual(left[k * 17 + 0], right[k * 17 + 8], places=2, msg=k)
+
+    def test_bowl_lowers_center_and_keeps_far_chunks(self):
+        def positions(ix, iy):
+            return (ix * CHUNK_SIZE, iy * CHUNK_SIZE, 0.0)
+
+        self.write("plain.adt", build_adt(height=10.0, chunk_pos=positions))
+        run(adt_tools.adt_adjust_terrain(
+            "plain.adt", "bowl", 15.0, center_x=0.0, center_y=0.0, radius=200.0
+        ))
+        edited = (self.ws / "plain_edited.adt").read_bytes()
+        offsets = mcnk_offsets_by_index(edited)
+        near = mcvt_values(edited, offsets[(0, 0)])
+        self.assertAlmostEqual(near[0], 10.0 - 15.0, places=2)
+        far = mcvt_values(edited, offsets[(15, 15)])
+        self.assertTrue(all(v == 10.0 for v in far))
+
+    def test_out_of_scope_edit_raises(self):
+        self.write("plain.adt", build_adt(chunk_pos=lambda ix, iy: (ix * CHUNK_SIZE, iy * CHUNK_SIZE, 0.0)))
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_adjust_terrain(
+                "plain.adt", "dome", 10.0, center_x=1e6, center_y=1e6, radius=10.0
+            ))
+
+
+class FormatDetectionTests(WorkspaceTestCase):
+    def test_detect_unsplit_split_and_garbage(self):
+        self.write("map/plain.adt", build_adt())
+        self.write("conv/my_map_obj.adt", build_split_root(with_maid=True))
+        self.write("conv/my_root.adt", build_split_root())
+        self.write("junk/notes.adt", b"garbage")
+        result = run(adt_tools.adt_detect_format("**/*.adt"))
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["scanned"], result["matched"])
+        self.assertEqual(result["counts"]["unsplit_335"], 1)
+        self.assertEqual(result["counts"]["split_927"], 1)
+        self.assertEqual(result["counts"]["split_927_root"], 1)
+        self.assertEqual(result["counts"]["not_adt"], 1)
+        self.assertEqual(result["state"], "mixed")
+
+    def test_counts_cover_all_files_beyond_detail_cap(self):
+        total = adt_tools._FORMAT_FILES_DETAIL_CAP + 7
+        for i in range(total):
+            self.write(f"many/tile_{i:04d}.adt", build_adt())
+        result = run(adt_tools.adt_detect_format("many/*.adt"))
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["matched"], total)
+        self.assertEqual(result["scanned"], total)
+        self.assertEqual(result["counts"]["unsplit_335"], total)
+        self.assertEqual(len(result["files"]), adt_tools._FORMAT_FILES_DETAIL_CAP)
+        self.assertIn("files_truncated_note", result)
+
+
+class WaterFlagTests(WorkspaceTestCase):
+    def test_fix_water_flags_and_preserve_original(self):
+        self.write(
+            "plain.adt",
+            build_adt(
+                mclq_chunks={(3, 3): (98.0, 100.0), (5, 5): (97.0, 99.0)},
+                flag_chunks={(4, 4), (5, 5)},
+            ),
+        )
+        run(adt_tools.adt_fix_water_flags("plain.adt"))
+        original = (self.ws / "plain.adt").read_bytes()
+        edited = (self.ws / "plain_edited.adt").read_bytes()
+        self.assertNotEqual(original, edited)
+        offsets = mcnk_offsets_by_index(edited)
+        self.assertTrue(mcnk_flags(edited, offsets[(3, 3)]) & 0x4)
+        self.assertFalse(mcnk_flags(edited, offsets[(4, 4)]) & 0x4)
+        self.assertTrue(mcnk_flags(edited, offsets[(5, 5)]) & 0x4)
+        offsets_orig = mcnk_offsets_by_index(original)
+        self.assertFalse(mcnk_flags(original, offsets_orig[(3, 3)]) & 0x4)
+
+    def test_no_op_raises(self):
+        self.write("plain.adt", build_adt())
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_fix_water_flags("plain.adt"))
+        self.assertFalse((self.ws / "plain_edited.adt").exists())

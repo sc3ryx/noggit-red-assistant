@@ -1,0 +1,77 @@
+"""Synthetic WotLK 3.3.5 ADT builder for tests (no external dependencies)."""
+
+import struct
+
+TILE_SIZE = 533.33333
+CHUNK_SIZE = TILE_SIZE / 16
+
+
+def chunk(name: str, payload: bytes) -> bytes:
+    return name.encode("ascii")[::-1] + struct.pack("<I", len(payload)) + payload
+
+
+def build_adt(
+    height: float = 50.0,
+    chunk_pos=None,
+    mclq_chunks=(),
+    flag_chunks=(),
+    chunk_heights=None,
+) -> bytes:
+    """Build a minimal but structurally valid 3.3.5 unsplit ADT:
+    MVER + MHDR + MCIN (256 entries) + 256 MCNK (header + MCVT [+ MCLQ])."""
+    mcnk_bodies = []
+    for i in range(256):
+        ix, iy = i % 16, i // 16
+        header = bytearray(0x80)
+        flags = 0x40
+        if (ix, iy) in flag_chunks:
+            flags |= 0x4
+        struct.pack_into("<I", header, 0, flags)
+        struct.pack_into("<II", header, 4, ix, iy)
+        pos = chunk_pos(ix, iy) if chunk_pos else (0.0, 0.0, 100.0)
+        struct.pack_into("<fff", header, 0x68, *pos)
+        subs = bytearray()
+        values = chunk_heights(ix, iy) if chunk_heights else [height] * 145
+        subs += chunk("MCVT", struct.pack("<145f", *values))
+        if (ix, iy) in mclq_chunks:
+            wmin, wmax = mclq_chunks[(ix, iy)]
+            subs += chunk("MCLQ", struct.pack("<ff", wmin, wmax) + b"\x00" * (8 + 81 * 8 + 64))
+        mcnk_bodies.append(bytes(header) + bytes(subs))
+
+    prefix = chunk("MVER", struct.pack("<I", 18)) + chunk("MHDR", bytes(64))
+    mcin_size = 256 * 16
+    base = len(prefix) + 8 + mcin_size
+    mcin_entries = bytearray()
+    running = 0
+    for body in mcnk_bodies:
+        mcin_entries += struct.pack("<IIII", base + running, 0, 0, 0)
+        running += 8 + len(body)
+    mcnk_payload = b"".join(chunk("MCNK", b) for b in mcnk_bodies)
+    return prefix + chunk("MCIN", bytes(mcin_entries)) + mcnk_payload
+
+
+def build_split_root(with_maid: bool = False) -> bytes:
+    data = chunk("MVER", struct.pack("<I", 18)) + chunk("MHDR", bytes(64))
+    if with_maid:
+        data += chunk("MAID", b"\x00" * 8)
+    return data
+
+
+def mcnk_offsets_by_index(data: bytes) -> dict[tuple[int, int], int]:
+    import adt_tools
+
+    return {
+        (struct.unpack_from("<II", data, off + 8 + 4)): off
+        for off in adt_tools._mcnks(data)
+    }
+
+
+def mcvt_values(data: bytes, mcnk_off: int) -> list[float]:
+    import adt_tools
+
+    cvt_off, _ = adt_tools._find_subchunk(data, mcnk_off, "MCVT")
+    return list(struct.unpack_from("<145f", data, cvt_off + 8))
+
+
+def mcnk_flags(data: bytes, mcnk_off: int) -> int:
+    return struct.unpack_from("<I", data, mcnk_off + 8)[0]

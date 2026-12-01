@@ -27,7 +27,7 @@ from mistralai import agents
 
 from adt_tools import _find_subchunk, _mcnks
 from map_tools import _TILE_RE
-from workspace_tools import WORKSPACE_DIR
+from workspace_tools import WORKSPACE_DIR, match_pattern
 
 _CLIENT_FILE = Path(__file__).resolve().parent / "client.txt"
 _UPCONVERTER_FILE = Path(__file__).resolve().parent / "upconverter_dir.txt"
@@ -255,7 +255,7 @@ def _collect_map_files(pattern: str) -> tuple[list[tuple[Path, bytes, int, int]]
         name = path.name.lower()
         if suffix == ".wdt":
             wdts.append(path)
-        if suffix != ".adt" or not fnmatch.fnmatch(name, pattern.lower()):
+        if suffix != ".adt" or not (fnmatch.fnmatch(name, pattern.lower()) or match_pattern(path, pattern.lower())):
             continue
         match = _TILE_RE_STEM.match(path.stem)
         if match is None:

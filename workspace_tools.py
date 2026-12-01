@@ -1,5 +1,6 @@
 """Workspace file tools for the Noggit Red assistant."""
 
+import fnmatch
 import io
 import os
 import shutil
@@ -55,6 +56,14 @@ def list_files(include_unpacked: bool = False) -> list[dict[str, object]]:
                 continue
             files.append({"name": rel, "size_bytes": path.stat().st_size})
     return files
+
+
+def match_pattern(path: Path, pattern: str) -> bool:
+    """Match a workspace file against a wildcard pattern by its relative path or by name,
+    so patterns like 'unpacked/mymap/*.adt' and plain '*.adt' both work."""
+    pattern = (pattern or "*.adt").lower().strip()
+    rel = path.relative_to(WORKSPACE_DIR).as_posix().lower()
+    return fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(path.name.lower(), pattern)
 
 
 def resolve_file_fuzzy(path: str):
@@ -325,14 +334,13 @@ def _open_archive(target: Path):
 
 
 def auto_unpack(target: Path, folder: str = "") -> tuple[str, int]:
-    """Unpack an archive into a new workspace folder. Returns (folder_name, file_count)."""
+    """Unpack an archive into a workspace folder, merging into any existing folder without deleting it:
+    files from the archive are overwritten, all other files (e.g. user edits) are kept. Returns (folder_name, file_count)."""
     base = (folder or target.stem).strip() or "extracted"
     dest = (UNPACKED_DIR / base).resolve()
     if UNPACKED_DIR.resolve() not in dest.parents and dest != UNPACKED_DIR.resolve():
         raise agents.ToolError(f"Некорректное имя папки для распаковки: '{base}'.")
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
+    dest.mkdir(parents=True, exist_ok=True)
     with _open_archive(target) as archive:
         members = archive.infolist()
         if len(members) > MAX_EXTRACT_FILES:

@@ -1,0 +1,60 @@
+import asyncio
+import zipfile
+
+import app
+import workspace_tools
+
+from _base import WorkspaceTestCase
+from _synth import build_adt
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+class AutoUnpackMergeTests(WorkspaceTestCase):
+    def make_zip(self, name: str, files: dict[str, bytes]) -> None:
+        with zipfile.ZipFile(self.ws / name, "w") as zf:
+            for filename, data in files.items():
+                zf.writestr(filename, data)
+
+    def test_reextract_merges_without_deleting_user_files(self):
+        self.make_zip("mymap.zip", {"a.adt": b"version 1", "b.adt": b"object data"})
+        folder, count = workspace_tools.auto_unpack(self.ws / "mymap.zip")
+        self.assertEqual(folder, "unpacked/mymap")
+        self.assertEqual(count, 2)
+
+        user_file = self.ws / "unpacked/mymap/a_edited.adt"
+        user_file.write_bytes(b"user edit")
+
+        self.make_zip("mymap.zip", {"a.adt": b"version 2", "c.adt": b"new tile"})
+        folder, count = workspace_tools.auto_unpack(self.ws / "mymap.zip", "mymap")
+        self.assertEqual(count, 2)
+
+        target = self.ws / "unpacked/mymap"
+        self.assertEqual((target / "a.adt").read_bytes(), b"version 2")
+        self.assertTrue((target / "b.adt").is_file())
+        self.assertTrue((target / "c.adt").is_file())
+        self.assertEqual(user_file.read_bytes(), b"user edit")
+
+    def test_rejects_bad_folder_name(self):
+        self.make_zip("mymap.zip", {"a.adt": b"x"})
+        with self.assertRaises(workspace_tools.agents.ToolError):
+            workspace_tools.auto_unpack(self.ws / "mymap.zip", "../escape")
+
+
+class AutoCheckChangedTests(WorkspaceTestCase):
+    def test_reports_ok_and_broken_files(self):
+        self.write("plain.adt", build_adt())
+        self.write("broken.adt", b"garbage data")
+        report = run(app._auto_check_changed(["plain.adt", "broken.adt"]))
+        self.assertIn("`plain.adt` — всё в порядке", report)
+        self.assertIn("`broken.adt`", report)
+        self.assertIn("не удалось проверить", report)
+
+    def test_collapses_many_ok_files_into_one_line(self):
+        for i in range(35):
+            self.write(f"tile_{i:02d}.adt", build_adt())
+        report = run(app._auto_check_changed([f"tile_{i:02d}.adt" for i in range(35)]))
+        self.assertIn("35 файлов — всё в порядке", report)
+        self.assertNotIn("tile_30", report)

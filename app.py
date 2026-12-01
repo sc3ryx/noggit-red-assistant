@@ -593,7 +593,7 @@ PAGE = r"""<!DOCTYPE html>
     flex: none; max-width: 170px;
   }
   .file a:hover { color: var(--accent-soft); }
-  .file .size { color: var(--accent-soft); font-size: 11px; letter-spacing: .02em; }
+  .file .size { color: var(--accent-soft); font-size: 11px; letter-spacing: .02em; flex: none; }
   .empty { color: var(--text-faint); font-size: 13px; }
 
   #modal,
@@ -728,7 +728,7 @@ PAGE = r"""<!DOCTYPE html>
     border-radius: 10px; padding: 8px 12px; font-size: 13.5px;
     animation: redPulse 2.8s ease-in-out infinite;
   }
-  .arch-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .arch-row .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .arch-row .s { color: var(--accent-soft); flex: none; }
 
   #export-list { display: flex; flex-direction: column; gap: 6px; }
@@ -2776,25 +2776,35 @@ THOUGHTFUL_SUFFIX = (
 
 
 async def _auto_check_changed(changed: list[str]) -> str:
-    """After every edit round, sanity-check the changed ADT files and append a report."""
+    """After every edit round, sanity-check EVERY changed ADT file and append a report."""
     from adt_tools import adt_check as _adt_check
 
-    adts = [n for n in changed if n.lower().endswith(".adt")][:8]
+    adts = [n for n in changed if n.lower().endswith(".adt")]
     if not adts:
         return ""
     lines = []
+    ok_names = []
     for name in adts:
         try:
             report = await _adt_check.invoke(path=name)
             warnings = report.get("warnings") or []
             if warnings == ["no problems detected"]:
-                lines.append(f"- `{name}` — всё в порядке ✅")
+                ok_names.append(name)
             else:
                 joined = "; ".join(str(w) for w in warnings[:4])
                 more = f" (и ещё {len(warnings) - 4})" if len(warnings) > 4 else ""
                 lines.append(f"- `{name}` — найдено проблем: {len(warnings)}: {joined}{more}")
         except Exception as exc:
             lines.append(f"- `{name}` — не удалось проверить: {exc}")
+    if ok_names:
+        if len(ok_names) <= 30:
+            lines.extend(f"- `{n}` — всё в порядке ✅" for n in ok_names)
+        else:
+            listed = ", ".join(f"`{n}`" for n in ok_names[:20])
+            lines.append(
+                f"- {len(ok_names)} файлов — всё в порядке ✅: {listed}"
+                + (f" и ещё {len(ok_names) - 20}" if len(ok_names) > 20 else "")
+            )
     return "\n\n🔍 **Автопроверка изменённых карт:**\n" + "\n".join(lines)
 
 

@@ -1,0 +1,107 @@
+import asyncio
+
+import adt_tools
+import map_batch_tools
+
+from _base import WorkspaceTestCase
+from _synth import CHUNK_SIZE, build_adt, mcnk_offsets_by_index, mcvt_values
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+class BatchTerrainTests(WorkspaceTestCase):
+    def make_tiles(self, count, height=10.0):
+        for i in range(count):
+            self.write(
+                f"map/tile_{i:02d}.adt",
+                build_adt(height=height, chunk_pos=lambda ix, iy: (ix * CHUNK_SIZE, iy * CHUNK_SIZE, 0.0)),
+            )
+
+    def test_processes_more_than_64_files(self):
+        self.make_tiles(70)
+        result = run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", 2.0))
+        self.assertEqual(result["files_found"], 70)
+        self.assertEqual(result["processed"], 70)
+        self.assertEqual(result["files_saved"], 70)
+        self.assertEqual(result["files_skipped"], 0)
+        self.assertEqual(result["files_with_errors"], 0)
+        self.assertTrue(result["complete"])
+        self.assertNotIn("results_truncated_note", result)
+
+    def test_batch_shift_values_are_exact(self):
+        self.make_tiles(2)
+        run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", -4.0))
+        for i in range(2):
+            edited = (self.ws / f"map/tile_{i:02d}_edited.adt").read_bytes()
+            for off in mcnk_offsets_by_index(edited).values():
+                for value in mcvt_values(edited, off):
+                    self.assertAlmostEqual(value, 6.0, places=3)
+
+    def test_summary_counts_skips_and_errors(self):
+        self.make_tiles(3)
+        (self.ws / "map/tile_01.adt").write_bytes(b"garbage")
+        result = run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", 1.0))
+        self.assertEqual(result["files_found"], 3)
+        self.assertEqual(result["files_saved"], 2)
+        self.assertEqual(result["files_with_errors"], 1)
+        self.assertTrue(result["complete"])
+
+    def test_result_detail_cap(self):
+        result = map_batch_tools._batch_summary(
+            map_batch_tools._RESULT_DETAIL_CAP + 5,
+            [{"saved_as": f"f{i}"} for i in range(map_batch_tools._RESULT_DETAIL_CAP + 5)],
+        )
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["files_saved"], map_batch_tools._RESULT_DETAIL_CAP + 5)
+        self.assertEqual(len(result["results"]), map_batch_tools._RESULT_DETAIL_CAP)
+        self.assertIn("results_truncated_note", result)
+
+    def test_rejects_bad_params_before_touching_files(self):
+        self.make_tiles(2)
+        with self.assertRaises(map_batch_tools.agents.ToolError):
+            run(map_batch_tools.adt_batch_terrain("map/*.adt", "dome", 5.0, center_x=0.0, center_y=0.0, radius=0.0))
+        with self.assertRaises(map_batch_tools.agents.ToolError):
+            run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", float("nan")))
+        with self.assertRaises(map_batch_tools.agents.ToolError):
+            run(map_batch_tools.adt_batch_terrain("map/*.adt", "mountain", 1.0))
+        saved = list(self.ws.rglob("*_edited.adt"))
+        self.assertEqual(saved, [])
+
+    def test_batch_dome_matches_single_tile_edit(self):
+        self.make_tiles(1)
+        run(map_batch_tools.adt_batch_terrain(
+            "map/*.adt", "dome", 12.0, center_x=0.0, center_y=0.0, radius=150.0
+        ))
+        batched = (self.ws / "map/tile_00_edited.adt").read_bytes()
+        run(adt_tools.adt_adjust_terrain(
+            "map/tile_00.adt", "dome", 12.0, center_x=0.0, center_y=0.0, radius=150.0,
+            out="map/tile_00_single.adt",
+        ))
+        single = (self.ws / "map/tile_00_single.adt").read_bytes()
+        self.assertEqual(batched, single)
+
+
+class BatchObjectTests(WorkspaceTestCase):
+    def test_rejects_bad_scale_and_non_finite(self):
+        self.write("map/tile_00.adt", build_adt())
+        with self.assertRaises(map_batch_tools.agents.ToolError):
+            run(map_batch_tools.adt_batch_objects(
+                "map/*.adt", "doodads", 7, scale=-1.0
+            ))
+        with self.assertRaises(map_batch_tools.agents.ToolError):
+            run(map_batch_tools.adt_batch_objects(
+                "map/*.adt", "doodads", 7, move_x=float("inf")
+            ))
+        with self.assertRaises(map_batch_tools.agents.ToolError):
+            run(map_batch_tools.adt_batch_objects("map/*.adt", "trees", 7))
+
+    def test_reports_missing_object_as_skipped(self):
+        self.write("map/tile_00.adt", build_adt())
+        result = run(map_batch_tools.adt_batch_objects("map/*.adt", "doodads", 424242, move_x=1.0))
+        self.assertEqual(result["files_found"], 1)
+        self.assertEqual(result["processed"], 1)
+        self.assertEqual(result["files_saved"], 0)
+        self.assertEqual(result["files_skipped"], 1)
+        self.assertIn("unique_id=424242", result["results"][0]["skipped"])

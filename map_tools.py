@@ -8,7 +8,6 @@ axis convention is assumed: the chunk with the larger pos_x always contributes i
 column 8 against the neighbor's column 0 (same for rows along Y).
 """
 
-import fnmatch
 import math
 import re
 import struct
@@ -18,7 +17,7 @@ from PIL import Image, ImageDraw
 from mistralai import agents
 
 from adt_tools import TILE_SIZE, _find_subchunk, _load_adt, _mcnks, _resolve
-from workspace_tools import WORKSPACE_DIR, resolve_in_workspace
+from workspace_tools import WORKSPACE_DIR, match_pattern, resolve_in_workspace
 
 CHUNK_SIZE = TILE_SIZE / 16.0
 UNIT = CHUNK_SIZE / 8.0
@@ -42,7 +41,7 @@ def _workspace_adts(pattern: str) -> list[Path]:
     return sorted(
         p for p in WORKSPACE_DIR.rglob("*")
         if p.is_file() and p.suffix.lower() == ".adt"
-        and fnmatch.fnmatch(p.name.lower(), pattern)
+        and match_pattern(p, pattern)
         and not (default and "_edited" in p.stem.lower())
     )
 
