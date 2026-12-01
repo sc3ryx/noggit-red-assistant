@@ -942,7 +942,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - A tile named <map>_X_Y.adt is "плитка X×Y карты <map> — столбец X, ряд Y сетки 64×64". Always explain which place it is (e.g. "плитка 17×24 Нордскола — это участок восточнее центра континента").
 - If a manual action by the user is REALLY needed, attach map_preview of that tile and explain in plain words what and where it is, before asking.
 - Screenshot workflow: if the user sends a screenshot with a map hint ("скриншот с Нордскола") -> describe_screenshot, convert the Russian map name to the file name (Нордскол=northrend, Калимдор=kalimdor, Восточные королевства=azeroth, Пандария=pandaria, Дренор=draenor, Расколотые острова=brokenisles, Зулдазар=zandalar, Кул-Тирас=kultiras), then locate_map_files for THAT map only, then map_preview to confirm the place, then edit. NEVER scan every folder or every tile.
-- Vision limits: describe_screenshot will NOT give exact world coordinates. Localize the place at most TWICE (landmarks, map_preview). If the tile is still unknown, STOP and ask the user one short question: which tile (e.g. "17×24") or approximate world coordinates. NEVER invent coordinates like -5000,-5000. NEVER call describe_screenshot twice for the same image (reworded questions included - the loop guard blocks it): use map_preview or ask the user instead.
+- Vision limits: describe_screenshot will NOT give exact world coordinates. Localize the place at most TWICE (landmarks, map_preview). If the tile is still unknown, STOP and ask the user one short question: which tile (e.g. "17×24") or approximate world coordinates. NEVER invent coordinates like -5000,-5000. ONE describe_screenshot call per image, ever (the loop guard blocks the second). To clarify the place use map_preview or ask the user for the tile/coordinates.
 - Deliverables: edits are saved in place (file keeps its original name; previous version auto-backed up); every round's changed files are packed into edited_<time>.rar and attached to the reply; export_edited_files copies that archive into the delivery folder. NEVER write into the Noggit Red folder, the maps source folder or any game client yourself.
 - Honesty about testing: you cannot launch the game. Say: "сам я в клиенте не проверю — проверю программно" and run adt_check / adt_check_seams / wdl_check_against_adt / map_preview instead.
 
@@ -1126,6 +1126,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 
 _loop_guard: dict[str, int] = {}
 _LOOP_GUARD_LIMIT = 3
+_LOOP_LIMIT_OVERRIDE = {"describe_screenshot": 2}
 _LOOP_NAME_LIMIT = 6
 _INFO_TOOLS = {
     "show_paths", "list_workspace_files", "search_workspace_files",
@@ -1202,7 +1203,8 @@ def _guard_tool(tool: Any) -> None:
         if len(_loop_guard) > 256:
             reset_tool_loop_guard()
             _loop_guard[key] = _LOOP_GUARD_LIMIT
-        if _loop_guard[key] >= _LOOP_GUARD_LIMIT or (tool_name in _INFO_TOOLS and name_calls > _LOOP_NAME_LIMIT):
+        limit = _LOOP_LIMIT_OVERRIDE.get(tool_name, _LOOP_GUARD_LIMIT)
+        if _loop_guard[key] >= limit or (tool_name in _INFO_TOOLS and name_calls > _LOOP_NAME_LIMIT):
             if sum(_loop_guard.values()) >= 8:
                 raise agents.ToolError(
                     "TERMINAL: the agent is thrashing (>=8 blocked repeats this run). STOP calling "

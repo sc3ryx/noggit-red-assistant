@@ -56,12 +56,11 @@ class LoopGuardTest(unittest.TestCase):
         tool = _FakeTool("describe_screenshot")
         main._guard_tool(tool)
         self._call(tool, args={"image": "shot.png", "question": "Где гора?"})
-        self._call(
-            tool,
-            args={"image": "shot.png", "question": "Какая это часть карты?"},
-        )
         with self.assertRaises(agents.ToolError) as ctx:
-            self._call(tool, args={"image": "shot.png", "question": "Есть ли горы?"})
+            self._call(
+                tool,
+                args={"image": "shot.png", "question": "Какая это часть карты?"},
+            )
         self.assertIn("LOOP GUARD", str(ctx.exception))
         other = _FakeTool("describe_screenshot")
         main._guard_tool(other)
