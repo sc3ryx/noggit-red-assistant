@@ -91,6 +91,27 @@ class AdtReadingTests(WorkspaceTestCase):
         report = run(adt_tools.adt_check("plain.adt"))
         self.assertEqual(report["warnings"], ["no problems detected"])
 
+    def test_audit_batch_summarizes_many_tiles(self):
+        for i in range(3):
+            self.write(f"map/tile_{i}.adt", build_adt())
+        full = build_adt()
+        self.write("map/broken.adt", full[: len(full) - 900])
+        self.write("other/extra.adt", build_adt())
+        summary = run(adt_tools.adt_audit_batch("map/*.adt"))
+        self.assertEqual(summary["files_found"], 4)
+        self.assertEqual(summary["files_clean"], 3)
+        self.assertEqual(summary["files_with_errors"], 1)
+        self.assertEqual(summary["files_with_problems"], 1)
+        self.assertIn("error", summary["problems"][0])
+
+    def test_audit_batch_all_clean_and_empty(self):
+        self.write("map/tile_0.adt", build_adt())
+        summary = run(adt_tools.adt_audit_batch("map/*.adt"))
+        self.assertEqual(summary["files_with_problems"], 0)
+        self.assertEqual(summary["note"], "all checked tiles are clean")
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_audit_batch("missing/*.adt"))
+
     def test_reject_truncated_adt(self):
         full = build_adt()
         self.write("broken.adt", full[: len(full) - 900])

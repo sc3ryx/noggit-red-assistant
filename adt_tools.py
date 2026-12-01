@@ -244,12 +244,7 @@ async def adt_info(path: str) -> dict[str, object]:
     }
 
 
-@agents.tool(model_access="direct")
-async def adt_check(path: str) -> dict[str, object]:
-    """Sanity-check an ADT (3.3.5 unsplit or split root) for common corruption that crashes
-    the client: chunk count, missing height data, header position vs tile coordinates, layer
-    counts, water type flags. Run it on any ADT that crashes Noggit or the game."""
-    target = _resolve(path)
+def _adt_check_report(target: Path) -> dict[str, object]:
     data = _load_adt(target)
     has_mcin = any(name == "MCIN" for name, _, _ in _chunks(data))
 
@@ -302,6 +297,72 @@ async def adt_check(path: str) -> dict[str, object]:
         "water_mclq_flagged_chunks": water_chunks_mclq,
         "warnings": warnings if warnings else ["no problems detected"],
     }
+
+
+@agents.tool(model_access="direct")
+async def adt_check(path: str) -> dict[str, object]:
+    """Sanity-check an ADT (3.3.5 unsplit or split root) for common corruption that crashes
+    the client: chunk count, missing height data, header position vs tile coordinates, layer
+    counts, water type flags. Run it on any ADT that crashes Noggit or the game."""
+    return _adt_check_report(_resolve(path))
+
+
+_AUDIT_PROBLEM_CAP = 40
+
+
+@agents.tool(model_access="direct")
+async def adt_audit_batch(pattern: str = "*.adt") -> dict[str, object]:
+    """Run the adt_check corruption audit on MANY ADT tiles at once (pattern: filename
+    wildcard, "*.adt" for the whole map) and return ONE summary: files checked, clean,
+    with problems, and the first warnings of the worst files. Use it for whole-map audits
+    instead of looping adt_check per tile - one call, one result."""
+    if not pattern.strip():
+        pattern = "*.adt"
+    pattern = pattern.strip().lower()
+    found = sorted(
+        p for p in WORKSPACE_DIR.rglob("*")
+        if p.is_file() and p.suffix.lower() == ".adt" and match_pattern(p, pattern)
+    )
+    if not found:
+        raise agents.ToolError(
+            f"\u043f\u043e \u043c\u0430\u0441\u043a\u0435 '{pattern}' \u0444\u0430\u0439\u043b\u044b .adt \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u044b. "
+            "\u0412\u044b\u0437\u043e\u0432\u0438 list_workspace_files \u0438\u043b\u0438 adt_detect_format \u0441 \u0442\u043e\u0447\u043d\u043e\u0439 \u043c\u0430\u0441\u043a\u043e\u0439."
+        )
+    clean = 0
+    problems: list[dict[str, object]] = []
+    errors = 0
+    for target in found:
+        rel = target.relative_to(WORKSPACE_DIR).as_posix()
+        try:
+            report = _adt_check_report(target)
+        except agents.ToolError as exc:
+            errors += 1
+            problems.append({"file": rel, "error": str(exc)})
+            continue
+        warnings = report["warnings"]
+        if warnings == ["no problems detected"]:
+            clean += 1
+            continue
+        problems.append({
+            "file": rel,
+            "warnings_total": len(warnings),
+            "warnings": list(warnings[:3]),
+        })
+    summary: dict[str, object] = {
+        "files_found": len(found),
+        "files_clean": clean,
+        "files_with_problems": len(problems),
+        "files_with_errors": errors,
+        "problems": problems[:_AUDIT_PROBLEM_CAP],
+    }
+    if len(problems) > _AUDIT_PROBLEM_CAP:
+        summary["note"] = (
+            f"showing the first {_AUDIT_PROBLEM_CAP} problem files of {len(problems)}; "
+            "fix these first, then re-run the audit"
+        )
+    if not problems:
+        summary["note"] = "all checked tiles are clean"
+    return summary
 
 
 _KNOWN_ROOT_CHUNKS = {

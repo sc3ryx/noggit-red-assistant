@@ -44,6 +44,20 @@ class BatchTerrainTests(WorkspaceTestCase):
         for i in range(2):
             self.assertEqual((self.ws / f"map/tile_{i:02d}.adt").read_bytes(), before[i])
 
+    def test_cancel_flag_stops_batch_between_tiles(self):
+        self.make_tiles(3)
+        before = {i: (self.ws / f"map/tile_{i:02d}.adt").read_bytes() for i in range(3)}
+        map_batch_tools.BATCH_CANCEL = True
+        try:
+            result = run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", 2.0))
+        finally:
+            map_batch_tools.BATCH_CANCEL = False
+        self.assertTrue(result["cancelled"])
+        self.assertEqual(result["files_saved"], 0)
+        self.assertIn("Stopped by the user", result["note"])
+        for i in range(3):
+            self.assertEqual((self.ws / f"map/tile_{i:02d}.adt").read_bytes(), before[i])
+
     def test_batch_shift_values_are_exact(self):
         self.make_tiles(2)
         run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", -4.0))

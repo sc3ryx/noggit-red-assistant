@@ -1791,6 +1791,11 @@ function fmtElapsed(ms) {
 
 let activeAbort = null;
 
+function stopAgentRun() {
+  try { fetch('/api/cancel', { method: 'POST' }).catch(() => { }); } catch (err) { }
+  if (activeAbort) activeAbort.abort();
+}
+
 function addRegen(bot) {
   const r = document.createElement('button');
   r.type = 'button';
@@ -1866,7 +1871,7 @@ async function doSend(opts) {
         ]);
         if (res && res.stalled) {
           errorText = '⚠️ Нейросеть молчит слишком долго — соединение потеряно. Отправь запрос ещё раз.';
-          try { activeAbort.abort(); } catch (err) { }
+          try { stopAgentRun(); } catch (err) { }
           break;
         }
         if (res && res.read_error) { throw res.read_error; }
@@ -2051,7 +2056,7 @@ async function deleteChat(id) {
 }
 
 send.onclick = () => {
-  if (busy) { if (activeAbort) activeAbort.abort(); return; }
+  if (busy) { stopAgentRun(); return; }
   doSend();
 };
 
@@ -2356,7 +2361,7 @@ document.addEventListener('keydown', e => {
       navigator.clipboard.writeText(sel).catch(() => { });
     }
   } else if (e.key === 'Escape' && busy && activeAbort) {
-    activeAbort.abort();
+    stopAgentRun();
   }
 });
 function fitInput() {
@@ -3220,6 +3225,27 @@ def _friendly_limit_message(err_msg: str, err_code) -> str | None:
     return f"⏳ Лимит на сегодняшний день исчерпан ({provider}). Новый запрос будет доступен {_reset_at_msk(reset)}."
 
 
+async def _groq_daily_limit_fallback(err_msg: str) -> str | None:
+    """\u0414\u043d\u0435\u0432\u043d\u043e\u0439 \u043b\u0438\u043c\u0438\u0442 Groq \u0438\u0441\u0447\u0435\u0440\u043f\u0430\u043d \u2192 \u0430\u0432\u0442\u043e\u043c\u0430\u0442\u043e\u043c \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0435\u043c\u0441\u044f \u043d\u0430 \u043b\u043e\u043a\u0430\u043b\u044c\u043d\u0443\u044e Ollama,
+\u0435\u0441\u043b\u0438 \u043e\u043d\u0430 \u0437\u0430\u043f\u0443\u0449\u0435\u043d\u0430. \u0412\u043e\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442 \u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435 \u0434\u043b\u044f \u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u044f \u0438\u043b\u0438 None."""
+    if main.BACKEND != "groq":
+        return None
+    low = err_msg.lower()
+    if not ("per day" in low or "perday" in low or "tpd" in low or "rpd" in low):
+        return None
+    tags = await _ollama_tags()
+    if not tags:
+        return None
+    main.apply_backend("ollama")
+    main.agent = main.agents.Agent(**main._agent_kwargs)
+    _diag("FALLBACK", f"\u0434\u043d\u0435\u0432\u043d\u043e\u0439 \u043b\u0438\u043c\u0438\u0442 Groq \u0438\u0441\u0447\u0435\u0440\u043f\u0430\u043d \u2014 \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0438\u043b\u0441\u044f \u043d\u0430 Ollama ({main.MODEL})")
+    return (
+        "\u26d4 \u041b\u0438\u043c\u0438\u0442 Groq \u043d\u0430 \u0441\u0435\u0433\u043e\u0434\u043d\u044f \u0438\u0441\u0447\u0435\u0440\u043f\u0430\u043d \u2014 \u044f \u0430\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u0438 \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0438\u043b\u0441\u044f \u043d\u0430 \u043b\u043e\u043a\u0430\u043b\u044c\u043d\u0443\u044e \u043c\u043e\u0434\u0435\u043b\u044c Ollama "
+        f"({main.MODEL}). \u041e\u0442\u043f\u0440\u0430\u0432\u044c \u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435 \u0435\u0449\u0451 \u0440\u0430\u0437 \u2014 \u0442\u0435\u043f\u0435\u0440\u044c \u043e\u0442\u0432\u0435\u0442\u0438\u0442 \u043b\u043e\u043a\u0430\u043b\u044c\u043d\u0430\u044f \u043d\u0435\u0439\u0440\u043e\u0441\u0435\u0442\u044c "
+        "(\u043c\u0435\u0434\u043b\u0435\u043d\u043d\u0435\u0435, \u043d\u043e \u0431\u0435\u0437 \u043b\u0438\u043c\u0438\u0442\u043e\u0432. \u0412\u0435\u0440\u043d\u0443\u0442\u044c Groq \u043c\u043e\u0436\u043d\u043e \u0432 \u043c\u0435\u043d\u044e \u0441\u043b\u0435\u0432\u0430 \u0437\u0430\u0432\u0442\u0440\u0430.)"
+    )
+
+
 async def _cf_translate(text: str) -> str | None:
     key = main.cf_api_key()
     if not key or not main.cf_base_url():
@@ -3392,6 +3418,9 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
 
     async def stream():
         nonlocal message
+        import map_batch_tools
+
+        map_batch_tools.BATCH_CANCEL = False
         queue: asyncio.Queue = asyncio.Queue()
         _diag("REQUEST", f"режим={'вдумчивый' if thoughtful else 'быстрый'}" + (" | повтор" if regenerate else ""))
         try:
@@ -3693,9 +3722,23 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 "detail": "",
                             })
                             recent = "; ".join(stage_names[-5:])
+                            after_now = _snapshot()
+                            touched = [
+                                n for n in after_now
+                                if before.get(n) != after_now[n]
+                                and not n.startswith(CHANGES_PREFIX)
+                            ]
+                            touched_note = ""
+                            if touched:
+                                shown = ", ".join(touched[:8]) + ("\u2026" if len(touched) > 8 else "")
+                                touched_note = (
+                                    f" \u0417\u0430 \u044d\u0442\u043e\u0442 \u0437\u0430\u043f\u0440\u043e\u0441 \u0443\u0436\u0435 \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u044b \u0444\u0430\u0439\u043b\u044b: {shown} \u2014 "
+                                    "\u043e\u043d\u0438 \u0441\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u044b \u0441 \u0430\u0432\u0442\u043e\u0431\u044d\u043a\u0430\u043f\u043e\u043c (\u043e\u0442\u043a\u0430\u0442 \u0447\u0435\u0440\u0435\u0437 restore_backup)."
+                                )
                             note = (
                                 "\u23f0 \u042f \u0441\u0434\u0435\u043b\u0430\u043b \u0441\u043b\u0438\u0448\u043a\u043e\u043c \u043c\u043d\u043e\u0433\u043e \u0448\u0430\u0433\u043e\u0432 \u0438 \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u043b\u0441\u044f \u043d\u0430 \u043b\u0438\u043c\u0438\u0442\u0435, \u0447\u0442\u043e\u0431\u044b \u043d\u0435 \u0437\u0430\u0432\u0438\u0441\u043d\u0443\u0442\u044c \u043d\u0430\u0432\u0441\u0435\u0433\u0434\u0430."
                                 + (f" \u041f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0435 \u0448\u0430\u0433\u0438: {recent}." if recent else "")
+                                + touched_note
                                 + " \u041d\u0430\u043f\u0438\u0448\u0438 \u00ab\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439\u00bb \u2014 \u044f \u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0443 \u0441 \u044d\u0442\u043e\u0433\u043e \u043c\u0435\u0441\u0442\u0430."
                             )
                             reply_text = (reply_text.strip() + "\n\n" + note).strip()
@@ -3869,6 +3912,12 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             if err_msg:
                                 _diag("FAILED", f"код={err_code}: {err_msg[:500]}")
                                 quota.note_error(err_msg)
+                                fallback_msg = await _groq_daily_limit_fallback(err_msg)
+                                if fallback_msg:
+                                    _agent_sessions.pop(cid, None)
+                                    yield json.dumps({"stage": "\u041f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u044e\u0441\u044c \u043d\u0430 Ollama", "detail": main.MODEL}, ensure_ascii=False) + "\n"
+                                    yield json.dumps({"error": fallback_msg}, ensure_ascii=False) + "\n"
+                                    return
                                 limit_msg = _friendly_limit_message(err_msg, err_code)
                                 if limit_msg is not None:
                                     yield json.dumps({"error": limit_msg}, ensure_ascii=False) + "\n"
@@ -3907,10 +3956,23 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
             for tb_line in traceback.format_exc().strip().splitlines()[-15:]:
                 _diag("ERROR-TRACE", tb_line)
             quota.note_error(str(exc))
+            fallback_msg = await _groq_daily_limit_fallback(str(exc))
+            if fallback_msg:
+                yield json.dumps({"error": fallback_msg}, ensure_ascii=False) + "\n"
+                return
             limit_msg = _friendly_limit_message(str(exc), None)
             yield json.dumps({"error": limit_msg if limit_msg else str(exc)}, ensure_ascii=False) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+
+async def cancel_run(request: Request) -> JSONResponse:
+    """Ask a running batch tool (adt_batch_terrain) to stop between tiles."""
+    import map_batch_tools
+
+    map_batch_tools.BATCH_CANCEL = True
+    _diag("CANCEL", "\u0437\u0430\u043f\u0440\u043e\u0441 \u043d\u0430 \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0443 \u043f\u0430\u043a\u0435\u0442\u043d\u043e\u0439 \u043e\u043f\u0435\u0440\u0430\u0446\u0438\u0438")
+    return JSONResponse({"cancelled": True})
 
 
 async def export_files(request: Request) -> JSONResponse:
@@ -4693,6 +4755,7 @@ app = Starlette(
         Route("/api/chat", chat, methods=["POST"]),
         Route("/api/chat/truncate", chat_truncate, methods=["POST"]),
         Route("/api/chat/steer", chat_steer, methods=["POST"]),
+        Route("/api/cancel", cancel_run, methods=["POST"]),
         Route("/api/export", export_files, methods=["POST"]),
         Route("/api/workspace/clear", workspace_clear, methods=["POST"]),
         Route("/api/health", health),

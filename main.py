@@ -79,6 +79,7 @@ def _parse_harmony(text: str) -> tuple[list[tuple[str, str]], str | None]:
 
 from adt_tools import (
     adt_adjust_terrain,
+    adt_audit_batch,
     adt_check,
     adt_detect_format,
     adt_edit_doodads,
@@ -934,7 +935,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - heights, one tile -> adt_adjust_terrain (modes shift/dome/bowl/flatten_to; saved in place, file keeps its name)
 - heights, many tiles / across borders -> adt_batch_terrain (NEVER loop single-tile tools when batch fits)
 - move/rotate/scale objects -> adt_edit_doodads / adt_edit_wmos (one tile), adt_batch_objects (across tiles)
-- whole map: audit -> adt_audit_map; seams -> adt_check_seams; fix -> adt_fix_seams
+- whole map: audit -> adt_audit_map (WDT-based) or adt_audit_batch (adt_check over many tiles, ONE call); seams -> adt_check_seams; fix -> adt_fix_seams
 - terrain/slopes/textures/objects around a spot -> adt_terrain_report (READ-ONLY; run BEFORE artistic edits and to compare the spot with the zone)
 - broken geometry after terrain edits (spikes, needle-pics, cliffs) -> adt_terrain_qa, then fix with adt_adjust_terrain and re-run until clean
 - water -> adt_water_report, then adt_fix_water_flags. Flag/data fixes are the ONLY water write available. Water geometry (MH2O levels, lakes, waterfalls) is NOT implemented - never promise it; say honestly it needs the Noggit Red Water tool and name the exact tiles.
@@ -1011,6 +1012,7 @@ _ALL_TOOLS = [
         adt_batch_terrain,
         adt_batch_objects,
         adt_audit_map,
+        adt_audit_batch,
         adt_detect_format,
         wdl_info,
         wdl_check_against_adt,
@@ -1056,6 +1058,7 @@ _GROQ_TOOLS = [
     adt_batch_terrain,
     adt_batch_objects,
     adt_audit_map,
+    adt_audit_batch,
     adt_detect_format,
     wdl_sync_from_adt,
     adt_check_seams,
@@ -1113,7 +1116,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - heights, one tile -> adt_adjust_terrain (modes shift/dome/bowl/flatten_to; saved in place, file keeps its name)
 - heights, many tiles / across borders -> adt_batch_terrain (NEVER loop single-tile tools)
 - objects -> adt_edit_doodads / adt_edit_wmos (one tile), adt_batch_objects (across tiles)
-- whole map: adt_audit_map; seams -> adt_check_seams; fix -> adt_fix_seams
+- whole map: adt_audit_map / adt_audit_batch (many tiles in one call); seams -> adt_check_seams; fix -> adt_fix_seams
 - problems/bugs -> diagnose(symptom) first, then search_knowledge
 - artistic terrain: zone_style_profile (real zone style) -> adt_terrain_report -> adt_shape_terrain -> adt_erode -> adt_terrain_qa -> adt_check; textures are READ-ONLY
 - analyze terrain/slopes/textures/objects around a spot -> adt_terrain_report (read-only, BEFORE artistic edits)

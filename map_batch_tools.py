@@ -22,6 +22,8 @@ from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern
 
 _RESULT_DETAIL_CAP = 100
 
+BATCH_CANCEL = False
+
 
 def _workspace_adts(pattern: str) -> list[Path]:
     if not pattern:
@@ -91,6 +93,7 @@ async def adt_batch_terrain(
     "flatten_to" (Z=amount). Edits files in place (same names; previous versions auto-backed up).
     dry_run: true = report what would change per tile and change NOTHING - use it for wide patterns before applying.
     """
+    global BATCH_CANCEL
     _require_finite(amount=amount, center_x=center_x, center_y=center_y, radius=radius)
     if mode not in ("shift", "dome", "bowl", "flatten_to"):
         raise agents.ToolError(f"unknown mode '{mode}'; use shift, dome, bowl or flatten_to")
@@ -110,7 +113,11 @@ async def adt_batch_terrain(
 
     tiles = _workspace_adts(pattern)
     results: list[dict[str, object]] = []
+    cancelled = False
     for target in tiles:
+        if BATCH_CANCEL:
+            cancelled = True
+            break
         try:
             data = bytearray(_load_adt(target))
             changed_chunks = 0
@@ -148,6 +155,13 @@ async def adt_batch_terrain(
     if dry_run:
         summary["dry_run"] = True
         summary["note"] = "DRY RUN: no files were changed. Re-run with dry_run=false to apply."
+    if cancelled:
+        BATCH_CANCEL = False
+        summary["cancelled"] = True
+        summary["note"] = (
+            "Stopped by the user: tiles processed before the stop are SAVED and backed up, "
+            "the rest were not touched. Re-run the same command to continue."
+        )
     return summary
 
 

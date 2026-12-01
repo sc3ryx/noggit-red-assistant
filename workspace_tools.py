@@ -479,9 +479,10 @@ def _open_archive(target: Path):
     raise agents.ToolError(f"Неподдерживаемый тип архива '{suffix}'. Поддерживаются .zip, .rar и .7z.")
 
 
-def auto_unpack(target: Path, folder: str = "") -> tuple[str, int]:
+def auto_unpack(target: Path, folder: str = "", pattern: str = "") -> tuple[str, int]:
     """Unpack an archive into a workspace folder, merging into any existing folder without deleting it:
-    files from the archive are overwritten, all other files (e.g. user edits) are kept. Returns (folder_name, file_count)."""
+    files from the archive are overwritten, all other files (e.g. user edits) are kept. pattern: optional
+    wildcard mask ("*17_24*") to extract only matching members. Returns (folder_name, file_count)."""
     base = (folder or target.stem).strip() or "extracted"
     dest = (UNPACKED_DIR / base).resolve()
     if UNPACKED_DIR.resolve() not in dest.parents and dest != UNPACKED_DIR.resolve():
@@ -489,6 +490,18 @@ def auto_unpack(target: Path, folder: str = "") -> tuple[str, int]:
     dest.mkdir(parents=True, exist_ok=True)
     with _open_archive(target) as archive:
         members = archive.infolist()
+        if pattern.strip():
+            pat = pattern.strip()
+            members = [
+                info for info in members
+                if fnmatch.fnmatch(info.filename, pat)
+                or fnmatch.fnmatch(info.filename.rsplit("/", 1)[-1], pat)
+            ]
+            if not members:
+                raise agents.ToolError(
+                    f"\u0412 \u0430\u0440\u0445\u0438\u0432\u0435 \u043d\u0435\u0442 \u0444\u0430\u0439\u043b\u043e\u0432 \u043f\u043e \u043c\u0430\u0441\u043a\u0435 '{pattern}'. "
+                    "\u041f\u043e\u0441\u043c\u043e\u0442\u0440\u0438 \u0442\u043e\u0447\u043d\u044b\u0435 \u0438\u043c\u0435\u043d\u0430 \u0447\u0435\u0440\u0435\u0437 list_archive_contents."
+                )
         if len(members) > MAX_EXTRACT_FILES:
             raise agents.ToolError(f"В архиве слишком много файлов ({len(members)}) — распакуй выборочно.")
         total = 0
@@ -570,12 +583,14 @@ async def list_archive_contents(path: str) -> list[dict[str, object]]:
 
 
 @agents.tool(model_access="direct")
-async def extract_archive(path: str, folder: str = "") -> str:
+async def extract_archive(path: str, folder: str = "", pattern: str = "") -> str:
     """Extract a .zip, .rar or .7z archive from the workspace into a new folder (default: named after the archive).
+    pattern: optional wildcard mask ("*17_24*") to extract ONLY matching files - much faster for big archives.
     Returns the number of extracted files. The app already auto-unpacks uploads - check list_workspace_files first.
     """
     target = resolve_in_workspace(path)
     if not target.is_file():
         raise agents.ToolError(f"Архив '{path}' не найден в рабочей папке.")
-    folder, extracted = auto_unpack(target, folder)
-    return f"Распаковано файлов: {extracted} из '{path}' в папку '{folder}/'."
+    folder, extracted = auto_unpack(target, folder, pattern)
+    matched = f" по маске '{pattern}'" if pattern.strip() else ""
+    return f"Распаковано файлов: {extracted}{matched} из '{path}' в папку '{folder}/'."

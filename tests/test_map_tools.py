@@ -207,6 +207,19 @@ class ArchiveListTest(WorkspaceTestCase):
         self.assertEqual(result[-1]["total_entries"], 2050)
         self.assertIn("extract_archive", result[-1]["note"])
 
+    def test_extract_archive_with_pattern(self):
+        self.write("map.zip", self._zip(["northrend_17_24.adt", "northrend_17_25.adt", "readme.txt"]))
+        result = asyncio.run(workspace_tools.extract_archive.invoke(path="map.zip", pattern="*17_24*"))
+        self.assertIn("1", result)
+        self.assertIn("17_24", result)
+        self.assertTrue((self.ws / "unpacked/map/northrend_17_24.adt").is_file())
+        self.assertFalse((self.ws / "unpacked/map/northrend_17_25.adt").exists())
+
+    def test_extract_archive_pattern_without_matches(self):
+        self.write("map.zip", self._zip(["a.txt"]))
+        with self.assertRaises(workspace_tools.agents.ToolError):
+            asyncio.run(workspace_tools.extract_archive.invoke(path="map.zip", pattern="*17_24*"))
+
     def test_workspace_files_folder_filter(self):
         for name in ("unpacked/northrend/northrend/northrend_16_12.adt",
                      "unpacked/northrend/northrend/northrend_16_13.adt",
