@@ -875,7 +875,7 @@ PAGE = r"""<!DOCTYPE html>
   .msg-edit:hover { color: var(--accent); }
   .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   #sidebar .side-head { flex: none; }
-  #exportrow { display: flex; justify-content: center; flex: none; margin: 0 0 10px; }
+  #exportrow { display: flex; justify-content: center; gap: 8px; flex: none; margin: 0 0 10px; }
   #exportbtn {
     background: rgba(224, 82, 77, .10); color: #fff;
     border: 2px solid rgba(224, 82, 77, .55); border-radius: 20px;
@@ -888,6 +888,7 @@ PAGE = r"""<!DOCTYPE html>
   #cleanbtn {
     background: rgba(224, 82, 77, .10); color: #fff;
     border: 2px solid rgba(224, 82, 77, .55); border-radius: 20px;
+    animation: redPulse 2.8s ease-in-out infinite;
     padding: 6px 16px; font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
     box-shadow: none; flex: none; cursor: pointer;
     transition: all .18s ease;

@@ -342,3 +342,75 @@ class Mh2oReportTests(WorkspaceTestCase):
         self.assertIn("MH2O", message)
         self.assertIn("Do NOT run more", message)
         self.assertEqual((self.ws / "map/northrend_16_12.adt").read_bytes(), adt)
+
+
+class TerrainAnalysisTests(WorkspaceTestCase):
+    def test_terrain_report_heights_and_slopes(self):
+        def heights(ix, iy):
+            if (ix, iy) == (0, 0):
+                return (
+                    [20.0 * j for k in range(9) for j in range(9)]
+                    + [20.0 * (j + 0.5) for k in range(8) for j in range(8)]
+                )
+            return [50.0] * 145
+
+        self.write("plain.adt", build_adt(chunk_heights=heights))
+        report = run(adt_tools.adt_terrain_report("plain.adt"))
+        self.assertEqual(report["chunks_in_scope"], 256)
+        self.assertEqual(report["height_min"], 0.0)
+        self.assertEqual(report["height_max"], 160.0)
+        self.assertGreater(report["max_slope_deg"], 70)
+        self.assertEqual(report["steepest_chunk"], [0, 0])
+        self.assertGreater(report["slope_distribution_percent"]["cliff"], 0)
+
+    def test_terrain_report_scope_by_chunk_and_radius(self):
+        pos = lambda ix, iy: (1000.0 - iy * 33.33333, 2000.0 - ix * 33.33333, 50.0)
+        self.write("plain.adt", build_adt(chunk_pos=pos))
+        by_chunk = run(adt_tools.adt_terrain_report("plain.adt", chunk_ix=2, chunk_iy=5))
+        self.assertEqual(by_chunk["chunks_in_scope"], 1)
+        by_radius = run(
+            adt_tools.adt_terrain_report("plain.adt", center_x=1000.0, center_y=2000.0, radius=35.0)
+        )
+        self.assertEqual(by_radius["chunks_in_scope"], 3)
+
+    def test_terrain_report_textures_and_objects(self):
+        self.write("plain.adt", build_adt(
+            mtex=("tileset/grass.blp", "tileset/rock.blp"),
+            mcly_chunks={(0, 0): (0, 1), (1, 1): (0,)},
+            mddf_entries=((0, 101, (100.0, 200.0, 50.0), (0.0, 0.0, 0.0), 1024, 0),),
+            mmdx_names=("world/foo.m2",),
+        ))
+        report = run(adt_tools.adt_terrain_report("plain.adt", chunk_ix=0, chunk_iy=0))
+        layers = report["texture_layers"]
+        self.assertEqual(len(layers), 2)
+        self.assertEqual(layers[0]["texture"], "tileset/grass.blp")
+        self.assertEqual(layers[0]["chunks_using"], 1)
+        self.assertEqual(layers[1]["chunks_using"], 1)
+        self.assertEqual(report["m2_in_scope_total"], 1)
+        self.assertEqual(report["m2_objects_in_scope"][0]["model"], "world/foo.m2")
+
+    def test_terrain_qa_detects_spike(self):
+        def heights(ix, iy):
+            values = [50.0] * 145
+            if (ix, iy) == (3, 4):
+                values[4 * 9 + 4] = 120.0
+            return values
+
+        self.write("plain.adt", build_adt(chunk_heights=heights))
+        qa = run(adt_tools.adt_terrain_qa("plain.adt"))
+        self.assertEqual(qa["spikes_total"], 1)
+        self.assertEqual(qa["spikes"][0]["chunk"], [3, 4])
+        self.assertGreater(qa["spikes"][0]["delta"], 60)
+        self.assertIn("fix", qa["verdict"])
+
+    def test_terrain_qa_clean_on_flat_tile(self):
+        self.write("plain.adt", build_adt())
+        qa = run(adt_tools.adt_terrain_qa("plain.adt"))
+        self.assertEqual(qa["verdict"], "ok")
+        self.assertEqual(qa["spikes_total"], 0)
+        self.assertEqual(qa["cliff_edges"], 0)
+
+    def test_terrain_report_radius_requires_center(self):
+        self.write("plain.adt", build_adt())
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_terrain_report("plain.adt", radius=10.0))

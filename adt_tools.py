@@ -298,6 +298,255 @@ async def adt_check(path: str) -> dict[str, object]:
     }
 
 
+def _mcvt_outer_grid(data: bytes, mcnk_off: int):
+    cvt_off, cvt_size = _find_subchunk(data, mcnk_off, "MCVT")
+    if cvt_off is None or cvt_size < 145 * 4:
+        return None
+    heights = struct.unpack_from("<145f", data, cvt_off + 8)
+    return [heights[k * 9:(k + 1) * 9] for k in range(9)]
+
+
+def _slope_bucket(angle: float) -> str:
+    if angle < 12:
+        return "flat"
+    if angle < 35:
+        return "moderate"
+    if angle < 60:
+        return "steep"
+    return "cliff"
+
+
+@agents.tool(model_access="direct")
+async def adt_terrain_report(
+    path: str,
+    center_x: float | None = None,
+    center_y: float | None = None,
+    radius: float | None = None,
+    chunk_ix: int | None = None,
+    chunk_iy: int | None = None,
+) -> dict[str, object]:
+    """Analyze terrain, texture layers and objects of an ADT tile area WITHOUT editing
+    anything (3.3.5 unsplit or split root). Scope: center_x/center_y + radius (world yards,
+    same coordinate convention as adt_adjust_terrain), or chunk_ix/chunk_iy (0-15), or
+    neither = whole tile. Returns height statistics (min/max/mean), a slope distribution
+    (flat/moderate/steep/cliff), the steepest chunk, texture layers with chunk coverage,
+    and M2/WMO placements inside the scope with their model file names. Use it to study
+    the surroundings BEFORE artistic terrain edits ("make the mountain fit the zone style")
+    and to compare the spot with the rest of the map. Textures are read-only here:
+    repainting is done in Noggit Red."""
+    target = _resolve(path)
+    data = _load_adt(target)
+    _require_finite(center_x=center_x, center_y=center_y, radius=radius)
+    _validate_chunk_scope(chunk_ix, chunk_iy)
+    if radius is not None and (center_x is None or center_y is None):
+        raise agents.ToolError("radius requires center_x and center_y")
+
+    textures: list[str] = []
+    mmid: list[int] = []
+    mmdx = b""
+    for name, offset, size in _chunks(data):
+        payload = data[offset + 8:offset + 8 + size]
+        if name == "MTEX":
+            textures = [s.decode("utf-8", "replace") for s in payload.split(b"\x00") if s]
+        elif name == "MMID" and len(payload) % 4 == 0:
+            mmid = list(struct.unpack_from(f"<{len(payload) // 4}I", payload, 0))
+        elif name == "MMDX":
+            mmdx = bytes(payload)
+
+    def model_name(name_id: int) -> str:
+        if 0 <= name_id < len(mmid):
+            off = mmid[name_id]
+            end = mmdx.find(b"\x00", off)
+            if end != -1:
+                return mmdx[off:end].decode("utf-8", "replace")
+        return f"name_id={name_id}"
+
+    chunk_size = _MCVT_UNIT * 8
+    chunks_in_scope = 0
+    heights_all: list[float] = []
+    edges = {"flat": 0, "moderate": 0, "steep": 0, "cliff": 0}
+    max_slope = 0.0
+    steepest_chunk: list[int] | None = None
+    layer_chunks: dict[int, int] = {}
+    m2_in_scope: list[dict[str, object]] = []
+    wmo_in_scope: list[dict[str, object]] = []
+
+    for mcnk_off in _mcnks(data):
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        pos_x, pos_y, _ = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+        if chunk_ix is not None:
+            if index_x != chunk_ix or index_y != chunk_iy:
+                continue
+        elif center_x is not None:
+            corners = (
+                (pos_x, pos_y),
+                (pos_x - chunk_size, pos_y),
+                (pos_x, pos_y - chunk_size),
+                (pos_x - chunk_size, pos_y - chunk_size),
+            )
+            if min(math.dist(c, (center_x, center_y)) for c in corners) > radius:
+                continue
+        chunks_in_scope += 1
+        grid = _mcvt_outer_grid(data, mcnk_off)
+        if grid is not None:
+            for row in grid:
+                heights_all.extend(row)
+            for k in range(9):
+                for j in range(9):
+                    for other in ((k, j + 1), (k + 1, j)):
+                        ok, ol = other
+                        if ok > 8 or ol > 8:
+                            continue
+                        angle = math.degrees(
+                            math.atan2(abs(grid[ok][ol] - grid[k][j]), _MCVT_UNIT)
+                        )
+                        if angle > max_slope:
+                            max_slope = angle
+                            steepest_chunk = [index_x, index_y]
+                        edges[_slope_bucket(angle)] += 1
+        mcly_off, mcly_size = _find_subchunk(data, mcnk_off, "MCLY")
+        if mcly_off is not None:
+            for i in range(mcly_size // 16):
+                (tex_id,) = struct.unpack_from("<I", data, mcly_off + 8 + i * 16)
+                layer_chunks[tex_id] = layer_chunks.get(tex_id, 0) + 1
+
+    for name, offset, size in _chunks(data):
+        payload = data[offset + 8:offset + 8 + size]
+        if name == "MDDF" and len(payload) % 36 == 0:
+            for i in range(len(payload) // 36):
+                name_id, unique_id = struct.unpack_from("<II", payload, i * 36)
+                pos = struct.unpack_from("<fff", payload, i * 36 + 8)
+                if center_x is not None and math.dist(pos[:2], (center_x, center_y)) > radius:
+                    continue
+                m2_in_scope.append({
+                    "model": model_name(name_id), "unique_id": unique_id,
+                    "position": [round(v, 2) for v in pos],
+                })
+        elif name == "MODF" and len(payload) % 64 == 0:
+            for i in range(len(payload) // 64):
+                name_id, unique_id = struct.unpack_from("<II", payload, i * 64)
+                pos = struct.unpack_from("<fff", payload, i * 64 + 8)
+                if center_x is not None and math.dist(pos[:2], (center_x, center_y)) > radius:
+                    continue
+                wmo_in_scope.append({
+                    "model": model_name(name_id), "unique_id": unique_id,
+                    "position": [round(v, 2) for v in pos],
+                })
+
+    total_edges = sum(edges.values()) or 1
+    return {
+        "file": target.relative_to(WORKSPACE_DIR).as_posix(),
+        "chunks_in_scope": chunks_in_scope,
+        "height_min": round(min(heights_all), 2) if heights_all else None,
+        "height_max": round(max(heights_all), 2) if heights_all else None,
+        "height_mean": (
+            round(sum(heights_all) / len(heights_all), 2) if heights_all else None
+        ),
+        "max_slope_deg": round(max_slope, 1),
+        "steepest_chunk": steepest_chunk,
+        "slope_distribution_percent": {
+            k: round(v / total_edges * 100, 1) for k, v in edges.items()
+        },
+        "texture_layers": [
+            {
+                "texture": textures[t] if 0 <= t < len(textures) else f"MTEX#{t}",
+                "chunks_using": c,
+            }
+            for t, c in sorted(layer_chunks.items())
+        ],
+        "m2_objects_in_scope": m2_in_scope[:100],
+        "wmo_objects_in_scope": wmo_in_scope[:100],
+        "m2_in_scope_total": len(m2_in_scope),
+        "wmo_in_scope_total": len(wmo_in_scope),
+        "note": "texture layers are read-only; repainting is done in Noggit Red",
+    }
+
+
+@agents.tool(model_access="direct")
+async def adt_terrain_qa(path: str) -> dict[str, object]:
+    """Quality-check the terrain geometry of an ADT tile WITHOUT editing it: single-vertex
+    spikes (needles), unnaturally steep cliff walls, and slope distribution (3.3.5 unsplit
+    or split root). Run it after terrain edits (adt_adjust_terrain / adt_batch_terrain /
+    adt_fix_seams) BEFORE answering the user; fix reported issues with adt_adjust_terrain
+    (shift / flatten_to) and re-run this check until clean."""
+    target = _resolve(path)
+    data = _load_adt(target)
+
+    spikes: list[dict[str, object]] = []
+    spikes_total = 0
+    cliff_edges = 0
+    worst_cliffs: list[dict[str, object]] = []
+    total_edges = 0
+
+    for mcnk_off in _mcnks(data):
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        grid = _mcvt_outer_grid(data, mcnk_off)
+        if grid is None:
+            continue
+        for k in range(9):
+            for j in range(9):
+                neighbors = [
+                    grid[nk][nj]
+                    for nk, nj in ((k - 1, j), (k + 1, j), (k, j - 1), (k, j + 1))
+                    if 0 <= nk < 9 and 0 <= nj < 9
+                ]
+                if len(neighbors) >= 2:
+                    s = sorted(neighbors)
+                    median = (s[len(s) // 2] + s[(len(s) - 1) // 2]) / 2
+                    delta = abs(grid[k][j] - median)
+                    if delta > 6.0:
+                        spikes_total += 1
+                        if len(spikes) < 50:
+                            spikes.append({
+                                "chunk": [index_x, index_y],
+                                "vertex": [k, j],
+                                "height": round(grid[k][j], 2),
+                                "neighbor_median": round(median, 2),
+                                "delta": round(delta, 2),
+                            })
+                if j < 8:
+                    for other in (grid[k][j + 1],):
+                        angle = math.degrees(
+                            math.atan2(abs(other - grid[k][j]), _MCVT_UNIT)
+                        )
+                        total_edges += 1
+                        if angle > 60:
+                            cliff_edges += 1
+                            if len(worst_cliffs) < 20:
+                                worst_cliffs.append({
+                                    "chunk": [index_x, index_y],
+                                    "between": [[k, j], [k, j + 1]],
+                                    "angle_deg": round(angle, 1),
+                                    "height_drop": round(abs(other - grid[k][j]), 2),
+                                })
+                if k < 8:
+                    angle = math.degrees(
+                        math.atan2(abs(grid[k + 1][j] - grid[k][j]), _MCVT_UNIT)
+                    )
+                    total_edges += 1
+                    if angle > 60:
+                        cliff_edges += 1
+                        if len(worst_cliffs) < 20:
+                            worst_cliffs.append({
+                                "chunk": [index_x, index_y],
+                                "between": [[k, j], [k + 1, j]],
+                                "angle_deg": round(angle, 1),
+                                "height_drop": round(abs(grid[k + 1][j] - grid[k][j]), 2),
+                            })
+
+    cliff_share = round(cliff_edges / total_edges * 100, 1) if total_edges else 0.0
+    ok = spikes_total == 0 and cliff_share < 5.0
+    return {
+        "file": target.relative_to(WORKSPACE_DIR).as_posix(),
+        "verdict": "ok" if ok else "issues found - fix them with adt_adjust_terrain",
+        "spikes_total": spikes_total,
+        "spikes": spikes,
+        "cliff_edges": cliff_edges,
+        "cliff_edge_share_percent": cliff_share,
+        "worst_cliffs": worst_cliffs,
+    }
+
+
 @agents.tool(model_access="direct")
 async def adt_water_report(path: str) -> dict[str, object]:
     """Report water data of an ADT (3.3.5 unsplit or split root) per chunk: MCNK water flag,
