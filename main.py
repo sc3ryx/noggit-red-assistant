@@ -22,7 +22,6 @@ from pydantic import ConfigDict
 from mistralai.vibe.harness.runtime.completion.config import CompletionConfigBase, read_api_key
 from mistralai.vibe.harness.runtime.completion.providers.ollama import OllamaCompletionConfig
 from mistralai.vibe.harness.runtime.completion.providers.openai import (
-    OpenAICompletionConfig,
     OpenAICompletionProvider,
 )
 from mistralai.vibe.harness.runtime.completion.providers.stream_normalization import (

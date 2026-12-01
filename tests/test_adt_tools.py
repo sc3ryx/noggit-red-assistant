@@ -423,7 +423,8 @@ class TerrainAnalysisTests(WorkspaceTestCase):
         self.assertGreater(report["slope_distribution_percent"]["cliff"], 0)
 
     def test_terrain_report_scope_by_chunk_and_radius(self):
-        pos = lambda ix, iy: (1000.0 - iy * 33.33333, 2000.0 - ix * 33.33333, 50.0)
+        def pos(ix, iy):
+            return (1000.0 - iy * 33.33333, 2000.0 - ix * 33.33333, 50.0)
         self.write("plain.adt", build_adt(chunk_pos=pos))
         by_chunk = run(adt_tools.adt_terrain_report("plain.adt", chunk_ix=2, chunk_iy=5))
         self.assertEqual(by_chunk["chunks_in_scope"], 1)

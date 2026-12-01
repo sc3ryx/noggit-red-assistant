@@ -197,8 +197,10 @@ class KnowledgeRefreshGuardTest(unittest.TestCase):
             pass
         p1 = mock.patch.object(self.kr, "KB_DIR", self.kb)
         p2 = mock.patch.object(self.kr, "AUTO_FILE", self.kb / "_auto_updates.md")
-        p1.start(); p2.start()
-        self.addCleanup(p1.stop); self.addCleanup(p2.stop)
+        p1.start()
+        p2.start()
+        self.addCleanup(p1.stop)
+        self.addCleanup(p2.stop)
         self.addCleanup(lambda: shutil.rmtree(self._tmp, ignore_errors=True))
 
     def test_disallowed_domain_skipped(self):

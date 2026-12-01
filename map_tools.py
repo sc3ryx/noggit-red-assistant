@@ -8,6 +8,7 @@ axis convention is assumed: the chunk with the larger pos_x always contributes i
 column 8 against the neighbor's column 0 (same for rows along Y).
 """
 
+import colorsys
 import math
 import re
 import struct
@@ -16,7 +17,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 from mistralai import agents
 
-from adt_tools import TILE_SIZE, _find_subchunk, _load_adt, _mcnks, _resolve, adt_check
+from adt_tools import TILE_SIZE, _find_subchunk, _load_adt, _mcnks, _mh2o_summary, _resolve, adt_check
 from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern, resolve_in_workspace
 
 CHUNK_SIZE = TILE_SIZE / 16.0
@@ -326,18 +327,129 @@ def _top_level_chunks(data: bytes):
         offset += 8 + size
 
 
+def _terrain_color(t: float) -> tuple[int, int, int]:
+    stops = (
+        (0.0, (52, 96, 58)),
+        (0.35, (110, 138, 70)),
+        (0.6, (152, 128, 88)),
+        (0.82, (138, 132, 126)),
+        (1.0, (244, 244, 244)),
+    )
+    t = max(0.0, min(1.0, t))
+    for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
+        if t <= t1:
+            k = (t - t0) / (t1 - t0) if t1 > t0 else 0.0
+            return tuple(int(a + (b - a) * k) for a, b in zip(c0, c1))
+    return stops[-1][1]
+
+
+def _fnv1a(text: str) -> int:
+    h = 2166136261
+    for byte in text.encode("utf-8"):
+        h = ((h ^ byte) * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def _texture_palette(textures: list[str]) -> list[tuple[int, int, int]]:
+    palette = []
+    for name in textures:
+        hue = (_fnv1a(name.lower()) % 360) / 360.0
+        r, g, b = colorsys.hsv_to_rgb(hue, 0.45, 0.92)
+        palette.append((int(r * 255), int(g * 255), int(b * 255)))
+    return palette
+
+
+def _tex_names(data: bytes) -> list[str]:
+    for name, offset, size in _top_level_chunks(data):
+        if name == "MTEX" and size:
+            payload = data[offset + 8:offset + 8 + size]
+            return [part.decode("utf-8", "replace") for part in payload.split(b"\x00") if part]
+        if name == "MHDR":
+            break
+    return []
+
+
+def _tile_overlays(path: Path, data: bytes) -> tuple[dict, dict]:
+    water: dict[tuple[int, int], list[tuple[float, tuple | None]]] = {}
+    for mcnk_off in _mcnks(data):
+        _flags, index_x, index_y, _n = struct.unpack_from("<IIII", data, mcnk_off + 8)
+        mclq_off, mclq_size = _find_subchunk(data, mcnk_off, "MCLQ")
+        if mclq_off is not None and mclq_size >= 12:
+            level = struct.unpack_from("<ff", data, mclq_off + 8)[1]
+            water.setdefault((index_x, index_y), []).append((level, None))
+    summary = _mh2o_summary(data)
+    if summary and not summary.get("error"):
+        for entry in summary.get("layers", []):
+            ix, iy = entry["chunk"]
+            rect = entry.get("rect")
+            if rect and rect[2] and rect[3]:
+                rect = tuple(rect)
+            else:
+                rect = None
+            water.setdefault((ix, iy), []).append((float(entry.get("level_max", 0.0)), rect))
+
+    tex_layers: dict[tuple[int, int], list[tuple[tuple[int, int, int], bytes | None]]] = {}
+    mtex = _tex_names(data)
+    buffers = [data]
+    neighbor = path.with_name(path.stem + "_tex.adt")
+    if not mtex and neighbor.exists():
+        try:
+            tex_bytes = neighbor.read_bytes()
+        except OSError:
+            tex_bytes = b""
+        if tex_bytes:
+            buffers.append(tex_bytes)
+            mtex = _tex_names(tex_bytes)
+    palette = _texture_palette(mtex)
+    for buf in buffers:
+        found = False
+        for mcnk_off in _mcnks(buf):
+            _flags, index_x, index_y, _n = struct.unpack_from("<IIII", buf, mcnk_off + 8)
+            mcly_off, mcly_size = _find_subchunk(buf, mcnk_off, "MCLY")
+            if mcly_off is None or mcly_size < 16:
+                continue
+            found = True
+            mcal_off, mcal_size = _find_subchunk(buf, mcnk_off, "MCAL")
+            mcnr_off, _mcnr_size = _find_subchunk(buf, mcnk_off, "MCNR")
+            stride = 20 if mcly_size % 20 == 0 else 16
+            layers = []
+            for i in range(mcly_size // stride):
+                texture_id, layer_flags, offset_in_mcal, _size = struct.unpack_from(
+                    "<IIII", buf, mcly_off + 8 + i * stride
+                )
+                rgb = palette[texture_id] if 0 <= texture_id < len(palette) else (128, 128, 128)
+                alpha = None
+                if i > 0 and not (layer_flags & 0x200) and mcal_off is not None:
+                    bases = [(mcal_off + 8, mcal_off + 8 + mcal_size)]
+                    if mcnr_off is not None:
+                        bases.append((mcnr_off + 8, len(buf)))
+                    for base, end in bases:
+                        pos = base + offset_in_mcal
+                        if base <= pos and pos + 4096 <= end:
+                            alpha = buf[pos:pos + 4096]
+                            break
+                layers.append((rgb, alpha))
+            if layers:
+                tex_layers[(index_x, index_y)] = layers
+        if found:
+            break
+    return tex_layers, water
+
+
 @agents.tool(model_access="direct")
 async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
-    """Render a grayscale PNG preview of the map terrain (heights + M2/WMO dots) and attach it to the reply.
-    Call ONLY when the user explicitly asks to see the map preview - never proactively after edits.
-    pattern: "*.adt" previews every tile in the workspace.
+    """Render a colored PNG preview of the map terrain and attach it to the reply: relief with
+    hillshading, schematic texture-layer colors (from _tex part files or unsplit MTEX/MCLY/MCAL;
+    colors are derived from texture file names, not real BLPs), blue water areas, M2/WMO dots.
+    Use it when the user asks to see the map AND for place localization (compare a screenshot
+    with the terrain, confirm the spot). pattern: "*.adt" previews every tile in the workspace.
     """
     skipped: list[str] = []
     tiles = _load_tiles(pattern, skipped)
     if not tiles:
-        detail = ("; ".join(skipped[:3])) if skipped else "нет подходящих файлов"
+        detail = ("; ".join(skipped[:3])) if skipped else "\u043d\u0435\u0442 \u043f\u043e\u0434\u0445\u043e\u0434\u044f\u0449\u0438\u0445 \u0444\u0430\u0439\u043b\u043e\u0432"
         raise agents.ToolError(
-            f"В рабочей папке нет .adt-файлов по шаблону '{pattern}', которые можно показать ({detail}). Вызови list_workspace_files {{}} и возьми реальные пути из его ответа."
+            f"\u0412 \u0440\u0430\u0431\u043e\u0447\u0435\u0439 \u043f\u0430\u043f\u043a\u0435 \u043d\u0435\u0442 .adt-\u0444\u0430\u0439\u043b\u043e\u0432 \u043f\u043e \u0448\u0430\u0431\u043b\u043e\u043d\u0443 '{pattern}', \u043a\u043e\u0442\u043e\u0440\u044b\u0435 \u043c\u043e\u0436\u043d\u043e \u043f\u043e\u043a\u0430\u0437\u0430\u0442\u044c ({detail}). \u0412\u044b\u0437\u043e\u0432\u0438 list_workspace_files {{}} \u0438 \u0432\u043e\u0437\u044c\u043c\u0438 \u0440\u0435\u0430\u043b\u044c\u043d\u044b\u0435 \u043f\u0443\u0442\u0438 \u0438\u0437 \u0435\u0433\u043e \u043e\u0442\u0432\u0435\u0442\u0430."
         )
 
     txs = [tx for ((tx, _ty), _path) in tiles]
@@ -348,35 +460,93 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
     scale = 4
     while scale > 1 and (span_x * 128 * scale > 3600 or span_y * 128 * scale > 3600):
         scale //= 2
-    width, height = span_x * 128 * scale, span_y * 128 * scale
-    img = Image.new("L", (width, height), 30)
-    draw = ImageDraw.Draw(img)
+    grid_w, grid_h = span_x * 128 + 1, span_y * 128 + 1
 
-    h_min, h_max = math.inf, -math.inf
-    points = []
+    heights: dict[int, float] = {}
+    water_level: dict[int, float] = {}
+    layer_color: dict[int, tuple[int, int, int]] = {}
+    flat_texture_chunks = 0
+    textured_tiles = 0
     for (coords, path), chunks in tiles.items():
         tx, ty = coords
-        del path
+        try:
+            data = _load_adt(path)
+        except Exception:
+            data = b""
+        tex_layers, water = _tile_overlays(path, data)
+        if tex_layers:
+            textured_tiles += 1
         base_x, base_y = (32 - tx) * TILE_SIZE, (32 - ty) * TILE_SIZE
-        for _key, (pos_x, pos_y, grid) in chunks.items():
+        for (ix, iy), (pos_x, pos_y, grid) in chunks.items():
+            layers = tex_layers.get((ix, iy)) or []
             for r in range(9):
                 for c in range(9):
                     gx = int(round((base_x - (pos_x - c * UNIT)) / UNIT))
                     gy = int(round((base_y - (pos_y - r * UNIT)) / UNIT))
-                    if 0 <= gx <= 128 and 0 <= gy <= 128:
-                        h = grid[r][c]
-                        h_min, h_max = min(h_min, h), max(h_max, h)
-                        points.append(((tx - min_tx) * 128 * scale + gx * scale,
-                                       (ty - min_ty) * 128 * scale + gy * scale, h))
-    if h_min is math.inf or h_max is -math.inf:
-        raise agents.ToolError("В выбранных тайлах не найдены данные рельефа.")
+                    if not (0 <= gx < grid_w and 0 <= gy < grid_h):
+                        continue
+                    cell = gy * grid_w + gx
+                    h = grid[r][c]
+                    heights[cell] = h
+                    for level, rect in water.get((ix, iy), ()):
+                        if rect is not None:
+                            xo, yo, w, hh = rect
+                            if not (xo <= c < xo + w and yo <= r < yo + hh):
+                                continue
+                        if h < level:
+                            prev = water_level.get(cell)
+                            if prev is None or level > prev:
+                                water_level[cell] = level
+                    if layers:
+                        color = layers[0][0]
+                        for tex_rgb, alpha in layers[1:]:
+                            if alpha is not None:
+                                a = alpha[min(r * 8, 63) * 64 + min(c * 8, 63)] / 255.0
+                            else:
+                                a = 0.35
+                                flat_texture_chunks += 1
+                            if a <= 0:
+                                continue
+                            if a >= 1:
+                                color = tex_rgb
+                            else:
+                                color = tuple(int(pc + (tc - pc) * a) for pc, tc in zip(color, tex_rgb))
+                        layer_color[cell] = color
+
+    if not heights:
+        raise agents.ToolError("\u0412 \u0432\u044b\u0431\u0440\u0430\u043d\u043d\u044b\u0445 \u0442\u0430\u0439\u043b\u0430\u0445 \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u044b \u0434\u0430\u043d\u043d\u044b\u0435 \u0440\u0435\u043b\u044c\u0444\u0430.")
+    h_min, h_max = min(heights.values()), max(heights.values())
     span_h = (h_max - h_min) or 1.0
-    for px, py, h in points:
-        value = int(round(40 + 200 * (h - h_min) / span_h))
+
+    width, height = span_x * 128 * scale, span_y * 128 * scale
+    img = Image.new("RGB", (width, height), (18, 22, 28))
+    draw = ImageDraw.Draw(img)
+    shade_denom = span_h / 200.0 + 0.25
+
+    for cell, h in heights.items():
+        gy, gx = divmod(cell, grid_w)
+        t = (h - h_min) / span_h
+        color = _terrain_color(t)
+        hl = heights.get(cell - 1, h)
+        hr = heights.get(cell + 1, h)
+        hu = heights.get(cell - grid_w, h)
+        hd = heights.get(cell + grid_w, h)
+        slope = ((hl - hr) + (hu - hd)) / (4.0 * UNIT)
+        shade = 0.55 + 0.45 * math.tanh(slope / shade_denom)
+        rgb = tuple(int(c * shade) for c in color)
+        tex = layer_color.get(cell)
+        if tex is not None:
+            rgb = tuple(int(pc + (tc - pc) * 0.6) for pc, tc in zip(rgb, tex))
+        level = water_level.get(cell)
+        if level is not None:
+            depth = min(level - h, 60.0)
+            a = 0.5 + depth / 120.0
+            rgb = tuple(int(pc + (wc - pc) * a) for pc, wc in zip(rgb, (36, 92, 158)))
+        px, py = gx * scale, gy * scale
         if scale == 1:
-            img.putpixel((min(px, width - 1), min(py, height - 1)), value)
+            img.putpixel((min(px, width - 1), min(py, height - 1)), rgb)
         else:
-            draw.rectangle([px, py, px + scale - 1, py + scale - 1], fill=value)
+            draw.rectangle([px, py, px + scale - 1, py + scale - 1], fill=rgb)
 
     placements = []
     for (_coords, path), _chunks in tiles.items():
@@ -401,8 +571,7 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
             px = (tx - min_tx) * 128 * scale + gx * scale
             py = (ty - min_ty) * 128 * scale + gy * scale
             draw.ellipse([px - scale * 2, py - scale * 2, px + scale * 2, py + scale * 2],
-                         fill=210, outline=255)
-
+                         fill=(255, 82, 82), outline=(120, 10, 10))
 
     first_stem = next(iter(tiles))[1].stem.rsplit("_", 2)[0] or "map"
     name = out or f"{first_stem}_preview.png"
@@ -414,8 +583,14 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
         out_path = resolve_in_workspace(f"{first_stem}_preview_{n}.png")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path)
-    return (
-        f"Превью сохранено: {out_path.name} ({img.width}x{img.height}, тайлов: {len(tiles)}, "
-        f"объектов отмечено: {object_count}). Высоты: от {round(h_min, 1)} до {round(h_max, 1)}."
-        + (f" Пропущено неподдерживаемых файлов: {len(skipped)} (например, {skipped[0]})." if skipped else "")
-    )
+    lines = [
+        f"\u041f\u0440\u0435\u0432\u044c\u044e \u0441\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u043e: {out_path.name} ({img.width}x{img.height}, \u0442\u0430\u0439\u043b\u043e\u0432: {len(tiles)}, "
+        f"\u043e\u0431\u044a\u0435\u043a\u0442\u043e\u0432 \u043e\u0442\u043c\u0435\u0447\u0435\u043d\u043e: {object_count}). \u0412\u044b\u0441\u043e\u0442\u044b: \u043e\u0442 {round(h_min, 1)} \u0434\u043e {round(h_max, 1)}.",
+        "\u0426\u0432\u0435\u0442\u043d\u043e\u0439 \u0440\u0435\u043d\u0434\u0435\u0440: \u0440\u0435\u043b\u044c\u0435\u0444 \u0441 \u043e\u0441\u0432\u0435\u0449\u0435\u043d\u0438\u0435\u043c, \u0441\u0438\u043d\u0438\u043c \u043e\u0442\u043c\u0435\u0447\u0435\u043d\u0430 \u0432\u043e\u0434\u0430, \u043a\u0440\u0430\u0441\u043d\u044b\u043c\u0438 \u0442\u043e\u0447\u043a\u0430\u043c\u0438 - \u043e\u0431\u044a\u0435\u043a\u0442\u044b M2/WMO."
+        + (f" \u0422\u0435\u043a\u0441\u0442\u0443\u0440\u043d\u044b\u0435 \u0441\u043b\u043e\u0438 \u043f\u043e\u043a\u0430\u0437\u0430\u043d\u044b \u0434\u043b\u044f {textured_tiles} \u0442\u0430\u0439\u043b\u043e\u0432; \u0446\u0432\u0435\u0442\u0430 \u0442\u0435\u043a\u0441\u0442\u0443\u0440 \u0441\u0445\u0435\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0435 (\u043f\u043e \u0438\u043c\u0435\u043d\u0438 \u0444\u0430\u0439\u043b\u0430), \u043d\u0435 \u0440\u0435\u0430\u043b\u044c\u043d\u044b\u0435." if textured_tiles else ""),
+    ]
+    if flat_texture_chunks:
+        lines.append(f"\u0421\u043b\u043e\u0451\u043c \u0431\u0435\u0437 \u0430\u043b\u044c\u0444\u044b (\u0441\u0436\u0430\u0442\u044b\u0439 MCAL) \u0437\u0430\u043b\u0438\u0442\u0438 \u0447\u0430\u043d\u043a \u0440\u043e\u0432\u043d\u043e: {flat_texture_chunks} - \u0433\u0440\u0430\u043d\u0438\u0446\u044b \u0442\u0430\u043a\u0438\u0445 \u0441\u043b\u043e\u0451\u0432 \u043f\u0440\u0438\u0431\u043b\u0438\u0437\u0438\u0442\u0435\u043b\u044c\u043d\u044b.")
+    if skipped:
+        lines.append(f"\u041f\u0440\u043e\u043f\u0443\u0449\u0435\u043d\u043e \u043d\u0435\u043f\u043e\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u043c\u044b\u0445 \u0444\u0430\u0439\u043b\u043e\u0432: {len(skipped)} (\u043d\u0430\u043f\u0440\u0438\u043c\u0435\u0440, {skipped[0]}).")
+    return "\n".join(lines)

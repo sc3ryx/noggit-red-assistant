@@ -26,7 +26,6 @@ from PIL import Image
 from mistralai import agents
 
 from adt_tools import _find_subchunk, _mcnks
-from map_tools import _TILE_RE
 from workspace_tools import WORKSPACE_DIR, match_pattern
 
 _CLIENT_FILE = Path(__file__).resolve().parent / "client.txt"

@@ -327,7 +327,7 @@ async def locate_map_files(map_name: str) -> dict[str, object]:
             _collect(paths)
     if not locations:
         hint = (
-            f"Ни один путь ещё не сохранён, автопоиск папки карт на диске тоже ничего не нашёл. "
+            "Ни один путь ещё не сохранён, автопоиск папки карт на диске тоже ничего не нашёл. "
             "Запроси папку с картами у пользователя и сохрани через set_paths."
         )
         raise agents.ToolError(hint)

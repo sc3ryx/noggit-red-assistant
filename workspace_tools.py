@@ -162,7 +162,7 @@ async def list_workspace_files(folder: str = "") -> list[dict[str, object]]:
                 + _client_path_hint(folder)
             )
         files = matched
-    budget = 12000 if not _is_groq() else 4000
+    budget = 4000 if not _is_groq() else 2500
     out: list[dict[str, object]] = []
     used = 0
     for f in files:

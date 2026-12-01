@@ -10,7 +10,6 @@ from pathlib import Path
 from mistralai import agents
 
 from adt_tools import (
-    TILE_SIZE,
     _chunks,
     _edit_mcnk_heights,
     _edit_objects,
@@ -19,7 +18,7 @@ from adt_tools import (
     _mcnks,
     _require_finite,
 )
-from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern, resolve_in_workspace
+from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern
 
 _RESULT_DETAIL_CAP = 100
 

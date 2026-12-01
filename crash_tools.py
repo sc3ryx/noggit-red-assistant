@@ -2,11 +2,10 @@
 the exception, the failing module, referenced map files and rule-based hints."""
 
 import re
-from pathlib import Path
 
 from mistralai import agents
 
-from workspace_tools import resolve_file_fuzzy, resolve_in_workspace
+from workspace_tools import resolve_file_fuzzy
 
 MAX_LOG_BYTES = 4 * 1024 * 1024
 

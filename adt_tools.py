@@ -255,7 +255,6 @@ async def adt_check(path: str) -> dict[str, object]:
 
     warnings: list[str] = []
     mcnk_count = 0
-    water_chunks_mh2o = 0
     water_chunks_mclq = 0
 
     tile_match = None

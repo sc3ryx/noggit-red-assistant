@@ -10,7 +10,6 @@ catches up on the next launch.
 import asyncio
 import datetime
 import re
-import time
 from pathlib import Path
 from urllib.parse import urlparse
 

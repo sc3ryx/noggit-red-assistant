@@ -26,6 +26,51 @@ class MapToolsTest(WorkspaceTestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def test_preview_renders_mclq_water_blue(self):
+        self.write("wmap_10_10.adt", _synth.build_adt(
+            height=50.0, chunk_pos=_chunk_pos(10, 10),
+            mclq_chunks={(0, 0): (190.0, 195.0)},
+        ))
+
+        from PIL import Image
+
+        report = asyncio.run(map_tools.map_preview.invoke(pattern="wmap_10_10.adt"))
+        self.assertIn("\u0432\u043e\u0434\u0430", report)
+
+        out = self.ws / "wmap_preview.png"
+        self.assertTrue(out.exists())
+        img = Image.open(out)
+        self.assertEqual(img.mode, "RGB")
+        r, g, b = img.getpixel((2, 2))
+        self.assertGreater(b, r)
+        self.assertGreater(b, g)
+
+    def test_preview_texture_layers_from_neighbor_tex_file(self):
+        self.write("ptex_3_3.adt", _synth.build_split_root(height=50.0, chunk_pos=_chunk_pos(3, 3)))
+
+        mcly = _synth.chunk("MCLY", _synth.struct.pack("<IIII", 0, 0, 0, 0)
+                            + _synth.struct.pack("<IIII", 1, 0, 0, 4096))
+        mcal = _synth.chunk("MCAL", b"\xff" * 4096)
+        tex_mcnks = bytearray()
+        for i in range(256):
+            ix, iy = i % 16, i // 16
+            header = bytearray(0x80)
+            _synth.struct.pack_into("<I", header, 0, 0x40)
+            _synth.struct.pack_into("<II", header, 4, ix, iy)
+            pos = _chunk_pos(3, 3)(ix, iy)
+            _synth.struct.pack_into("<fff", header, 0x68, *pos)
+            tex_mcnks += _synth.chunk("MCNK", bytes(header) + mcly + mcal)
+        tex = _synth.chunk("MVER", _synth.struct.pack("<I", 18)) \
+            + _synth.chunk("MHDR", bytes(64)) \
+            + _synth.chunk("MTEX", b"tex/rock\x00") \
+            + bytes(tex_mcnks)
+        self.write("ptex_3_3_tex.adt", tex)
+
+        report = asyncio.run(map_tools.map_preview.invoke(pattern="ptex_3_3.adt"))
+        self.assertIn("\u0422\u0435\u043a\u0441\u0442\u0443\u0440\u043d\u044b\u0435 \u0441\u043b\u043e\u0438 "
+                      "\u043f\u043e\u043a\u0430\u0437\u0430\u043d\u044b \u0434\u043b\u044f 1 \u0442\u0430\u0439\u043b\u043e\u0432", report)
+        self.assertTrue((self.ws / "ptex_preview.png").exists())
+
     def test_fix_seams_makes_borders_match(self):
         self.write("map_10_10.adt", _synth.build_adt(height=50.0, chunk_pos=_chunk_pos(10, 10)))
 

@@ -177,7 +177,6 @@ class ChatSteerTest(unittest.TestCase):
         self.assertEqual(saved["role"], "user")
 
     def test_steer_cancels_when_session_started_new_turn(self):
-        import json as json_mod
         from unittest import mock
 
         class FakeTurn:
@@ -214,7 +213,6 @@ class KbEndpointsTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_kb_search_finds_water(self):
-        import json as json_mod
 
         response = self._call(app.kb_search, "вода в клиенте 9.2.7")
         self.assertEqual(response.status_code, 200)

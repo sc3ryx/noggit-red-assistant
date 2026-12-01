@@ -15,7 +15,7 @@ from pathlib import Path
 
 from mistralai import agents
 
-from workspace_tools import WORKSPACE_DIR, resolve_file_fuzzy, resolve_in_workspace
+from workspace_tools import resolve_file_fuzzy
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 DIAG_PATH = Path(__file__).resolve().parent / "diagnostics.log"

@@ -7,7 +7,6 @@ import map_batch_tools
 import map_tools
 import workspace_tools
 
-import _synth
 from _base import WorkspaceTestCase
 from _synth import TILE_SIZE, build_adt, chunk as _synth_chunk
 
