@@ -17,6 +17,7 @@ from adt_tools import (
     _load_adt,
     _mcnks,
     _require_finite,
+    store_adt_bytes,
 )
 from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern
 
@@ -139,7 +140,7 @@ async def adt_batch_terrain(
                 })
                 continue
             out = _batch_edited_path(target)
-            out.write_bytes(bytes(data))
+            store_adt_bytes(out, data)
             results.append({
                 "file": _rel(target),
                 "saved_as": _rel(out),
@@ -199,7 +200,7 @@ async def adt_batch_objects(
             data = bytearray(_load_adt(target))
             found, _ = _edit_objects(data, chunk_name, entry_size, unique_id, delta_pos, delta_rot, scale)
             out = _batch_edited_path(target)
-            out.write_bytes(bytes(data))
+            store_adt_bytes(out, data)
             results.append({"file": _rel(target), "saved_as": _rel(out), "placements_updated": found})
         except agents.ToolError as exc:
             results.append({"file": _rel(target), "skipped": str(exc)})

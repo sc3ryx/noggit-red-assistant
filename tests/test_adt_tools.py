@@ -112,6 +112,17 @@ class AdtReadingTests(WorkspaceTestCase):
         with self.assertRaises(adt_tools.agents.ToolError):
             run(adt_tools.adt_audit_batch("missing/*.adt"))
 
+    def test_cache_serves_same_bytes_and_invalidates_after_edit(self):
+        self.write("plain.adt", build_adt(height=10.0))
+        first = adt_tools._load_adt(self.ws / "plain.adt")
+        second = adt_tools._load_adt(self.ws / "plain.adt")
+        self.assertIs(first, second)
+        run(adt_tools.adt_adjust_terrain("plain.adt", "shift", 5.0))
+        fresh = adt_tools._load_adt(self.ws / "plain.adt")
+        self.assertIsNot(fresh, first)
+        heights = run(adt_tools.adt_info("plain.adt"))
+        self.assertEqual(heights["terrain_height_range"], [15.0, 15.0])
+
     def test_reject_truncated_adt(self):
         full = build_adt()
         self.write("broken.adt", full[: len(full) - 900])

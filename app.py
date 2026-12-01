@@ -273,7 +273,7 @@ PAGE = r"""<!DOCTYPE html>
     background: var(--bg);
     animation: fadeUp .4s ease both;
   }
-  #bar-inner { max-width: 820px; margin: 0 auto; }
+  #bar-inner { max-width: 820px; margin: 0 auto; position: relative; }
 
   #chatlist {
     width: 264px;
@@ -878,6 +878,35 @@ PAGE = r"""<!DOCTYPE html>
     transition: color .18s ease, border-color .18s ease;
   }
   .regen:hover { color: var(--text); border-color: rgba(224, 82, 77, .55); }
+  .fb-bar { display: inline-flex; gap: 6px; margin-top: 10px; margin-left: 8px; vertical-align: middle; }
+  .fb-btn {
+    background: var(--bg-panel-2); color: var(--text-dim);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 4px 9px; font: inherit; font-size: 12.5px; cursor: pointer;
+    transition: color .18s ease, border-color .18s ease;
+  }
+  .fb-btn:hover { color: var(--text); border-color: rgba(224, 82, 77, .55); }
+  .fb-btn.ok { color: var(--text); border-color: rgba(224, 82, 77, .8); }
+  #histbtn {
+    flex: none; width: 44px; height: 44px; padding: 0; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 17px; cursor: pointer;
+  }
+  #histmenu {
+    position: absolute; bottom: calc(100% + 10px); left: 0; right: 0;
+    max-height: 240px; overflow-y: auto;
+    background: var(--bg-panel-2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+    z-index: 40; box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+  }
+  #histmenu button {
+    background: transparent; border: none; color: var(--text);
+    text-align: left; font: inherit; font-size: 13px; cursor: pointer;
+    padding: 7px 10px; border-radius: 8px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  #histmenu button:hover { background: rgba(224, 82, 77, .12); }
+  .hist-empty { color: var(--text-dim); font-size: 12.5px; padding: 8px 10px; }
   .msg { position: relative; }
   .msg-meta {
     position: absolute; top: 100%; left: 0;
@@ -1038,6 +1067,7 @@ PAGE = r"""<!DOCTYPE html>
     </div>
     <button id="newchat" title="Начать новый чат">+ Новый чат</button>
     <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
+    <button id="exportchat" title="Скачать текущую переписку в Markdown-файле">⬇ Экспорт чата</button>
     <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🔧 Журнал диагностики</button>
     <button id="pathsbtn" title="Папки: клиент 3.3.5, Noggit Red, MapUpconverter и куда падает результат конвертации">📁 Пути к папкам</button>
     <button id="kbbtn" title="База знаний: поиск по справочникам WoW/Noggit — те же документы, что использует агент">📚 База знаний</button>
@@ -1116,6 +1146,7 @@ PAGE = r"""<!DOCTYPE html>
         </div>
         <div id="chips"></div>
         <div id="row">
+          <button id="histbtn" title="История запросов">🕘</button>
           <button id="attach" title="Прикрепить файлы">+</button>
           <input type="file" id="fileinput" multiple hidden>
           <textarea id="input" rows="1" placeholder="Введите сообщение... (Enter — отправить)"></textarea>
@@ -1805,6 +1836,65 @@ function addRegen(bot) {
   bot.appendChild(r);
 }
 
+function addFeedback(bot, reply) {
+  const bar = document.createElement('span');
+  bar.className = 'fb-bar';
+  const mk = (icon, val, title) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'fb-btn';
+    b.textContent = icon;
+    b.title = title;
+    b.onclick = () => {
+      bar.querySelectorAll('.fb-btn').forEach(x => x.classList.remove('ok'));
+      b.classList.add('ok');
+      try {
+        fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: chatId, rating: val, message: (reply || '').slice(0, 2000) }) });
+      } catch (err) { }
+    };
+    return b;
+  };
+  bar.appendChild(mk('\ud83d\udc4d', 'up', '\u0425\u043e\u0440\u043e\u0448\u0438\u0439 \u043e\u0442\u0432\u0435\u0442'));
+  bar.appendChild(mk('\ud83d\udc4e', 'down', '\u041f\u043b\u043e\u0445\u043e\u0439 \u043e\u0442\u0432\u0435\u0442'));
+  bot.appendChild(bar);
+}
+
+let promptHistory = [];
+try { promptHistory = JSON.parse(localStorage.getItem('noggit_prompt_history') || '[]') || []; } catch (e) { promptHistory = []; }
+function rememberPrompt(text) {
+  const t = (text || '').trim();
+  if (!t) return;
+  promptHistory = [t].concat(promptHistory.filter(x => x !== t)).slice(0, 10);
+  try { localStorage.setItem('noggit_prompt_history', JSON.stringify(promptHistory)); } catch (err) { }
+}
+const histbtn = document.getElementById('histbtn');
+const histmenu = document.getElementById('histmenu');
+function renderHistMenu() {
+  histmenu.innerHTML = '';
+  if (!promptHistory.length) {
+    const e = document.createElement('div');
+    e.className = 'hist-empty';
+    e.textContent = '\u041f\u043e\u043a\u0430 \u043f\u0443\u0441\u0442\u043e \u2014 \u0437\u0430\u0434\u0430\u0439 \u043f\u0435\u0440\u0432\u044b\u0439 \u0432\u043e\u043f\u0440\u043e\u0441';
+    histmenu.appendChild(e);
+    return;
+  }
+  promptHistory.forEach(t => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = t;
+    b.title = t;
+    b.onclick = () => { input.value = t; fitInput(); input.focus(); histmenu.hidden = true; };
+    histmenu.appendChild(b);
+  });
+}
+if (histbtn && histmenu) {
+  histbtn.onclick = () => { if (histmenu.hidden) renderHistMenu(); histmenu.hidden = !histmenu.hidden; };
+  document.addEventListener('click', (e) => {
+    if (!histmenu.hidden && !histmenu.contains(e.target) && e.target !== histbtn) histmenu.hidden = true;
+  });
+}
+
 async function doSend(opts) {
   opts = opts || {};
   if (busy) return;
@@ -1822,6 +1912,7 @@ async function doSend(opts) {
     sendAtts = pending.slice();
     const u = addMsg(text, 'user');
     addAttachments(u, sendAtts);
+    rememberPrompt(text);
     input.value = '';
     fitInput();
     chips.innerHTML = '';
@@ -1911,6 +2002,7 @@ async function doSend(opts) {
         t.textContent = '⏱ Ответ подготовлен за ' + fmtElapsed(performance.now() - t0);
         bot.appendChild(t);
         addRegen(bot);
+        addFeedback(bot, reply);
       }
       addAttachments(bot, atts);
     }
@@ -2578,6 +2670,10 @@ document.getElementById('paths-save').onclick = async () => {
   btn.disabled = false;
 };
 document.getElementById('backupsbtn').onclick = () => { if (busy) { showBusyWarn('⚠️ Дождись ответа агента — потом открой бэкапы.'); return; } openBackups(); };
+document.getElementById('exportchat').onclick = () => {
+  if (!chatId) { status.textContent = '\u042d\u043a\u0441\u043f\u043e\u0440\u0442\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u043f\u043e\u043a\u0430 \u043d\u0435\u0447\u0435\u0433\u043e \u2014 \u043d\u0430\u0447\u043d\u0438 \u0447\u0430\u0442.'; return; }
+  location.href = '/api/chats/' + chatId + '/export';
+};
 
 function bkDate(ts) {
   return new Date(ts * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -2880,6 +2976,7 @@ MAX_AGENT_SECONDS = 900
 HARD_AGENT_SECONDS = MAX_AGENT_SECONDS + 60
 FOLLOWUP_SECONDS = 150
 DIAG_PATH = Path(__file__).resolve().parent / "diagnostics.log"
+FEEDBACK_PATH = Path(__file__).resolve().parent / "feedback.jsonl"
 
 
 _DIAG_MAX_BYTES = 1_500_000
@@ -4186,6 +4283,74 @@ async def chats_list(request: Request) -> JSONResponse:
     return JSONResponse(chat_store.list_chats())
 
 
+def _chat_to_markdown(chat: dict) -> str:
+    title = str(chat.get("title") or "Чат")
+    created = float(chat.get("created") or 0.0)
+    stamp = (
+        datetime.fromtimestamp(created, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        if created > 0
+        else ""
+    )
+    lines = [f"# {title}", ""]
+    if stamp:
+        lines += [f"*Начат: {stamp}*", ""]
+    for m in chat.get("messages", []):
+        who = "🧑 Вы" if m.get("role") == "user" else "🐵 Ассистент"
+        ts = float(m.get("ts") or 0.0)
+        when = (
+            datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            if ts > 0
+            else ""
+        )
+        text = str(m.get("text") or "")
+        if text.startswith("<"):
+            text = re.sub(r"<[^>]+>", " ", text)
+            text = re.sub(r"\s+", " ", text).strip()
+        lines += [f"## {who} — {when}".rstrip(" —"), ""]
+        if text:
+            lines += [text, ""]
+        atts = [str(a) for a in (m.get("attachments") or [])]
+        if atts:
+            lines += ["Вложения: " + ", ".join(f"`{a}`" for a in atts), ""]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+async def chat_export(request: Request) -> Response | JSONResponse:
+    cid = str(request.path_params.get("cid") or "")
+    chat = chat_store.load_chat(cid)
+    if chat is None:
+        return JSONResponse({"error": "chat not found"}, status_code=404)
+    name = f"chat-{cid[:8]}.md"
+    return Response(
+        content=_chat_to_markdown(chat),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+async def feedback(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "invalid body"}, status_code=400)
+    rating = body.get("rating")
+    if rating not in ("up", "down"):
+        return JSONResponse({"ok": False, "error": "rating must be 'up' or 'down'"}, status_code=400)
+    record = {
+        "ts": time.time(),
+        "chat_id": str(body.get("chat_id") or "")[:64],
+        "rating": rating,
+        "message": str(body.get("message") or "")[:2000],
+    }
+    try:
+        with FEEDBACK_PATH.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+    _diag("FEEDBACK", rating)
+    return JSONResponse({"ok": True})
+
+
 async def diagnostics(request: Request) -> JSONResponse:
     try:
         size = DIAG_PATH.stat().st_size
@@ -4768,6 +4933,8 @@ app = Starlette(
         Route("/api/files", files),
         Route("/api/chats", chats_list),
         Route("/api/chats/{cid}", chat_by_id, methods=["GET", "DELETE"]),
+        Route("/api/chats/{cid}/export", chat_export, methods=["GET"]),
+        Route("/api/feedback", feedback, methods=["POST"]),
         Route("/api/diagnostics/clear", diagnostics_clear, methods=["POST"]),
         Route("/api/diagnostics", diagnostics),
         Route("/api/kb/search", kb_search),

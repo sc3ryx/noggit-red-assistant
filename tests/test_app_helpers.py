@@ -266,3 +266,99 @@ class ToolTimingTest(unittest.TestCase):
         spent = app._tool_timing_finish(pending, {}, "adt_check", 2.0)
         self.assertAlmostEqual(spent, 1.0)
         self.assertEqual(pending, [])
+
+
+class ChatExportTest(unittest.TestCase):
+    _CHAT = {
+        "id": "abcdef123456",
+        "title": "\u0422\u0435\u0441\u0442\u043e\u0432\u044b\u0439 \u0447\u0430\u0442",
+        "created": 1700000000.0,
+        "updated": 1700000000.0,
+        "messages": [
+            {"role": "user", "text": "\u043f\u043e\u0434\u043d\u0438\u043c\u0438 \u0440\u0435\u043b\u044c\u0435\u0444",
+             "attachments": ["map.adt"], "ts": 1700000001.0},
+            {"role": "assistant", "text": "\u0413\u043e\u0442\u043e\u0432\u043e.", "attachments": [], "ts": 1700000002.0},
+        ],
+    }
+
+    def test_export_markdown(self):
+        from unittest import mock
+
+        from starlette.testclient import TestClient
+
+        chat = dict(self._CHAT, messages=list(self._CHAT["messages"]))
+        with mock.patch.object(app.chat_store, "load_chat", lambda cid: chat if cid == "abcdef123456" else None):
+            r = TestClient(app.app, base_url="http://127.0.0.1:8000").get("/api/chats/abcdef123456/export")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("text/markdown", r.headers["content-type"])
+        self.assertIn("attachment", r.headers["content-disposition"])
+        self.assertIn("# \u0422\u0435\u0441\u0442\u043e\u0432\u044b\u0439 \u0447\u0430\u0442", r.text)
+        self.assertIn("\u043f\u043e\u0434\u043d\u0438\u043c\u0438 \u0440\u0435\u043b\u044c\u0435\u0444", r.text)
+        self.assertIn("map.adt", r.text)
+
+    def test_export_404_for_unknown_chat(self):
+        from unittest import mock
+
+        from starlette.testclient import TestClient
+
+        with mock.patch.object(app.chat_store, "load_chat", lambda cid: None):
+            r = TestClient(app.app, base_url="http://127.0.0.1:8000").get("/api/chats/zzzzzz999999/export")
+        self.assertEqual(r.status_code, 404)
+
+    def test_export_strips_html_markup(self):
+        from unittest import mock
+
+        from starlette.testclient import TestClient
+
+        chat = {
+            "id": "abcdef123456",
+            "title": "t",
+            "created": 0.0,
+            "updated": 0.0,
+            "messages": [
+                {"role": "assistant", "text": '<div class="welcome"><b>Hi</b> there</div>',
+                 "attachments": [], "ts": 0.0},
+            ],
+        }
+        with mock.patch.object(app.chat_store, "load_chat", lambda cid: chat):
+            r = TestClient(app.app, base_url="http://127.0.0.1:8000").get("/api/chats/abcdef123456/export")
+        self.assertNotIn("<div", r.text)
+        self.assertIn("Hi there", r.text)
+
+
+class FeedbackEndpointTest(unittest.TestCase):
+    def test_feedback_writes_jsonl(self):
+        import json as json_mod
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from starlette.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fb = Path(tmp) / "feedback.jsonl"
+            with mock.patch.object(app, "FEEDBACK_PATH", fb):
+                r = TestClient(app.app, base_url="http://127.0.0.1:8000").post(
+                    "/api/feedback",
+                    json={"chat_id": "abcdef123456", "rating": "up", "message": "ok"},
+                )
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertTrue(r.json()["ok"])
+            record = json_mod.loads(fb.read_text(encoding="utf-8").strip())
+            self.assertEqual(record["rating"], "up")
+            self.assertEqual(record["message"], "ok")
+            self.assertEqual(record["chat_id"], "abcdef123456")
+
+    def test_feedback_rejects_bad_rating(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from starlette.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fb = Path(tmp) / "feedback.jsonl"
+            with mock.patch.object(app, "FEEDBACK_PATH", fb):
+                r = TestClient(app.app, base_url="http://127.0.0.1:8000").post("/api/feedback", json={"rating": "meh"})
+            self.assertEqual(r.status_code, 400)
+            self.assertFalse(fb.exists())

@@ -50,6 +50,24 @@ def _split_part_suffix(path: Path) -> str | None:
     return None
 
 
+_ADT_CACHE: dict[Path, tuple[int, int, bytes]] = {}
+_ADT_CACHE_LIMIT = 48
+
+
+def _cache_stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def store_adt_bytes(path: Path, data: bytes | bytearray) -> None:
+    """Write ADT bytes and drop the stale cache entry for that path."""
+    path.write_bytes(bytes(data))
+    _ADT_CACHE.pop(path, None)
+
+
 def _load_adt(path: Path) -> bytes:
     part = _split_part_suffix(path)
     if part:
@@ -57,6 +75,11 @@ def _load_adt(path: Path) -> bytes:
             f"'{path.name}' — это файл текстур или объектов конверченной карты (9.2.7), рельефа и воды "
             "в нём нет. Правь root-файл этого тайла — файл с тем же именем, но без суффикса."
         )
+    stamp = _cache_stamp(path)
+    if stamp is not None:
+        cached = _ADT_CACHE.get(path)
+        if cached is not None and (cached[0], cached[1]) == stamp:
+            return cached[2]
     data = path.read_bytes()
     names = [name for name, _, _ in _chunks(data)]
     if "MVER" not in names:
@@ -79,6 +102,10 @@ def _load_adt(path: Path) -> bytes:
         raise agents.ToolError(
             f"'{path.name}' — файл усечён или повреждён: найдено {mcnk_count} MCNK-чанков вместо 256."
         )
+    if stamp is not None:
+        _ADT_CACHE[path] = (stamp[0], stamp[1], data)
+        if len(_ADT_CACHE) > _ADT_CACHE_LIMIT:
+            _ADT_CACHE.pop(next(iter(_ADT_CACHE)))
     return data
 
 
@@ -886,7 +913,7 @@ async def adt_shape_terrain(
             "Re-run with dry_run=false to apply (the file will be auto-backed up)."
         )
     result = _edited_path(target, out)
-    result.write_bytes(bytes(data))
+    store_adt_bytes(result, data)
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"(preset={preset}, height={height}, noise={noise}, terrace={terrace}; "
@@ -1073,7 +1100,7 @@ async def adt_erode(
             "Re-run with dry_run=false to apply (the file will be auto-backed up)."
         )
     result = _edited_path(target, out)
-    result.write_bytes(bytes(data))
+    store_adt_bytes(result, data)
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"({changed_vertices} vertices weathered, {seams_before} border mismatches averaged). "
@@ -1239,7 +1266,7 @@ async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
             "nothing to fix: no flag/data mismatches found (run adt_water_report for details)"
         )
     result = _edited_path(target, out)
-    result.write_bytes(bytes(data))
+    store_adt_bytes(result, data)
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"(water flag set on {flag_added} chunks, cleared on {flag_cleared}; "
@@ -1385,7 +1412,7 @@ async def adt_adjust_terrain(
             "Re-run with dry_run=false to apply (the file will be auto-backed up)."
         )
     result = _edited_path(target, out)
-    result.write_bytes(bytes(data))
+    store_adt_bytes(result, data)
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"({changed_chunks} chunks, {changed_vertices} vertices updated). "
@@ -1484,7 +1511,7 @@ async def adt_edit_doodads(
         scale,
     )
     result = _edited_path(target, out)
-    result.write_bytes(bytes(data))
+    store_adt_bytes(result, data)
     what = []
     if move_x or move_y or move_z:
         what.append(f"moved by ({move_x}, {move_y}, {move_z})")
@@ -1531,7 +1558,7 @@ async def adt_edit_wmos(
         None,
     )
     result = _edited_path(target, out)
-    result.write_bytes(bytes(data))
+    store_adt_bytes(result, data)
     what = []
     if move_x or move_y or move_z:
         what.append(f"moved by ({move_x}, {move_y}, {move_z})")

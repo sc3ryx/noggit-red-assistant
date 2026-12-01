@@ -27,6 +27,7 @@ class WorkspaceTestCase(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
+        adt_tools._ADT_CACHE.clear()
 
     def tearDown(self):
         shutil.rmtree(self._tmp, ignore_errors=True)

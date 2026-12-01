@@ -26,6 +26,7 @@ from adt_tools import (
     _mh2o_summary,
     _resolve,
     adt_check,
+    store_adt_bytes,
 )
 from workspace_tools import (
     BACKUPS_DIR,
@@ -286,7 +287,7 @@ async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
     written = []
     for path, buf in pending.items():
         out_path = _next_edited_path(path)
-        out_path.write_bytes(bytes(buf))
+        store_adt_bytes(out_path, buf)
         written.append(out_path.name)
 
     lines = [f"Устранено несовпадений вершин: {fixed_vertices}."]
