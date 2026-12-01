@@ -17,8 +17,10 @@ from mistralai import agents
 
 from workspace_tools import (
     WORKSPACE_DIR,
+    _active_tool_name,
     backup_file,
     match_pattern,
+    note_map_change,
     resolve_file_fuzzy,
     resolve_in_workspace,
 )
@@ -67,6 +69,13 @@ def store_adt_bytes(path: Path, data: bytes | bytearray) -> None:
     """Write ADT bytes and drop the stale cache entry for that path."""
     path.write_bytes(bytes(data))
     _ADT_CACHE.pop(path, None)
+    try:
+        note_map_change(
+            _active_tool_name.get(),
+            path.relative_to(WORKSPACE_DIR).as_posix(),
+        )
+    except Exception:
+        pass
 
 
 def _load_adt(path: Path) -> bytes:
@@ -277,8 +286,13 @@ def _adt_check_report(target: Path) -> dict[str, object]:
     has_mcin = any(name == "MCIN" for name, _, _ in _chunks(data))
 
     warnings: list[str] = []
+    semantic: list[str] = []
     mcnk_count = 0
     water_chunks_mclq = 0
+    height_abs_min: float | None = None
+    height_abs_max: float | None = None
+    step_max = 0.0
+    step_chunk: tuple[int, int] | None = None
 
     tile_match = None
     stem = target.stem
@@ -291,10 +305,36 @@ def _adt_check_report(target: Path) -> dict[str, object]:
         mcnk_count += 1
         flags, index_x, index_y, n_layers = struct.unpack_from("<IIII", data, mcnk_off + 8)
         pos_x, pos_y, pos_z = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
-        del pos_y, pos_z
-        cvt_off, _ = _find_subchunk(data, mcnk_off, "MCVT")
+        cvt_off, cvt_size = _find_subchunk(data, mcnk_off, "MCVT")
         if cvt_off is None:
             warnings.append(f"chunk [{index_x},{index_y}]: no MCVT height data")
+        elif cvt_size >= 145 * 4:
+            try:
+                heights = struct.unpack_from("<145f", data, cvt_off + 8)
+            except struct.error:
+                heights = None
+            if heights is not None:
+                lo, hi = min(heights), max(heights)
+                if height_abs_min is None:
+                    height_abs_min, height_abs_max = pos_z + lo, pos_z + hi
+                else:
+                    height_abs_min = min(height_abs_min, pos_z + lo)
+                    height_abs_max = max(height_abs_max, pos_z + hi)
+                for i, j in _MCVT_NEIGHBOR_PAIRS:
+                    step = abs(heights[i] - heights[j])
+                    if step > step_max:
+                        step_max = step
+                        step_chunk = (index_x, index_y)
+                if flags & 0x4:
+                    clq_off, clq_size = _find_subchunk(data, mcnk_off, "MCLQ")
+                    if clq_off is not None and clq_size >= 16:
+                        wmin, wmax = struct.unpack_from("<ff", data, clq_off + 8)
+                        if wmax - (pos_z + hi) > _SEMANTIC_WATER_ABOVE:
+                            semantic.append(
+                                f"chunk [{index_x},{index_y}]: water level {wmax:.0f} is "
+                                f"{wmax - (pos_z + hi):.0f} yards above the highest terrain "
+                                "point - inverted or flooded water"
+                            )
         if has_mcin and n_layers > 4:
             warnings.append(f"chunk [{index_x},{index_y}]: {n_layers} texture layers (3.3.5 supports max 4)")
         if flags & 0x4:
@@ -309,6 +349,26 @@ def _adt_check_report(target: Path) -> dict[str, object]:
 
     if mcnk_count != 256:
         warnings.append(f"expected 256 MCNK chunks, found {mcnk_count}")
+    if height_abs_min is not None and (
+        height_abs_min < _SEMANTIC_HEIGHT_MIN or height_abs_max > _SEMANTIC_HEIGHT_MAX
+    ):
+        semantic.insert(
+            0,
+            f"terrain heights [{height_abs_min:.0f}..{height_abs_max:.0f}] yards are outside the "
+            "sane range [-2000..10000] - the client may show void or float the camera",
+        )
+    if step_max > _SEMANTIC_STEP_MAX and step_chunk is not None:
+        semantic.append(
+            f"near-vertical wall: {step_max:.0f} yards between adjacent vertices in chunk "
+            f"[{step_chunk[0]},{step_chunk[1]}] (~86°+ slope) - usually an edit artifact"
+        )
+    if semantic:
+        warnings.extend(semantic[:_SEMANTIC_WARN_CAP])
+        if len(semantic) > _SEMANTIC_WARN_CAP:
+            warnings.append(
+                f"...and {len(semantic) - _SEMANTIC_WARN_CAP} more terrain-geometry "
+                "warnings (water/height/slope)"
+            )
     if water_chunks_mclq and "MH2O" in [n for n, _, _ in _chunks(data)]:
         warnings.append(
             "both MH2O and MCLQ water present; MCLQ flag mismatch can crash the client"
@@ -333,10 +393,17 @@ def _adt_check_report(target: Path) -> dict[str, object]:
 async def adt_check(path: str) -> dict[str, object]:
     """Sanity-check an ADT (3.3.5 unsplit or split root) for common corruption that crashes
     the client: chunk count, missing height data, header position vs tile coordinates, layer
-    counts, water type flags. Run it on any ADT that crashes Noggit or the game."""
+    counts, water type flags - plus terrain geometry sanity (heights in [-2000..10000] yards,
+    near-vertical walls 86°+, water far above terrain). Run it on any ADT that crashes Noggit
+    or the game, and after any terrain edit."""
     return _adt_check_report(_resolve(path))
 
 
+_SEMANTIC_HEIGHT_MIN = -2000.0
+_SEMANTIC_HEIGHT_MAX = 10000.0
+_SEMANTIC_STEP_MAX = 60.0
+_SEMANTIC_WATER_ABOVE = 100.0
+_SEMANTIC_WARN_CAP = 4
 _AUDIT_PROBLEM_CAP = 40
 
 
@@ -1285,6 +1352,17 @@ for _k in range(9):
     if _k < 8:
         for _col in range(8):
             _MCVT_OFFSETS.append(((-_col - 0.5) * _MCVT_UNIT, (-_k - 0.5) * _MCVT_UNIT))
+
+_MCVT_NEIGHBOR_PAIRS: list[tuple[int, int]] = []
+for _i, (_x1, _y1) in enumerate(_MCVT_OFFSETS):
+    for _j in range(_i + 1, len(_MCVT_OFFSETS)):
+        _x2, _y2 = _MCVT_OFFSETS[_j]
+        if (
+            abs(abs(_x1 - _x2) - _MCVT_UNIT) < 0.01 and abs(_y1 - _y2) < 0.01
+        ) or (
+            abs(abs(_y1 - _y2) - _MCVT_UNIT) < 0.01 and abs(_x1 - _x2) < 0.01
+        ):
+            _MCVT_NEIGHBOR_PAIRS.append((_i, _j))
 
 
 def _require_finite(**named: float | None) -> None:

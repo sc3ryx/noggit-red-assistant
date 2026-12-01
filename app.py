@@ -3761,6 +3761,20 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         + "\n— these tool actions were ALREADY performed. Do NOT repeat them; "
                         "verify results with read-only tools if unsure.)"
                     )
+                if fresh:
+                    map_state = workspace_tools.read_map_state(limit=8)
+                    if map_state:
+                        state_lines = "\n".join(
+                            f"- {e.get('ts', '')} {e.get('tool', '')}: {e.get('file', '')}"
+                            for e in map_state
+                        )
+                        full_message += (
+                            "\n\n(MAP CHANGE LOG from workspace/.map_state.json - recent edits to "
+                            "the map files in the workspace, most recent last:\n"
+                            + state_lines
+                            + "\n— take this history into account: build on past edits instead of "
+                            "redoing or undoing them.)"
+                        )
                 if message and _PAST_REF_RE.search(message):
                     try:
                         past_hits = chat_store.search_history(message, limit=8)[:3]
@@ -3826,6 +3840,10 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         elif entry.__class__.__name__ == "ToolCallEntry":
                             tool_call_count[0] += 1
                             _tool_timing_start(tool_pending, entry.name.split(".")[-1], time.monotonic())
+                            try:
+                                workspace_tools._active_tool_name.set(entry.name.split(".")[-1])
+                            except Exception:
+                                pass
                             try:
                                 log = _CHAT_TOOL_LOG.setdefault(cid, [])
                                 log.append(

@@ -105,6 +105,7 @@ from vision_tools import describe_screenshot
 from wdl_tools import wdl_check_against_adt, wdl_info, wdl_sync_from_adt
 from web_tools import fetch_web_page, search_youtube, web_search
 from workspace_tools import (
+    diagnose_regression,
     extract_archive,
     list_archive_contents,
     list_backups,
@@ -952,6 +953,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - install into client -> install_map_to_client {"client_path": "<folder>"} (3.3.5; for 9.2.7 it returns MapUpconverter steps - relay them briefly). Path is remembered - ask once.
 - user's saved folders (3.3.5 maps source, Noggit Red program, MapUpconverter, delivery folder) -> show_paths; user names a folder -> set_paths (permanent). client_wotlk is a READ-ONLY source of 3.3.5 maps; noggit_red is the program folder. Find a map's files (root/_tex/_obj/wdt/wdl) across those folders -> locate_map_files. Copy map files into the workspace for editing -> copy_map_files (default target unpacked/<map>; tiles then sit at unpacked/<map>/<map>_<x>_<y>.adt - one level, never deeper; explicit destination for the delivery folder). After edits deliver results -> export_edited_files (copies the latest edited_<time>.rar archive with all changed files into the delivery folder). NEVER write into the Noggit Red folder, the maps source or any game client yourself; install_map_to_client only on an explicit user request.
 - broken distant horizon after terrain edits -> wdl_sync_from_adt
+- "worked before, broken now" -> diagnose_regression(path) (compares the file with its auto-backups, read-only, names the culprit edit and the restore_backup command)
 - in-game coordinates to tiles -> tile_from_world_coords, tiles_in_bbox
 - preview -> map_preview: when the user asks to see the map, AND for place localization (compare the screenshot with the terrain, confirm the spot). NEVER call map_preview automatically after edits; adt_diff_preview(path) after a terrain edit is fine.
 - Noggit UI, hotkeys, modding how-to -> search_knowledge FIRST (it has guides, error catalog, 9.2.7/conversion, ADT format), quote hotkeys with get_hotkey; a truncated section -> get_document reads the whole document.
@@ -1028,6 +1030,7 @@ _ALL_TOOLS = [
         wdl_sync_from_adt,
         list_backups,
         restore_backup,
+        diagnose_regression,
         describe_screenshot,
         adt_check_seams,
         adt_fix_seams,
@@ -1075,6 +1078,9 @@ _GROQ_TOOLS = [
     adt_validate_after_edit,
     map_preview,
     adt_diff_preview,
+    list_backups,
+    restore_backup,
+    diagnose_regression,
     install_map_to_client,
     set_paths,
     show_paths,
@@ -1148,6 +1154,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - Honesty: you cannot launch the game; check programmatically with adt_check / seams / map_preview and say so.
 - broken distant horizon -> wdl_sync_from_adt
 - show what a terrain edit changed -> adt_diff_preview(path); edits touching >4 tiles -> dry_run=true first, show the plan, WAIT, then dry_run=false
+- "worked before, broken now" -> diagnose_regression(path) (compares with auto-backups, read-only) -> restore_backup(name) to roll back
 - coordinates -> tile_from_world_coords
 - preview -> map_preview when the user asks to see the map, and for place localization (compare with the screenshot, confirm the spot). NEVER call map_preview automatically after edits; adt_diff_preview(path) after a terrain edit is fine.
 - 9.2.7/conversion/uncertain -> search_knowledge FIRST (get_document reads a doc in full); say what is uncertain instead of guessing.

@@ -21,7 +21,7 @@ class BatchTerrainTests(WorkspaceTestCase):
 
     def test_processes_more_than_64_files(self):
         self.make_tiles(70)
-        result = run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", 2.0))
+        result = run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", 2.0, confirm=True))
         self.assertEqual(result["files_found"], 70)
         self.assertEqual(result["processed"], 70)
         self.assertEqual(result["files_saved"], 70)

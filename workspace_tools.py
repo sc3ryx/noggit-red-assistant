@@ -3,6 +3,7 @@
 import contextvars
 import fnmatch
 import io
+import json
 import os
 import re
 import shutil
@@ -46,6 +47,49 @@ def report_stage(text: str) -> None:
         sink(text)
     except Exception:
         pass
+
+
+_active_tool_name: contextvars.ContextVar = contextvars.ContextVar("noggit_active_tool", default="")
+
+
+def note_map_change(tool: str, target: str) -> None:
+    """Append a change record to workspace/.map_state.json (best-effort, never raises)."""
+    try:
+        state_file = WORKSPACE_DIR / ".map_state.json"
+        entries: list = []
+        if state_file.is_file():
+            try:
+                loaded = json.loads(state_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, list):
+                    entries = loaded
+            except (OSError, ValueError):
+                entries = []
+        entries.append({
+            "ts": time.strftime("%Y-%m-%d %H:%M"),
+            "tool": tool or "edit",
+            "file": target,
+        })
+        if len(entries) > 500:
+            entries = entries[-400:]
+        tmp = state_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(entries, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(state_file)
+    except Exception:
+        pass
+
+
+def read_map_state(limit: int = 12) -> list[dict[str, str]]:
+    """Read the last map change records from workspace/.map_state.json ([] when none)."""
+    try:
+        state_file = WORKSPACE_DIR / ".map_state.json"
+        if not state_file.is_file():
+            return []
+        loaded = json.loads(state_file.read_text(encoding="utf-8"))
+        if not isinstance(loaded, list):
+            return []
+        return [e for e in loaded if isinstance(e, dict)][-limit:]
+    except Exception:
+        return []
 
 
 MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024
@@ -326,9 +370,131 @@ async def restore_backup(name: str) -> str:
     if restored.exists():
         backup_file(restored)
     shutil.copy2(backup_path, restored)
+    note_map_change("restore_backup", restored.relative_to(WORKSPACE_DIR).as_posix())
     return (
         f"Restored '{restored.relative_to(WORKSPACE_DIR).as_posix()}' from backup."
     )
+
+
+@agents.tool(model_access="direct")
+async def diagnose_regression(path: str) -> dict[str, object]:
+    """'It worked before, it is broken now'? Compares the current workspace file with its automatic
+    backup copies (newest first) and reports which backup first differs, since when, and - for ADT
+    files - which of the two passes adt_check. Read-only: changes nothing. Use restore_backup with the
+    reported backup name to roll back."""
+    target = resolve_in_workspace(path)
+    if not target.is_file():
+        raise agents.ToolError(f"файл '{path}' не найден в workspace - вызови list_workspace_files.")
+    rel = target.relative_to(WORKSPACE_DIR).as_posix()
+    current = target.read_bytes()
+
+    candidates: list[Path] = []
+    if BACKUPS_DIR.is_dir():
+        for backup_path in BACKUPS_DIR.rglob("*.bak"):
+            rel_without_bak = backup_path.relative_to(BACKUPS_DIR).as_posix().removesuffix(".bak")
+            match = re.match(r"^(?:(.+)\.)?\d{8}-\d{6}(?:_\d+)?(?:\.([^.]+))?$", rel_without_bak)
+            if not match:
+                continue
+            if match.group(1):
+                original = ".".join(p for p in (match.group(1), match.group(2)) if p)
+            else:
+                original = rel_without_bak
+            if original == rel:
+                candidates.append(backup_path)
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+
+    result: dict[str, object] = {
+        "file": rel,
+        "current_size_bytes": len(current),
+        "backups_found": len(candidates),
+    }
+    if not candidates:
+        result["verdict"] = (
+            "бэкапов для этого файла нет - откатить нечего. "
+            "Если файл был сломан изначально, попроси у пользователя исходник."
+        )
+        return result
+
+    matches_newest = False
+    try:
+        matches_newest = candidates[0].read_bytes() == current
+    except OSError:
+        pass
+    result["current_matches_newest_backup"] = matches_newest
+
+    first_diff: Path | None = None
+    checked = 0
+    for backup_path in candidates:
+        if checked >= 10:
+            break
+        checked += 1
+        try:
+            if backup_path.read_bytes() != current:
+                first_diff = backup_path
+                break
+        except OSError:
+            continue
+
+    current_warnings: list[str] | None = None
+    backup_warnings: list[str] | None = None
+    if target.suffix.lower() == ".adt":
+        from adt_tools import _ADT_CACHE, _adt_check_report
+
+        try:
+            current_warnings = list(_adt_check_report(target)["warnings"])
+        except Exception:
+            current_warnings = None
+        if first_diff is not None:
+            probe = WORKSPACE_DIR / f".__regression_probe_{os.getpid()}.adt"
+            try:
+                shutil.copy2(first_diff, probe)
+                backup_warnings = list(_adt_check_report(probe)["warnings"])
+            except Exception:
+                backup_warnings = None
+            finally:
+                try:
+                    probe.unlink(missing_ok=True)
+                    _ADT_CACHE.pop(probe, None)
+                except Exception:
+                    pass
+    result["current_adt_check"] = current_warnings
+    result["backup_adt_check"] = backup_warnings
+
+    if first_diff is None:
+        result["verdict"] = (
+            "текущий файл байт-в-байт совпадает со всеми последними бэкапами - "
+            "правки после них не сохранялись; проблема, скорее всего, была в файле изначально."
+        )
+        return result
+
+    backup_name = first_diff.relative_to(BACKUPS_DIR).as_posix()
+    result["first_differing_backup"] = {
+        "name": backup_name,
+        "time": first_diff.stat().st_mtime,
+        "size_bytes": first_diff.stat().st_size,
+    }
+    if matches_newest:
+        result["verdict"] = (
+            f"файл совпадает с последним бэкапом ({backup_name}); отличия есть только со "
+            "старыми копиями."
+        )
+    elif (
+        current_warnings is not None
+        and backup_warnings is not None
+        and backup_warnings == ["no problems detected"]
+        and current_warnings != ["no problems detected"]
+    ):
+        result["verdict"] = (
+            f"в текущей версии {len(current_warnings)} предупреждений adt_check, а в бэкапе "
+            f"{backup_name} их нет - повредила одна из последних правок. Откат: "
+            f"restore_backup('{backup_name}') (текущая версия сама сохранится в бэкап)."
+        )
+    else:
+        result["verdict"] = (
+            f"ближайшее состояние до правки - бэкап {backup_name}. Откат: "
+            f"restore_backup('{backup_name}') (текущая версия сама сохранится в бэкап)."
+        )
+    return result
 
 
 @agents.tool(model_access="direct")

@@ -4,6 +4,7 @@ Reuses the low-level ADT internals from adt_tools. All edits are written in plac
 (same file names; the previous version is auto-backed up and restorable).
 """
 
+import re
 import struct
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from adt_tools import (
 from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern, report_stage
 
 _RESULT_DETAIL_CAP = 100
+_BATCH_CONFIRM_TILES = 32
 
 BATCH_CANCEL = False
 
@@ -88,11 +90,14 @@ async def adt_batch_terrain(
     center_y: float | None = None,
     radius: float | None = None,
     dry_run: bool = False,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Apply one terrain edit to MANY ADT tiles at once. pattern: filename wildcard ("*.adt", "my_map_*.adt").
     mode: "shift" (amount<0 lowers), "dome", "bowl" (need center_x/center_y/radius; world coords work across tile borders),
     "flatten_to" (Z=amount). Edits files in place (same names; previous versions auto-backed up).
     dry_run: true = report what would change per tile and change NOTHING - use it for wide patterns before applying.
+    confirm: patterns matching more than 32 tiles are refused without confirm=true - run dry_run first, show the
+    user the forecast, then repeat the exact same call with confirm=true to apply.
     """
     global BATCH_CANCEL
     _require_finite(amount=amount, center_x=center_x, center_y=center_y, radius=radius)
@@ -113,6 +118,12 @@ async def adt_batch_terrain(
         return value + amount * factor if mode == "dome" else value - amount * factor
 
     tiles = _workspace_adts(pattern)
+    if len(tiles) > _BATCH_CONFIRM_TILES and not confirm and not dry_run:
+        raise agents.ToolError(
+            f"маска '{pattern}' затрагивает {len(tiles)} тайлов - это массовая правка. "
+            "Сначала вызови с dry_run=true и покажи прогноз; для настоящей правки повтори "
+            "тот же вызов с confirm=true."
+        )
     results: list[dict[str, object]] = []
     cancelled = False
     if len(tiles) > 4:
@@ -182,9 +193,11 @@ async def adt_batch_objects(
     rotate_y: float = 0.0,
     rotate_z: float = 0.0,
     scale: float | None = None,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Move/rotate/scale ONE placement (same unique_id) across MANY ADT tiles - for objects on tile borders.
     pattern: filename wildcard. kind: "doodads" (M2) or "wmos". Find unique_id with adt_info. Edits files in place (previous versions auto-backed up).
+    confirm: patterns matching more than 32 tiles are refused without confirm=true - repeat the call with confirm=true to apply.
     """
     _require_finite(move_x=move_x, move_y=move_y, move_z=move_z,
                     rotate_x=rotate_x, rotate_y=rotate_y, rotate_z=rotate_z, scale=scale)
@@ -198,6 +211,11 @@ async def adt_batch_objects(
     delta_rot = (rotate_x, rotate_y, rotate_z) if (rotate_x or rotate_y or rotate_z) else None
 
     tiles = _workspace_adts(pattern)
+    if len(tiles) > _BATCH_CONFIRM_TILES and not confirm:
+        raise agents.ToolError(
+            f"маска '{pattern}' затрагивает {len(tiles)} тайлов - это массовая правка. "
+            "Повтори тот же вызов с confirm=true, чтобы применить её ко всем."
+        )
     results: list[dict[str, object]] = []
     if len(tiles) > 4:
         report_stage(f"Объекты на {len(tiles)} тайлах")
@@ -240,10 +258,14 @@ def _map_prefix(adts: list[Path]) -> str | None:
 
 
 @agents.tool(model_access="direct")
-async def adt_audit_map(map_name: str | None = None) -> dict[str, object]:
+async def adt_audit_map(map_name: str | None = None, sort_by: str = "file") -> dict[str, object]:
     """Audit a whole map via its WDT: declared vs on-disk tiles plus a quick per-tile health check (chunks, heights,
     placements). Pass map_name to pick a map, otherwise the single WDT in the workspace is used.
+    sort_by: "severity" puts the worst tiles first and adds problem_groups (grouped problem types with
+    the tiles affected - start fixing from the largest group).
     """
+    if sort_by not in ("file", "severity"):
+        raise agents.ToolError("sort_by must be 'file' or 'severity'")
     wdts = [p for p in WORKSPACE_DIR.rglob("*") if p.is_file() and p.suffix.lower() == ".wdt"]
     if map_name:
         wdts = [p for p in wdts if map_name.lower() in p.stem.lower()]
@@ -326,6 +348,28 @@ async def adt_audit_map(map_name: str | None = None) -> dict[str, object]:
         total_problems += len(problems)
         tile_reports.append(report)
 
+    if sort_by == "severity":
+        tiles_shown_source = sorted(
+            tile_reports, key=lambda r: (-len(r["problems"]), str(r["file"]))
+        )
+    else:
+        tiles_shown_source = tile_reports
+
+    problem_groups_map: dict[str, dict[str, object]] = {}
+    for tile_report in tile_reports:
+        for problem in tile_report["problems"]:
+            key = re.sub(r"\d+", "N", str(problem))[:120]
+            group = problem_groups_map.setdefault(
+                key, {"problem": key, "tiles_total": 0, "tiles": []}
+            )
+            group["tiles_total"] += 1
+            if len(group["tiles"]) < 12:
+                group["tiles"].append(tile_report["file"])
+    problem_groups = sorted(
+        problem_groups_map.values(),
+        key=lambda g: (-int(g["tiles_total"]), str(g["problem"])),
+    )
+
     expected_tiles = declared if declared else None
     missing: list[list[int]] = []
     if expected_tiles is not None:
@@ -348,7 +392,8 @@ async def adt_audit_map(map_name: str | None = None) -> dict[str, object]:
         "tiles_healthy": sum(1 for r in tile_reports if not r["problems"]),
         "tiles_with_problems": sum(1 for r in tile_reports if r["problems"]),
         "total_problems": total_problems,
-        "tiles": tile_reports[:_RESULT_DETAIL_CAP],
+        "problem_groups": problem_groups[:20],
+        "tiles": tiles_shown_source[:_RESULT_DETAIL_CAP],
     }
     if len(tile_reports) > _RESULT_DETAIL_CAP:
         summary_note = (
