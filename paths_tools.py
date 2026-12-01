@@ -20,6 +20,166 @@ from pathlib import Path
 from mistralai import agents
 
 PATH_KEYS = ("client_wotlk", "noggit_red", "upconverter", "upconverter_output")
+
+# A zone is NOT a map: a weak local model keeps passing zone names (icecrown,
+# "Ледяная Корона") as map_name. Resolve known zones to their continent map so
+# the tools work whatever the model guessed. Keys are normalized (lowercase,
+# apostrophes/dashes dropped).
+ZONE_TO_MAP: dict[str, str] = {
+    # Northrend
+    "icecrown": "northrend", "ледяная корона": "northrend",
+    "шолозар": "northrend", "sholazar basin": "northrend", "sholazar": "northrend",
+    "зулдрак": "northrend", "zul drak": "northrend", "zuldraq": "northrend",
+    "драконий погост": "northrend", "dragonblight": "northrend",
+    "борейская тундра": "northrend", "borean tundra": "northrend",
+    "ревущий фьорд": "northrend", "howling fjord": "northrend",
+    "гризли холмы": "northrend", "grizzly hills": "northrend",
+    "штормовые пики": "northrend", "storm peaks": "northrend",
+    "озеро ледяных оков": "northrend", "wintergrasp": "northrend",
+    "даларан": "northrend", "dalaran": "northrend",
+    "кристалл сонг": "northrend", "crystalsong forest": "northrend",
+    "зулдрак": "northrend",
+    # Kalimdor
+    "дуротар": "kalimdor", "durotar": "kalimdor",
+    "мульгор": "kalimdor", "mulgore": "kalimdor",
+    "пустоши": "kalimdor", "the barrens": "kalimdor", "barrens": "kalimdor",
+    "ясный лес": "kalimdor", "ashenvale": "kalimdor",
+    "стоналон": "kalimdor", "stonetalon": "kalimdor",
+    "опустошенные земли": "kalimdor", "desolace": "kalimdor",
+    "пыльное болото": "kalimdor", "dustwallow": "kalimdor",
+    "фералас": "kalimdor", "feralas": "kalimdor",
+    "тысяча игл": "kalimdor", "thousand needles": "kalimdor",
+    "танарис": "kalimdor", "tanaris": "kalimdor",
+    "кратер унгоро": "kalimdor", "un goro crater": "kalimdor", "ungoro": "kalimdor",
+    "силитус": "kalimdor", "silithus": "kalimdor",
+    "оскверненный лес": "kalimdor", "felwood": "kalimdor",
+    "зимняя пустошь": "kalimdor", "winterspring": "kalimdor",
+    "азшара": "kalimdor", "azshara": "kalimdor",
+    "телдрассил": "kalimdor", "teldrassil": "kalimdor",
+    "темные берега": "kalimdor", "darkshore": "kalimdor",
+    # Eastern kingdoms
+    "элвинн": "azeroth", "elwynn": "azeroth",
+    "западный край": "azeroth", "westfall": "azeroth",
+    "красногорье": "azeroth", "redridge": "azeroth",
+    "сумеречный лес": "azeroth", "duskwood": "azeroth",
+    "тернистая долина": "azeroth", "stranglethorn": "azeroth",
+    "пылающие степи": "azeroth", "burning steppes": "azeroth",
+    "палящее ущелье": "azeroth", "searing gorge": "azeroth",
+    "бедлендс": "azeroth", "badlands": "azeroth",
+    "болото печали": "azeroth", "swamp of sorrows": "azeroth",
+    "нагорье араты": "azeroth", "arathi highlands": "azeroth", "arathi": "azeroth",
+    "влажные земли": "azeroth", "wetlands": "azeroth",
+    "лох модан": "azeroth", "loch modan": "azeroth",
+    "дун морог": "azeroth", "dun morogh": "azeroth",
+    "тирифал": "azeroth", "tirisfal": "azeroth",
+    "серебряный бор": "azeroth", "silverpine": "azeroth",
+    "альтерак": "azeroth", "alterac": "azeroth",
+    "хилсбрад": "azeroth", "hillsbrad": "azeroth",
+    "восточные чумные земли": "azeroth", "eastern plaguelands": "azeroth",
+    "западные чумные земли": "azeroth", "western plaguelands": "azeroth",
+    # Outland
+    "полуостров адского пламени": "outland", "hellfire peninsula": "outland",
+    "зангартопь": "outland", "zangarmarsh": "outland",
+    "лес тероккар": "outland", "terokkar": "outland",
+    "пустоверть": "outland", "netherstorm": "outland",
+    "долина призрачной луны": "outland", "shadowmoon valley": "outland",
+    "награнд": "outland", "nagrand": "outland",
+    # Draenor (WoD) - only unambiguous zones; nagrand/shadowmoon are ambiguous
+    "горгронд": "draenor", "gorgrond": "draenor",
+    "таладор": "draenor", "talador": "draenor",
+    "шпили арака": "draenor", "spires of arak": "draenor",
+    "джунгли танаана": "draenor", "tanaan jungle": "draenor",
+    "гребень мороза и огня": "draenor", "frostfire ridge": "draenor",
+    # Pandaria
+    "нефритовый лес": "pandaria", "jade forest": "pandaria",
+    "долина четырех ветров": "pandaria", "valley of the four winds": "pandaria",
+    "вершина кунь лай": "pandaria", "kun lai summit": "pandaria",
+    "жуткие пустоши": "pandaria", "dread wastes": "pandaria",
+    "долина вечного цвета": "pandaria", "vale of eternal blossoms": "pandaria",
+    # Broken Isles
+    "штормхейм": "brokenisles", "stormheim": "brokenisles",
+    "вальшара": "brokenisles", "val sharah": "brokenisles",
+    "высокогорье": "brokenisles", "highmountain": "brokenisles",
+    "сурамар": "brokenisles", "suramar": "brokenisles",
+    "азсуна": "brokenisles", "azsuna": "brokenisles",
+    # Zandalar / Kul Tiras
+    "зулдазар": "zandalar", "zul dar": "zandalar", "zuldazar": "zandalar",
+    "назмир": "zandalar", "nazmir": "zandalar",
+    "вольдун": "zandalar", "vol dun": "zandalar",
+    "тирагард": "kultiras", "tiragarde sound": "kultiras",
+    "друствар": "kultiras", "drustvar": "kultiras",
+    "долина штормовых песней": "kultiras", "stormsong valley": "kultiras",
+}
+
+_CONTINENTS = {"northrend", "kalimdor", "azeroth", "outland", "pandaria", "draenor",
+               "brokenisles", "zandalar", "kultiras"}
+
+
+def _zone_key(name: str) -> str:
+    low = name.lower().replace("'", "").replace("’", "").replace("-", " ")
+    return re.sub(r"[^a-zа-яё0-9]+", " ", low).strip()
+
+
+_ZONE_LOOKUP = {k: v for k, v in ZONE_TO_MAP.items()}
+_ZONE_LOOKUP.update({_zone_key(k): v for k, v in ZONE_TO_MAP.items()})
+_ZONE_LOOKUP.update({_zone_key(k).replace(" ", ""): v for k, v in ZONE_TO_MAP.items()})
+
+
+def _available_maps(paths: dict[str, str]) -> list[str]:
+    """Maps actually present in the saved folders: dirs under ...\\Maps that
+    hold at least one .adt or .wdt file."""
+    found: dict[str, None] = {}
+    for key in PATH_KEYS:
+        value = paths.get(key)
+        if not value:
+            continue
+        root = Path(value)
+        if not root.is_dir():
+            continue
+        try:
+            for dirpath, dirnames, _ in os.walk(root):
+                if len(Path(dirpath).parts) - len(root.parts) > 6:
+                    dirnames[:] = []
+                    continue
+                if Path(dirpath).name.lower() != "maps":
+                    continue
+                for child in dirnames:
+                    base = Path(dirpath) / child
+                    try:
+                        has_files = any(
+                            p.suffix.lower() in (".adt", ".wdt")
+                            for p in base.iterdir()
+                            if p.is_file()
+                        ) or any(base.rglob("*.adt"))
+                    except OSError:
+                        continue
+                    if has_files:
+                        found.setdefault(child, None)
+        except OSError:
+            continue
+    return sorted(found, key=str.lower)
+
+
+def resolve_zone_to_map(map_name: str) -> tuple[str, str]:
+    """Return (map_name, note): exact/substring zone->continent lookup, identity
+    for continent names and everything unknown (the caller's normal search and
+    error handling still apply to those)."""
+    raw = map_name.strip()
+    key = _zone_key(raw)
+    if not key:
+        return raw, ""
+    if key in _CONTINENTS:
+        return raw, ""
+    if key in _ZONE_LOOKUP:
+        resolved = _ZONE_LOOKUP[key]
+        return resolved, f"'{raw}' — это зона внутри карты {resolved}, искал карту {resolved}."
+    # substring match both ways ("icecrown citadel" -> icecrown)
+    for zone, resolved in _ZONE_LOOKUP.items():
+        if len(zone) < 4:
+            continue
+        if len(key) >= 4 and (key in zone or zone in key):
+            return resolved, f"'{raw}' — это зона внутри карты {resolved}, искал карту {resolved}."
+    return raw, ""
 _PATHS_FILE = Path(__file__).resolve().parent / "paths.json"
 _PART_SUFFIXES = {"tex": "_tex", "obj": "_obj", "lod": "_lod"}
 _TILE_REST_RE = re.compile(r"^\d{1,2}_\d{1,2}")
@@ -327,6 +487,7 @@ async def locate_map_files(map_name: str) -> dict[str, object]:
     map_name = _clean(map_name)
     if not map_name:
         raise agents.ToolError("Укажи имя карты, например 'northrend'.")
+    map_name, zone_note = resolve_zone_to_map(map_name)
     paths = load_paths()
     locations = []
     total_root = total_parts = 0
@@ -362,6 +523,8 @@ async def locate_map_files(map_name: str) -> dict[str, object]:
         )
         raise agents.ToolError(hint)
     note = (
+        (zone_note + " ") if zone_note else ""
+    ) + (
         f"Папка карт найдена автоматически и сохранена как источник 3.3.5: {auto_detected} "
         "(изменить или уточнить - set_paths). "
         if auto_detected
@@ -375,7 +538,14 @@ async def locate_map_files(map_name: str) -> dict[str, object]:
                 "Частей _tex/_obj нет - текстуры и объекты этой карты недоступны; попроси пользователя "
                 "добавить их из папки карты Noggit Red (World/Maps) или пересохранить карту в Noggit Red."
                 if total_root
-                else "Root-тайлы не найдены ни в одной папке (включая вложенные World\\Maps) - проверь пути через show_paths и покажи пользователю, какие карты реально лежат в сохранённых папках."
+                else (
+                f"Root-тайлы не найдены ни в одной папке (включая вложенные World\\Maps) - проверь пути через show_paths и покажи пользователю, какие карты реально лежат в сохранённых папках."
+                + (
+                    f" Карты, реально найденные в сохранённых папках: {', '.join(_available_maps(paths)[:15])}."
+                    if _available_maps(paths)
+                    else ""
+                )
+            )
             )
         )
     )
@@ -394,6 +564,7 @@ async def copy_map_files(map_name: str, destination: str = "", kinds: str = "roo
     map_name = _clean(map_name)
     if not map_name:
         raise agents.ToolError("Укажи имя карты, например 'northrend'.")
+    map_name, _zone_note_copy = resolve_zone_to_map(map_name)
     wanted = {k.strip().lower() for k in _clean(kinds).split(",") if k.strip()}
     unknown = wanted - set(_PART_SUFFIXES) - {"root", "wdt", "wdl"}
     if unknown:
@@ -411,8 +582,14 @@ async def copy_map_files(map_name: str, destination: str = "", kinds: str = "roo
             if kind in wanted and path.name not in selected:
                 selected[path.name] = path
     if not selected:
+        maps_hint = _available_maps(paths)
         raise agents.ToolError(
             f"Файлы карты '{map_name}' по выбранным kinds не найдены. Сначала вызови locate_map_files."
+            + (
+                f" Карты, реально найденные в сохранённых папках: {', '.join(maps_hint[:15])}."
+                if maps_hint
+                else ""
+            )
         )
     dest = _resolve_destination(destination, map_name)
     skipped = 0
