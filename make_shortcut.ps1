@@ -9,7 +9,7 @@ $ico = Join-Path $project "assets\assistant.ico"
 
 function New-Shortcut([string]$Name, [string]$Target, [string]$Description) {
     if (-not (Test-Path $Target)) {
-        Write-Warning "$Name: target not found: $Target - skipped"
+        Write-Warning ("{0}: target not found: {1} - skipped" -f $Name, $Target)
         return
     }
     $desktop = [Environment]::GetFolderPath("Desktop")
@@ -21,7 +21,7 @@ function New-Shortcut([string]$Name, [string]$Target, [string]$Description) {
     if (Test-Path $ico) { $sc.IconLocation = "$ico,0" }
     $sc.Description = $Description
     $sc.Save()
-    Write-Host "Shortcut created: $lnk" -ForegroundColor Green
+    Write-Host ("Shortcut created: {0}" -f $lnk) -ForegroundColor Green
 }
 
 New-Shortcut "NoggitRedAssistant" (Join-Path $project "start_assistant.bat") "Noggit Red Assistant"
