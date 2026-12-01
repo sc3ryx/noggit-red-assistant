@@ -1210,7 +1210,7 @@ _INFO_TOOLS = {
     "adt_detect_format", "search_chat_history", "list_archive_contents",
     "list_backups", "get_hotkey", "backend_info",
 }
-_LOOP_KEY_ARG = {"describe_screenshot": "image"}
+_LOOP_KEY_ARG = {"describe_screenshot": ("image", "question")}
 
 
 def reset_tool_loop_guard() -> None:
@@ -1246,13 +1246,15 @@ def _guard_tool(tool: Any) -> None:
         call_args = hkwargs.get("args")
         key_arg = _LOOP_KEY_ARG.get(tool_name)
         if key_arg is not None and call_args is not None:
+            keys = (key_arg,) if isinstance(key_arg, str) else tuple(key_arg)
             if hasattr(call_args, "model_dump"):
                 try:
-                    payload = {key_arg: str(call_args.model_dump(mode="json").get(key_arg))[:200]}
+                    dumped = call_args.model_dump(mode="json")
+                    payload = {k: str(dumped.get(k))[:200] for k in keys}
                 except Exception:
                     payload = {"raw": str(call_args)[:400]}
             elif isinstance(call_args, dict):
-                payload = {key_arg: str(call_args.get(key_arg))[:200]}
+                payload = {k: str(call_args.get(k))[:200] for k in keys}
             else:
                 payload = {"raw": str(call_args)[:400]}
         elif call_args is not None and hasattr(call_args, "model_dump"):

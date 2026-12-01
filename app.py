@@ -1069,14 +1069,14 @@ PAGE = r"""<!DOCTYPE html>
       <div class="brand-name">Noggit <span class="red-word">Red</span> Ассистент</div>
     </div>
     <button id="exportchat" title="Скачать текущую переписку в Markdown-файле">⬇ Экспорт чата</button>
+    <button id="testmapbtn" title="Создать в workspace маленькую тестовую карту — попробуй правки рельефа без риска для своей карты">🧪 Тестовая карта</button>
+    <button id="faqbtn" title="Ответы на частые вопросы: бэкапы, откат правок, почему карта не грузится">❓ Помощь</button>
+    <button id="tourbtn" title="Короткий тур по интерфейсу (4 шага)">🧭 Тур</button>
     <button id="newchat" title="Начать новый чат">+ Новый чат</button>
     <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
     <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🔧 Журнал диагностики</button>
     <button id="pathsbtn" title="Папки: клиент 3.3.5, Noggit Red, MapUpconverter и куда падает результат конвертации">📁 Пути к папкам</button>
     <button id="kbbtn" title="База знаний: поиск по справочникам WoW/Noggit — те же документы, что использует агент">📚 База знаний</button>
-    <button id="testmapbtn" title="Создать в workspace маленькую тестовую карту — попробуй правки рельефа без риска для своей карты">🧪 Тестовая карта</button>
-    <button id="faqbtn" title="Ответы на частые вопросы: бэкапы, откат правок, почему карта не грузится">❓ Помощь</button>
-    <button id="tourbtn" title="Короткий тур по интерфейсу (4 шага)">🧭 Тур</button>
     <div id="modelbox">
       <button id="model-btn" title="Модель агента">
         <span id="model-cur">Модель…</span>
@@ -2807,10 +2807,12 @@ function startTour() {
   function endTour() {
     try { localStorage.setItem('noggit_tour_done', '1'); } catch (e) { }
     document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('resize', onResize);
     overlay.remove();
   }
   function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); endTour(); } }
   document.addEventListener('keydown', onKey, true);
+  function onResize() { showStep(); }
   function showStep() {
     if (stepIx >= steps.length) { endTour(); return; }
     const el = document.querySelector(steps[stepIx].sel);
@@ -2833,6 +2835,7 @@ function startTour() {
   }
   nextBtn.onclick = () => { stepIx += 1; showStep(); };
   skipBtn.onclick = endTour;
+  window.addEventListener('resize', onResize);
   showStep();
 }
 if (!localStorage.getItem('noggit_tour_done')) { setTimeout(startTour, 800); }
@@ -5101,7 +5104,7 @@ def open_browser() -> None:
     for chrome in chrome_candidates:
         if os.path.isfile(chrome):
             try:
-                subprocess.Popen([chrome, "--new-window", url])
+                subprocess.Popen([chrome, "--new-window", "--start-maximized", url])
                 return
             except OSError:
                 break

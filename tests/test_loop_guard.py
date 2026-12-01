@@ -93,15 +93,17 @@ class LoopGuardTest(unittest.TestCase):
         with self.assertRaises(agents.ToolError):
             self._call(lst, args={})
 
-    def test_describe_screenshot_keyed_by_image_only(self):
+    def test_describe_screenshot_keyed_by_image_and_question(self):
         tool = _FakeTool("describe_screenshot")
         main._guard_tool(tool)
         self._call(tool, args={"image": "shot.png", "question": "Где гора?"})
+        self._call(
+            tool,
+            args={"image": "shot.png", "question": "Какая это часть карты?"},
+        )
+        self.assertEqual(tool.calls, 2)
         with self.assertRaises(agents.ToolError) as ctx:
-            self._call(
-                tool,
-                args={"image": "shot.png", "question": "Какая это часть карты?"},
-            )
+            self._call(tool, args={"image": "shot.png", "question": "Где гора?"})
         self.assertIn("LOOP GUARD", str(ctx.exception))
         other = _FakeTool("describe_screenshot")
         main._guard_tool(other)
