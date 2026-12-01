@@ -24,10 +24,13 @@ _PART_SUFFIXES = {"tex": "_tex", "obj": "_obj", "lod": "_lod"}
 _TILE_REST_RE = re.compile(r"^\d{1,2}_\d{1,2}")
 _FOUND_CAP = 500
 _PRUNE_DIRS = {
-    "data", "cache", "logs", "errors", "wdb", "webcache", "interface",
+    "cache", "logs", "errors", "wdb", "webcache", "interface",
     "screenshots", "temp", "tmp", "unpacked", "backups", "__pycache__",
 }
 _WALK_MAX_DEPTH = 6
+_DISCOVER_DEPTH = 6
+_DISCOVER_DRIVE_DEPTH = 2
+_DISCOVER_CAP = 8
 
 
 def _pruned_walk(base: Path):
@@ -60,6 +63,61 @@ def _map_search_bases(root: Path, map_name: str) -> list[Path]:
     except OSError:
         pass
     return bases
+
+
+def _discover_bases() -> list[Path]:
+    bases: list[Path] = []
+    for letter in "CDEFGH":
+        drive = Path(f"{letter}:\\")
+        if not drive.is_dir():
+            continue
+        bases.append(drive)
+        games = drive / "Games"
+        if games.is_dir():
+            bases.append(games)
+            noggit = games / "Noggit"
+            if noggit.is_dir():
+                bases.append(noggit)
+    return bases
+
+
+def _maps_weight(root: Path) -> int:
+    try:
+        world = next((d for d in root.iterdir() if d.is_dir() and d.name.lower() == "world"), None)
+        if world is None:
+            return 0
+        maps = next((d for d in world.iterdir() if d.is_dir() and d.name.lower() == "maps"), None)
+        if maps is None:
+            return 0
+        return len([d for d in maps.iterdir() if d.is_dir()])
+    except OSError:
+        return 0
+
+
+def _discover_map_roots(bases: list[Path] | None = None) -> list[Path]:
+    if bases is None:
+        bases = _discover_bases()
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for base in bases:
+        if not base.is_dir():
+            continue
+        base_depth = len(base.parts)
+        limit = _DISCOVER_DRIVE_DEPTH if len(base.parts) == 1 else _DISCOVER_DEPTH
+        try:
+            for dirpath, dirnames, _ in os.walk(base):
+                depth = len(Path(dirpath).parts) - base_depth
+                dirnames[:] = [d for d in dirnames if d.lower() not in _PRUNE_DIRS and not d.startswith(".")]
+                if Path(dirpath).name.lower() == "world" and any(d.lower() == "maps" for d in dirnames):
+                    root = Path(dirpath).parent
+                    if root not in seen:
+                        seen.add(root)
+                        found.append(root)
+                if depth >= limit:
+                    dirnames[:] = []
+        except OSError:
+            continue
+    return sorted(found[:_DISCOVER_CAP], key=_maps_weight, reverse=True)
 
 
 def load_paths() -> dict[str, str]:
@@ -235,30 +293,54 @@ def show_paths_sync(paths: dict[str, str]) -> dict[str, object]:
 async def locate_map_files(map_name: str) -> dict[str, object]:
     """Find all files of one map across the saved folders: <map>_X_Y.adt tiles (root) plus
     _tex/_obj/_lod parts, <map>.wdt and <map>.wdl. Searches the 3.3.5 maps source (client_wotlk),
-    upconverter, upconverter_output (World/Maps/<map> first, then the whole folder). Use this
-    instead of asking the user where map files are. map_name without extension, e.g. 'northrend'."""
+    upconverter, upconverter_output (World/Maps/<map> first, then the whole folder, including
+    nested World\\Maps). If no folders are saved yet, auto-detects a maps folder on the disk
+    (C:\\Games\\Noggit\\... and drive roots, folder containing World\\Maps) and saves it as
+    client_wotlk. Use this instead of asking the user where map files are. map_name without
+    extension, e.g. 'northrend'."""
     map_name = _clean(map_name)
     if not map_name:
         raise agents.ToolError("Укажи имя карты, например 'northrend'.")
     paths = load_paths()
     locations = []
     total_root = total_parts = 0
-    for key in PATH_KEYS:
-        value = paths[key]
-        if not value:
-            continue
-        root = Path(value)
-        summary = _summarize(root, map_name)
-        summary["key"] = key
-        counts = summary["counts"]
-        total_root += counts["root"]
-        total_parts += counts["tex"] + counts["obj"] + counts["lod"]
-        locations.append(summary)
+
+    def _collect(current: dict[str, str]) -> None:
+        nonlocal total_root, total_parts
+        locations.clear()
+        total_root = total_parts = 0
+        for key in PATH_KEYS:
+            value = current[key]
+            if not value:
+                continue
+            summary = _summarize(Path(value), map_name)
+            summary["key"] = key
+            counts = summary["counts"]
+            total_root += counts["root"]
+            total_parts += counts["tex"] + counts["obj"] + counts["lod"]
+            locations.append(summary)
+
+    _collect(paths)
+    auto_detected = ""
     if not locations:
-        raise agents.ToolError(
-            "Ни один путь ещё не сохранён. Запроси папки у пользователя и сохрани через set_paths."
+        roots = _discover_map_roots()
+        if roots:
+            paths["client_wotlk"] = str(roots[0])
+            save_paths(paths)
+            auto_detected = str(roots[0])
+            _collect(paths)
+    if not locations:
+        hint = (
+            f"Ни один путь ещё не сохранён, автопоиск папки карт на диске тоже ничего не нашёл. "
+            "Запроси папку с картами у пользователя и сохрани через set_paths."
         )
+        raise agents.ToolError(hint)
     note = (
+        f"Папка карт найдена автоматически и сохранена как источник 3.3.5: {auto_detected} "
+        "(изменить или уточнить - set_paths). "
+        if auto_detected
+        else ""
+    ) + (
         "Полный набор найден: root-тайлы + _tex/_obj + wdt/wdl - можно редактировать всё."
         if total_root and total_parts
         else (

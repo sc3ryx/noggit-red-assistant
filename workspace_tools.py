@@ -115,7 +115,11 @@ def _client_path_hint(folder: str) -> str:
             "locate_map_files(map_name='<имя карты>') - он ищет по всем сохранённым путям, включая вложенные "
             "World\\Maps, а скопировать найденное позволяет copy_map_files. Сохранённые пути показывает show_paths."
         )
-    return " Если файлы лежат в папке клиента 3.3.5 или Noggit Red, а не в workspace - используй locate_map_files."
+    return (
+        " В workspace файлов карты нет. Цепочка: 1) locate_map_files('<имя карты>') - он ищет по сохранённым "
+        "папкам и сам находит папку карт на диске, если пути не сохранены; 2) copy_map_files('<имя карты>') - "
+        "копирует файлы в workspace; 3) дальше adt_detect_format и правка. Не спрашивай пользователя путь - найди сам."
+    )
 
 
 @agents.tool(model_access="direct")
@@ -124,6 +128,13 @@ async def list_workspace_files(folder: str = "") -> list[dict[str, object]]:
     In a big workspace narrow it down: folder="unpacked/northrend/northrend" lists only that subtree.
     """
     files = list_files(include_unpacked=True)
+    if not files and not folder:
+        raise agents.ToolError(
+            "Рабочая папка пуста - файлов карты здесь нет. Цепочка: 1) locate_map_files('<имя карты>') - "
+            "он ищет по сохранённым папкам и сам находит папку карт на диске, если пути не сохранены; "
+            "2) copy_map_files('<имя карты>') - копирует файлы в workspace; 3) дальше adt_detect_format и правка. "
+            "Не спрашивай пользователя путь - найди сам."
+        )
     if folder:
         clean = folder.strip().strip("/")
         prefix = clean + "/"
