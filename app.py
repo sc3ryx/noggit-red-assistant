@@ -2838,7 +2838,10 @@ function startTour() {
   window.addEventListener('resize', onResize);
   showStep();
 }
-if (!localStorage.getItem('noggit_tour_done')) { setTimeout(startTour, 800); }
+if (!localStorage.getItem('noggit_tour_done')) {
+  try { localStorage.setItem('noggit_tour_done', '1'); } catch (e) { }
+  setTimeout(startTour, 800);
+}
 
 function bkDate(ts) {
   return new Date(ts * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });

@@ -72,7 +72,7 @@ def main() -> int:
         maximized=True,
         text_select=True,
     )
-    webview.start(icon=_window_icon())
+    webview.start(private_mode=False, icon=_window_icon())
     return 0
 
 
