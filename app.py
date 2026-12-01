@@ -2547,6 +2547,50 @@ def _parse_leaked_tool_call(text: str):
     return name, args
 
 
+_XML_FUNCTION_RE = re.compile(r"<function=([A-Za-z0-9_.\-]+)>(.*?)(?:</function>|$)", re.S)
+_XML_PARAMETER_RE = re.compile(r"<parameter=([A-Za-z0-9_\-]+)>(.*?)(?:</parameter>|$)", re.S)
+_ACTION_REQUEST_RE = re.compile(
+    r"\b(исправ|почин|редактир|сдела|добав|убер|удали|подним|пониз|распак|проверь"
+    r"|установи|конвертир|измени|синхрон|собер)",
+    re.I,
+)
+_INTENT_REPLY_RE = re.compile(
+    r"\b(проверю|посмотрю|исправлю|сделаю|распакую|запущу|подготовлю|найду|начинаю"
+    r"|сейчас (?:я |прове|посмот|исправ|сдел|распа|запус|загру))",
+    re.I,
+)
+
+
+def _parse_xml_tool_call(text: str):
+    """Detect a tool call leaked as XML text (qwen format):
+    <function=name><parameter=key>value</parameter></function>."""
+    if not text or "<function=" not in text:
+        return None
+    match = _XML_FUNCTION_RE.search(text)
+    if not match:
+        return None
+    name = match.group(1).strip().split(".")[-1]
+    if name not in _tool_registry():
+        return None
+    args: dict = {}
+    for param in _XML_PARAMETER_RE.finditer(match.group(2)):
+        key = param.group(1).strip()
+        raw = param.group(2).strip()
+        try:
+            args[key] = json.loads(raw)
+        except Exception:
+            args[key] = raw
+    return name, args
+
+
+def _strip_leaked_markup(text: str) -> str:
+    """Remove leaked <function=...>...</function> blocks from a displayed reply."""
+    if not text or "<function=" not in text:
+        return text
+    cleaned = _XML_FUNCTION_RE.sub("", text)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
 async def _run_leaked_tool(name: str, args: dict) -> str:
     tool = _tool_registry().get(name)
     if tool is None:
@@ -3138,7 +3182,7 @@ async def chat(request: Request) -> StreamingResponse:
                             )
                             reply_text = (reply_text.strip() + "\n\n" + note).strip()
                         for _attempt in range(2):
-                            leak = _parse_leaked_tool_call(reply_text)
+                            leak = _parse_leaked_tool_call(reply_text) or _parse_xml_tool_call(reply_text)
                             if not leak or timed_out:
                                 break
                             leak_name, leak_args = leak
@@ -3148,13 +3192,14 @@ async def chat(request: Request) -> StreamingResponse:
                             })
                             result_note = await _run_leaked_tool(leak_name, leak_args)
                             leak_task = asyncio.create_task(session.run(
-                                "(System note: your previous reply was accidentally sent as raw JSON "
-                                f'tool-call text {{"name": "{leak_name}", ...}} and never executed. '
+                                "(System note: your previous reply contained a tool call as plain "
+                                f"text (<function={leak_name}> markup or JSON) instead of a real tool "
+                                "call, so the tool never executed. "
                                 "The app executed the tool for you. Tool result:\n"
                                 + result_note
                                 + "\n\nContinue the task from this result. Reply in Russian, in first "
-                                "person, address the user as ты. NEVER output tool calls as JSON "
-                                "text - call tools normally or write the final answer.)",
+                                "person, address the user as ты. NEVER output tool calls as text "
+                                "(<function=...> or JSON) - call tools normally or write the final answer.)",
                                 on_event=on_event,
                             ))
                             try:
@@ -3167,7 +3212,36 @@ async def chat(request: Request) -> StreamingResponse:
                                 reply_text = follow.text or ""
                                 continue
                             break
-                        reply_text = _strip_thinking(reply_text)
+                        if (
+                            not timed_out
+                            and not stage_names
+                            and _ACTION_REQUEST_RE.search(message)
+                            and _INTENT_REPLY_RE.search(_strip_leaked_markup(reply_text))
+                        ):
+                            queue.put_nowait({"stage": "Делаю по-настоящему", "detail": ""})
+                            _diag(
+                                "INTENT-REPLY",
+                                f"запрос={message[:150]!r} — модель ответила намерением без вызова инструментов; принуждаю продолжить",
+                            )
+                            cont_task = asyncio.create_task(
+                                session.run(
+                                    "(System note: your previous reply only announced what you are "
+                                    "going to do - no tool was called and no work was done. The user "
+                                    "is still waiting for the RESULT. Call the required tools NOW, "
+                                    "finish the task, then write the final answer with the list of "
+                                    "changed files. Reply in Russian, address the user as ты.)",
+                                    on_event=on_event,
+                                )
+                            )
+                            try:
+                                cont = await asyncio.wait_for(asyncio.shield(cont_task), timeout=FOLLOWUP_SECONDS)
+                            except asyncio.TimeoutError:
+                                cont_task.cancel()
+                                cont = None
+                                _diag("CONT-TIMEOUT", f"продолжение после ответа-намерения не уложилось в {FOLLOWUP_SECONDS} с — остановлено")
+                            if cont is not None and cont.__class__.__name__ == "Completed" and (cont.text or "").strip():
+                                reply_text = cont.text or ""
+                        reply_text = _strip_leaked_markup(_strip_thinking(reply_text))
                         if not timed_out and _mostly_latin(_main_text(reply_text)):
                             _diag("RU-GUARD", "ответ написан не по-русски — перевожу на русский")
                             yield json.dumps({"stage": "Перевожу ответ на русский", "detail": ""}, ensure_ascii=True) + "\n"

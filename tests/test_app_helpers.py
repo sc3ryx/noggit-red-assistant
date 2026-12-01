@@ -3,6 +3,54 @@ import unittest
 import app
 
 
+class XmlLeakTest(unittest.TestCase):
+    def setUp(self):
+        self._saved = dict(app._TOOL_OBJECTS)
+        app._TOOL_OBJECTS["adt_water_report"] = type("T", (), {"name": "adt_water_report"})()
+
+    def tearDown(self):
+        app._TOOL_OBJECTS.clear()
+        app._TOOL_OBJECTS.update(self._saved)
+
+    def test_parse_xml_tool_call(self):
+        text = (
+            "Понимаю, что ты имеешь в виду воду на карте. Проверю один из тайлов.\n"
+            "<function=adt_water_report>\n<parameter=path>\n"
+            "unpacked/northrend/northrend/northrend_17_24.adt\n</parameter>\n</function>"
+        )
+        leak = app._parse_xml_tool_call(text)
+        self.assertIsNotNone(leak)
+        name, args = leak
+        self.assertEqual(name, "adt_water_report")
+        self.assertEqual(args["path"], "unpacked/northrend/northrend/northrend_17_24.adt")
+
+    def test_parse_xml_tool_call_unknown_tool(self):
+        self.assertIsNone(app._parse_xml_tool_call("<function=nope><parameter=x>1</parameter></function>"))
+
+    def test_parse_xml_tool_call_no_args(self):
+        app._TOOL_OBJECTS["list_workspace_files"] = type("T", (), {"name": "list_workspace_files"})()
+        leak = app._parse_xml_tool_call("План: <function=list_workspace_files></function>")
+        self.assertEqual(leak[0], "list_workspace_files")
+        self.assertEqual(leak[1], {})
+
+    def test_parse_json_tool_call_still_works(self):
+        app._TOOL_OBJECTS["adt_info"] = type("T", (), {"name": "adt_info"})()
+        leak = app._parse_leaked_tool_call('Пробую. {"name": "adt_info", "arguments": {"path": "a.adt"}}')
+        self.assertEqual(leak, ("adt_info", {"path": "a.adt"}))
+
+    def test_strip_leaked_markup(self):
+        text = "Ответ готов.\n<function=adt_water_report>\n<parameter=path>x</parameter>\n</function>\n"
+        cleaned = app._strip_leaked_markup(text)
+        self.assertEqual(cleaned, "Ответ готов.")
+        self.assertNotIn("<function=", cleaned)
+
+    def test_intent_reply_detection(self):
+        self.assertIsNotNone(app._INTENT_REPLY_RE.search("Проверю один из тайлов с водой"))
+        self.assertIsNotNone(app._INTENT_REPLY_RE.search("Сейчас посмотрю файл"))
+        self.assertIsNone(app._INTENT_REPLY_RE.search("Готово: исправил 3 файла, вода включена"))
+        self.assertIsNotNone(app._ACTION_REQUEST_RE.search("исправь воду на карте"))
+
+
 class WorkspaceListingTest(unittest.TestCase):
     def test_short_listing_is_full(self):
         files = ["a.adt", "b.adt"]
