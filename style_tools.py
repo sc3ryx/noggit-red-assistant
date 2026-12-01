@@ -85,8 +85,9 @@ def _profile_tile(path: Path) -> dict[str, object] | None:
 
 @agents.tool(model_access="direct")
 async def zone_style_profile(map_name: str, sample: int = 24) -> dict[str, object]:
-    """Build an artistic style profile of a zone from its ORIGINAL 3.3.5 ADT files in the
-    user's maps source folder (client_wotlk; READ-ONLY, nothing is edited). map_name without
+    """Build an artistic style profile of a zone from its ORIGINAL 3.3.5 ADT files (READ-ONLY,
+    nothing is edited). Source: the user's maps folder (client_wotlk); if it is not set or has
+    no such map, the unpacked copy in the workspace (unpacked/) is used. map_name without
     extension, e.g. 'northrend'. Returns: height range, slope distribution, and per-texture
     statistics - on which heights and slopes the zone uses each texture (rocks on cliffs,
     grass on flats, snow on tops, ...). Use it BEFORE artistic terrain edits ("make the
@@ -95,19 +96,32 @@ async def zone_style_profile(map_name: str, sample: int = 24) -> dict[str, objec
     map_name = map_name.strip().lower()
     if not map_name:
         raise agents.ToolError("Укажи имя карты, например 'northrend'.")
+
+    from workspace_tools import WORKSPACE_DIR, list_files
+
     source = load_paths()["client_wotlk"]
-    if not source:
-        raise agents.ToolError(
-            "Не указана папка с картами 3.3.5. Попроси пользователя задать её через set_paths (client_wotlk)."
-        )
-    root_files = [
-        p for p in find_map_files(Path(source), map_name)
-        if map_file_kind(p.stem, p.suffix, map_name) == "root"
-    ]
+    root_files: list[Path] = []
+    if source:
+        root_files = [
+            p for p in find_map_files(Path(source), map_name)
+            if map_file_kind(p.stem, p.suffix, map_name) == "root"
+        ]
+    source_label = str(source) if source else ""
+    if not root_files:
+        root_files = [
+            WORKSPACE_DIR / entry_path
+            for entry_path in (
+                Path(entry["name"]) for entry in list_files(include_unpacked=True)
+            )
+            if entry_path.suffix.lower() == ".adt"
+            and map_file_kind(entry_path.stem, entry_path.suffix, map_name) == "root"
+        ]
+        source_label = "рабочая папка (распакованная карта)"
     if not root_files:
         raise agents.ToolError(
-            f"В папке с картами 3.3.5 не нашлось плиток карты '{map_name}'. "
-            "Проверь имя через locate_map_files."
+            f"Плиток карты '{map_name}' не нашлось ни в папке карт 3.3.5, ни в рабочей папке. "
+            "Проверь имя через locate_map_files; если папка карт 3.3.5 не задана — "
+            "попроси пользователя задать её через set_paths (client_wotlk) или приложить архив карты."
         )
     root_files.sort(key=lambda p: p.stem)
     step = max(1, len(root_files) // max(1, min(sample, _MAX_SAMPLE)))
@@ -160,7 +174,7 @@ async def zone_style_profile(map_name: str, sample: int = 24) -> dict[str, objec
     texture_rows.sort(key=lambda row: -int(row["chunks_using"]))
     return {
         "map": map_name,
-        "source": source,
+        "source": source_label or "рабочая папка (распакованная карта)",
         "tiles_sampled": len(profiles),
         "height_range": [round(h_min, 1), round(h_max, 1)],
         "slope_distribution_percent": {

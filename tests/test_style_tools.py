@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 import style_tools
+import workspace_tools
 from _synth import build_adt
 
 
@@ -58,3 +59,20 @@ class ZoneStyleProfileTests(unittest.TestCase):
             with self.assertRaises(style_tools.agents.ToolError) as ctx:
                 run(style_tools.zone_style_profile("northrend"))
         self.assertIn("set_paths", str(ctx.exception))
+
+    def test_workspace_fallback_when_no_source(self):
+        ws_map = self._tmp / "ws" / "unpacked" / "northrend" / "northrend"
+        ws_map.mkdir(parents=True)
+        (ws_map / "northrend_16_12.adt").write_bytes(
+            build_adt(
+                chunk_heights=lambda ix, iy: [45.0] * 145,
+                mtex=("tileset/snow.blp",),
+                mcly_chunks={(0, 0): (0,)},
+            )
+        )
+        with mock.patch.object(style_tools, "load_paths", return_value={"client_wotlk": ""}):
+            with mock.patch.object(workspace_tools, "WORKSPACE_DIR", self._tmp / "ws"):
+                profile = run(style_tools.zone_style_profile("northrend"))
+        self.assertEqual(profile["tiles_sampled"], 1)
+        self.assertIn("рабочая папка", profile["source"])
+        self.assertEqual(profile["textures"][0]["texture"], "tileset/snow.blp")

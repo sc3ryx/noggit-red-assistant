@@ -1817,7 +1817,17 @@ async function doSend(opts) {
       const dec = new TextDecoder();
       let buf = '';
       while (true) {
-        const {done, value} = await reader.read();
+        const res = await Promise.race([
+          reader.read().catch(err => ({ read_error: err })),
+          new Promise(res => setTimeout(() => res({ stalled: true }), 300000))
+        ]);
+        if (res && res.stalled) {
+          errorText = '⚠️ Нейросеть молчит слишком долго — соединение потеряно. Отправь запрос ещё раз.';
+          try { activeAbort.abort(); } catch (err) { }
+          break;
+        }
+        if (res && res.read_error) { throw res.read_error; }
+        const {done, value} = res;
         if (done) break;
         buf += dec.decode(value, {stream: true});
         let idx;
@@ -1858,8 +1868,8 @@ async function doSend(opts) {
     }
     } catch (e) {
       if (e && e.name === 'AbortError') {
-        if (gotText) { showReply(bot, reply + '\n\n\u270b _Ответ остановлен._', stageLog); }
-        else { bot.className = 'msg bot'; bot.textContent = '\u270b Остановлено.'; }
+        bot.className = 'msg bot';
+        bot.textContent = '\u270b \u041e\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u043e.';
       } else {
         bot.className = 'msg bot error';
         bot.textContent = 'Ошибка соединения: ' + e;
@@ -2008,18 +2018,36 @@ async function doSteer() {
   input.value = '';
   input.style.height = 'auto';
   input.style.height = Math.min(140, input.scrollHeight) + 'px';
-  addMsg(text, 'user');
   try {
     const r = await fetch('/api/chat/steer', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, message: text })
     });
-    const d = await r.json();
-    if (!r.ok || d.error) { addMsg('⚠️ ' + (d.error || 'Не удалось передать сообщение агенту.'), 'bot'); }
-    else { addMsg('✅ Сообщение передано агенту — он учтёт его в работе. Остановка — Esc.', 'bot'); }
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 409 && d.error && /не работает|уже завершил/.test(d.error)) {
+      if (activeAbort) activeAbort.abort();
+      resendAsNormal(text, 0);
+    } else if (!r.ok || d.error) {
+      addMsg(text, 'user');
+      addMsg('⚠️ ' + (d.error || 'Не удалось передать сообщение агенту.'), 'bot');
+    } else {
+      addMsg(text, 'user');
+      addMsg('✅ Сообщение передано агенту — он учтёт его в работе. Остановка — Esc.', 'bot');
+    }
   } catch (err) {
+    addMsg(text, 'user');
     addMsg('⚠️ Ошибка передачи сообщения агенту — повтори его после ответа.', 'bot');
   }
+}
+
+function resendAsNormal(text, tries) {
+  if (busy) {
+    if (tries < 12) { setTimeout(() => resendAsNormal(text, tries + 1), 250); }
+    else { addMsg(text, 'user'); addMsg('⚠️ Не удалось отправить автоматически — отправь это сообщение ещё раз.', 'bot'); }
+    return;
+  }
+  input.value = text;
+  doSend();
 }
 
 const tipEl = document.createElement('div');

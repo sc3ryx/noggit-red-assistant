@@ -146,12 +146,12 @@ async def search_workspace_files(pattern: str, folder: str = "") -> dict[str, ob
     'northrend*.wdt', '*.wdl', '*tex*'. folder: optional subfolder to search inside
     (e.g. 'unpacked/northrend'). Use this instead of repeated list_workspace_files calls when
     looking for specific files. Returns matched file paths with sizes and the total count."""
-    mask = (pattern or "").strip()
+    mask = (pattern or "").strip().replace("\\", "")
     if not mask:
         raise agents.ToolError("Укажи маску поиска, например '*.adt' или '*17_24*'.")
     files = list_files(include_unpacked=True)
     if folder:
-        clean = folder.strip().strip("/")
+        clean = folder.strip().replace("\\", "/").strip("/")
         prefix = clean + "/"
         files = [f for f in files if f["name"] == clean or f["name"].startswith(prefix)]
         if not files:
