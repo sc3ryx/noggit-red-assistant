@@ -50,11 +50,31 @@ def build_adt(
     return prefix + chunk("MCIN", bytes(mcin_entries)) + mcnk_payload
 
 
-def build_split_root(with_maid: bool = False) -> bytes:
+def build_split_root(
+    height: float = 50.0,
+    chunk_pos=None,
+    with_maid: bool = False,
+    chunk_heights=None,
+) -> bytes:
+    """Build a modern split ADT ROOT file (Noggit Red native save):
+    MVER + MHDR [+ MAID] + 256 top-level MCNK chunks with real size fields,
+    each MCNK = 0x80 header + MCVT + MCNR (real size), no MCIN."""
+    mcnk_payload = bytearray()
+    for i in range(256):
+        ix, iy = i % 16, i // 16
+        header = bytearray(0x80)
+        struct.pack_into("<I", header, 0, 0x40)
+        struct.pack_into("<II", header, 4, ix, iy)
+        pos = chunk_pos(ix, iy) if chunk_pos else (0.0, 0.0, 100.0)
+        struct.pack_into("<fff", header, 0x68, *pos)
+        values = chunk_heights(ix, iy) if chunk_heights else [height] * 145
+        subs = chunk("MCVT", struct.pack("<145f", *values))
+        subs += chunk("MCNR", bytes(448))
+        mcnk_payload += chunk("MCNK", bytes(header) + bytes(subs))
     data = chunk("MVER", struct.pack("<I", 18)) + chunk("MHDR", bytes(64))
     if with_maid:
         data += chunk("MAID", b"\x00" * 8)
-    return data
+    return data + bytes(mcnk_payload)
 
 
 def mcnk_offsets_by_index(data: bytes) -> dict[tuple[int, int], int]:

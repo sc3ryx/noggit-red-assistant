@@ -6,7 +6,15 @@ import adt_tools
 from adt_tools import TILE_SIZE, _MCVT_OFFSETS
 
 from _base import WorkspaceTestCase
-from _synth import CHUNK_SIZE, build_adt, build_split_root, mcnk_flags, mcnk_offsets_by_index, mcvt_values
+from _synth import (
+    CHUNK_SIZE,
+    build_adt,
+    build_split_root,
+    chunk as _synth_chunk,
+    mcnk_flags,
+    mcnk_offsets_by_index,
+    mcvt_values,
+)
 
 
 def run(coro):
@@ -179,10 +187,23 @@ class FormatDetectionTests(WorkspaceTestCase):
         self.assertTrue(result["complete"])
         self.assertEqual(result["scanned"], result["matched"])
         self.assertEqual(result["counts"]["unsplit_335"], 1)
-        self.assertEqual(result["counts"]["split_927"], 1)
-        self.assertEqual(result["counts"]["split_927_root"], 1)
+        self.assertEqual(result["counts"]["split_part"], 1)
+        self.assertEqual(result["counts"]["split_root"], 1)
         self.assertEqual(result["counts"]["not_adt"], 1)
         self.assertEqual(result["state"], "mixed")
+
+    def test_detect_noggit_native_root_only(self):
+        self.write("map/northrend_16_12.adt", build_split_root())
+        result = run(adt_tools.adt_detect_format("map/*.adt"))
+        self.assertEqual(result["state"], "noggit_native")
+        self.assertIn("РОДНОМ формате Noggit Red", result["verdict"])
+
+    def test_detect_parts_only(self):
+        self.write("map/my_tile_tex.adt", build_split_root())
+        self.write("map/my_tile_obj.adt", build_split_root())
+        result = run(adt_tools.adt_detect_format("map/*.adt"))
+        self.assertEqual(result["state"], "parts_only")
+        self.assertIn("root-файлы", result["verdict"])
 
     def test_counts_cover_all_files_beyond_detail_cap(self):
         total = adt_tools._FORMAT_FILES_DETAIL_CAP + 7
@@ -222,3 +243,63 @@ class WaterFlagTests(WorkspaceTestCase):
         with self.assertRaises(adt_tools.agents.ToolError):
             run(adt_tools.adt_fix_water_flags("plain.adt"))
         self.assertFalse((self.ws / "plain_edited.adt").exists())
+
+
+class SplitRootTests(WorkspaceTestCase):
+    def _chunk_pos(self, tx, ty):
+        base_x, base_y = (32 - ty) * TILE_SIZE, (32 - tx) * TILE_SIZE
+        return lambda ix, iy: (base_x - ix * CHUNK_SIZE, base_y - iy * CHUNK_SIZE, 100.0)
+
+    def test_split_root_info_and_check(self):
+        self.write("map/northrend_16_12.adt", build_split_root(chunk_pos=self._chunk_pos(16, 12)))
+        info = run(adt_tools.adt_info("map/northrend_16_12.adt"))
+        self.assertEqual(info["chunks_mcnk"], 256)
+        self.assertEqual(info["chunks_without_height_data"], 0)
+        self.assertEqual(info["terrain_height_range"], [50.0, 50.0])
+        self.assertIn("split root", info["format"])
+        report = run(adt_tools.adt_check("map/northrend_16_12.adt"))
+        self.assertEqual(report["warnings"], ["no problems detected"])
+
+    def test_split_root_terrain_edit_and_validate(self):
+        self.write("map/northrend_16_12.adt", build_split_root(chunk_pos=self._chunk_pos(16, 12)))
+        center = self._chunk_pos(16, 12)(7, 7)
+        run(adt_tools.adt_adjust_terrain(
+            "map/northrend_16_12.adt", "dome", 10.0,
+            center_x=center[0], center_y=center[1], radius=200.0
+        ))
+        edited_name = "map/northrend_16_12_edited.adt"
+        self.assertTrue((self.ws / edited_name).exists())
+        edited = (self.ws / edited_name).read_bytes()
+        offsets = mcnk_offsets_by_index(edited)
+        center = mcvt_values(edited, offsets[(7, 7)])
+        self.assertNotEqual(center[0], 50.0)
+        edge = mcvt_values(edited, offsets[(0, 0)])
+        self.assertEqual(edge[0], 50.0)
+        original = (self.ws / "map/northrend_16_12.adt").read_bytes()
+        offsets_orig = mcnk_offsets_by_index(original)
+        self.assertEqual(mcvt_values(original, offsets_orig[(7, 7)])[0], 50.0)
+        report = run(adt_tools.adt_check(edited_name))
+        self.assertEqual(report["warnings"], ["no problems detected"])
+
+    def test_split_root_rejects_tex_and_obj_parts(self):
+        self.write("map/northrend_16_12_tex.adt", build_split_root())
+        self.write("map/northrend_16_12_obj.adt", build_split_root())
+        for name in ("map/northrend_16_12_tex.adt", "map/northrend_16_12_obj.adt"):
+            with self.assertRaises(adt_tools.agents.ToolError) as ctx:
+                run(adt_tools.adt_adjust_terrain(name, "dome", 5.0, center_x=0.0, center_y=0.0, radius=100.0))
+            self.assertIn("root-файл", str(ctx.exception))
+
+    def test_split_root_water_report_runs(self):
+        self.write("map/northrend_16_12.adt", build_split_root(chunk_pos=self._chunk_pos(16, 12)))
+        report = run(adt_tools.adt_water_report("map/northrend_16_12.adt"))
+        self.assertEqual(report["water_chunks"], 0)
+        self.assertFalse(report["mh2o_present"])
+
+    def test_split_root_mh2o_no_op_error_mentions_mh2o(self):
+        base = build_split_root(chunk_pos=self._chunk_pos(16, 12))
+        data = base + _synth_chunk("MH2O", b"\x00" * 64)
+        self.write("map/northrend_16_12.adt", data)
+        with self.assertRaises(adt_tools.agents.ToolError) as ctx:
+            run(adt_tools.adt_fix_water_flags("map/northrend_16_12.adt"))
+        self.assertIn("MH2O", str(ctx.exception))
+        self.assertFalse((self.ws / "map/northrend_16_12_edited.adt").exists())

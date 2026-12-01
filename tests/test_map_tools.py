@@ -51,6 +51,29 @@ class MapToolsTest(WorkspaceTestCase):
         after = asyncio.run(map_tools.adt_check_seams.invoke(pattern="*_edited.adt"))
         self.assertEqual(after["mismatched_vertices_total"], 0)
 
+    def test_fix_seams_split_root_tiles(self):
+        self.write("smap_10_10.adt", _synth.build_split_root(height=50.0, chunk_pos=_chunk_pos(10, 10)))
+
+        def heights_b(ix, iy):
+            values = [50.0] * 145
+            if iy == 0:
+                for c in range(9):
+                    values[c] = 60.0
+            return values
+
+        self.write("smap_10_11.adt", _synth.build_split_root(height=50.0, chunk_pos=_chunk_pos(10, 11),
+                                                             chunk_heights=heights_b))
+
+        before = asyncio.run(map_tools.adt_check_seams.invoke(pattern="smap_1*.adt"))
+        self.assertGreater(before["mismatched_vertices_total"], 0)
+
+        report = asyncio.run(map_tools.adt_fix_seams.invoke(pattern="smap_1*.adt"))
+        self.assertTrue((self.ws / "smap_10_10_edited.adt").exists())
+        self.assertTrue((self.ws / "smap_10_11_edited.adt").exists())
+
+        after = asyncio.run(map_tools.adt_check_seams.invoke(pattern="smap_*_edited.adt"))
+        self.assertEqual(after["mismatched_vertices_total"], 0)
+
     def test_fix_seams_no_seams_returns_message(self):
         self.write("map_10_10.adt", _synth.build_adt(height=50.0, chunk_pos=_chunk_pos(10, 10)))
         report = asyncio.run(map_tools.adt_fix_seams.invoke(pattern="map_10_*.adt"))

@@ -2,8 +2,10 @@
 
 All edits only modify float/int fields in place (chunk sizes never change), so every
 offset in the file stays valid. Output is always written to a new file - the original
-is never overwritten. Only 3.3.5 unsplit ADTs are supported (the format Noggit Red
-saves); modern split ADTs (root/_tex/_obj) are rejected with a clear error.
+is never overwritten. Two ADT layouts are supported: WotLK 3.3.5 unsplit (MCIN + 256
+MCNK) and modern split ROOT files as saved natively by Noggit Red (256 top-level MCNK
+chunks with real size fields, no MCIN - terrain and water flags live in the root).
+_tex/_obj/_lod part files hold textures/placements and are rejected with a clear error.
 """
 
 import math
@@ -39,17 +41,31 @@ def _chunks(data: bytes):
         offset += 8 + size
 
 
+def _split_part_suffix(path: Path) -> str | None:
+    stem = path.stem.lower()
+    for suffix in ("_tex", "_obj", "_lod"):
+        if stem.endswith(suffix):
+            return suffix
+    return None
+
+
 def _load_adt(path: Path) -> bytes:
+    part = _split_part_suffix(path)
+    if part:
+        raise agents.ToolError(
+            f"'{path.name}' — часть split-ADT (суффикс '{part}'): там лежат текстуры или объекты, "
+            "а рельеф и вода — в root-файле тайла без суффикса. Редактируй root-файл."
+        )
     data = path.read_bytes()
     names = [name for name, _, _ in _chunks(data)]
     if "MVER" not in names:
         raise agents.ToolError(
             f"'{path.name}' — это не файл ADT (нет чанка MVER)."
         )
-    if "MCIN" not in names or "MCNK" not in names:
+    if "MCIN" not in names and "MCNK" not in names:
         raise agents.ToolError(
-            f"'{path.name}' — современный split-ADT (root/_tex/_obj); инструменты редактирования карт "
-            "работают только с WotLK 3.3.5 unsplit-ADT (какие сохраняет Noggit Red)."
+            f"'{path.name}' — ADT без рельефа (нет ни MCIN, ни MCNK): root-файл split-ADT без "
+            "террейна либо повреждённый файл."
         )
     for name, offset, size in _chunks(data):
         if name == "MCIN" and size != 256 * 16:
@@ -66,7 +82,9 @@ def _load_adt(path: Path) -> bytes:
 
 
 def _mcnks(data: bytes):
-    """Yield absolute MCNK offsets via MCIN - MCNK's own size field is often 0 in 3.3.5."""
+    """Yield absolute MCNK offsets. 3.3.5 unsplit: via MCIN (MCNK's own size field is
+    often 0 there). Modern split root (Noggit Red native): no MCIN - scan top-level
+    MCNK chunks, which carry real size fields there."""
     for name, offset, size in _chunks(data):
         if name == "MCIN":
             for i in range(size // 16):
@@ -74,7 +92,17 @@ def _mcnks(data: bytes):
                 if entry_offset and entry_offset + 8 <= len(data):
                     yield entry_offset
             return
-    raise agents.ToolError("В ADT нет чанка MCIN — это не WotLK 3.3.5 unsplit-ADT.")
+    found = False
+    for name, offset, size in _chunks(data):
+        if name == "MCNK":
+            if size < 0x80:
+                raise agents.ToolError(
+                    "Повреждённый MCNK-чанк: размер меньше 0x80-байтового заголовка."
+                )
+            found = True
+            yield offset
+    if not found:
+        raise agents.ToolError("В ADT нет ни MCIN, ни MCNK — данные рельефа отсутствуют.")
 
 
 _MCNK_SUBCHUNKS = {"MCVT", "MCNR", "MCLY", "MCRF", "MCAL", "MCSH", "MCSE", "MCLQ", "MTFX"}
@@ -139,8 +167,8 @@ def _edited_path(target: Path, out: str | None) -> Path:
 
 @agents.tool(model_access="direct")
 async def adt_info(path: str) -> dict[str, object]:
-    """Report the structure of a WotLK 3.3.5 ADT map tile: textures, terrain height range,
-    and M2/WMO object placements. Use it before any edit and to inspect attached maps."""
+    """Report the structure of an ADT map tile (3.3.5 unsplit or split root): terrain height
+    range, textures and M2/WMO placements when present. Use it before any edit and to inspect attached maps."""
     target = _resolve(path)
     data = _load_adt(target)
 
@@ -198,10 +226,14 @@ async def adt_info(path: str) -> dict[str, object]:
         else:
             no_height_chunks += 1
 
+    has_mcin = any(name == "MCIN" for name, _, _ in _chunks(data))
     return {
         "file": target.relative_to(WORKSPACE_DIR).as_posix(),
         "size_bytes": len(data),
-        "format": "WotLK 3.3.5 unsplit ADT",
+        "format": (
+            "WotLK 3.3.5 unsplit ADT" if has_mcin
+            else "Modern split root ADT (Noggit Red native, terrain editable)"
+        ),
         "chunks_mcnk": mcnk_count,
         "chunks_without_height_data": no_height_chunks,
         "textures": textures,
@@ -217,11 +249,12 @@ async def adt_info(path: str) -> dict[str, object]:
 
 @agents.tool(model_access="direct")
 async def adt_check(path: str) -> dict[str, object]:
-    """Sanity-check a WotLK 3.3.5 ADT for common corruption that crashes the client:
-    chunk count, missing height data, header position vs tile coordinates, layer counts,
-    water type flags. Run it on any ADT that crashes Noggit or the game."""
+    """Sanity-check an ADT (3.3.5 unsplit or split root) for common corruption that crashes
+    the client: chunk count, missing height data, header position vs tile coordinates, layer
+    counts, water type flags. Run it on any ADT that crashes Noggit or the game."""
     target = _resolve(path)
     data = _load_adt(target)
+    has_mcin = any(name == "MCIN" for name, _, _ in _chunks(data))
 
     warnings: list[str] = []
     mcnk_count = 0
@@ -243,7 +276,7 @@ async def adt_check(path: str) -> dict[str, object]:
         cvt_off, _ = _find_subchunk(data, mcnk_off, "MCVT")
         if cvt_off is None:
             warnings.append(f"chunk [{index_x},{index_y}]: no MCVT height data")
-        if n_layers > 4:
+        if has_mcin and n_layers > 4:
             warnings.append(f"chunk [{index_x},{index_y}]: {n_layers} texture layers (3.3.5 supports max 4)")
         if flags & 0x4:
             water_chunks_mclq += 1
@@ -270,9 +303,9 @@ async def adt_check(path: str) -> dict[str, object]:
 
 @agents.tool(model_access="direct")
 async def adt_water_report(path: str) -> dict[str, object]:
-    """Report water data of a WotLK 3.3.5 ADT per chunk: MCNK water flag, legacy MCLQ levels,
-    MH2O usage, and flag/data mismatches that hide water in the client or crash it.
-    Read-only diagnosis - run it before any water fix (fix water in Noggit or via MH2O tools; this tool does not write)."""
+    """Report water data of an ADT (3.3.5 unsplit or split root) per chunk: MCNK water flag,
+    legacy MCLQ levels, MH2O usage, and flag/data mismatches that hide water in the client or
+    crash it. Read-only diagnosis - run it before any water fix (this tool does not write)."""
     target = _resolve(path)
     data = _load_adt(target)
     has_mh2o = "MH2O" in [n for n, _, _ in _chunks(data)]
@@ -326,8 +359,8 @@ _WATER_TYPE_MASK = 0x4 | 0x8 | 0x10 | 0x20
 
 @agents.tool(model_access="direct")
 async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
-    """Fix MCNK water flag / MCLQ data mismatches in a WotLK 3.3.5 ADT - the usual cause of
-    water visible in Noggit but missing in the client (and vice versa).
+    """Fix MCNK water flag / MCLQ data mismatches in an ADT (3.3.5 unsplit or split root) -
+    the usual cause of water visible in Noggit but missing in the client (and vice versa).
     If a chunk has MCLQ data but no water flag, sets the River flag (0x4).
     If a chunk claims water but has no MCLQ data, clears its water-type bits (River/Ocean/Magma/Slime).
     Does not touch MH2O, ofsMCLQ or sizeLiquid. Saves to a NEW <name>_edited.adt (never overwrites the original).
@@ -353,8 +386,14 @@ async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
             touched_chunks.append([index_x, index_y])
 
     if flag_added == 0 and flag_cleared == 0:
+        has_mh2o = any(name == "MH2O" for name, _, _ in _chunks(bytes(data)))
+        note = (
+            " Вода в этом файле лежит в MH2O (modern) - правка MH2O-уровней не реализована, "
+            "уровень/форму воды меняй в Noggit Red." if has_mh2o else ""
+        )
         raise agents.ToolError(
-            "nothing to fix: no flag/data mismatches found (run adt_water_report for details)"
+            "nothing to fix: no flag/data mismatches found (run adt_water_report for details)."
+            + note
         )
     result = _edited_path(target, out)
     result.write_bytes(bytes(data))
@@ -647,20 +686,24 @@ def _classify_adt(path: Path) -> dict[str, object]:
                 if has_water:
                     break
         entry["water"] = has_water
-    elif "_tex" in path.stem.lower() or "_obj" in path.stem.lower() or "MAID" in names:
-        entry["format"] = "split_927"
+    elif _split_part_suffix(path):
+        entry["format"] = "split_part"
+        entry["water"] = "MH2O" in names
+    elif "MCNK" in names:
+        entry["format"] = "split_root"
         entry["water"] = "MH2O" in names
     else:
-        entry["format"] = "split_927_root"
+        entry["format"] = "split_root_empty"
         entry["water"] = "MH2O" in names
     return entry
 
 
 @agents.tool(model_access="direct")
 async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
-    """Detect whether ADT files are UNCONVERTED or CONVERTED: "неконверченная" = WotLK 3.3.5 unsplit (editable by these tools);
-    "конверченная" = already converted to 9.2.7 via the Map Converter GUI (split root/_tex/_obj, ready to install, NOT editable).
-    Run FIRST on every map request and before any edit.
+    """Detect the ADT layout and what the editing tools can do with it: WotLK 3.3.5 unsplit
+    (editable) and modern split ROOT files as saved natively by Noggit Red (terrain and water
+    flags editable); _tex/_obj/_lod parts are NOT editable. Run FIRST on every map request
+    and before any edit.
     """
     if not pattern:
         pattern = "*.adt"
@@ -678,40 +721,48 @@ async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
     total = len(found)
     files_all = [_classify_adt(p) for p in found]
 
-    counts = {"unsplit_335": 0, "split_927": 0, "split_927_root": 0, "not_adt": 0, "unreadable": 0}
+    counts = {
+        "unsplit_335": 0, "split_root": 0, "split_root_empty": 0, "split_part": 0,
+        "not_adt": 0, "unreadable": 0,
+    }
     water_tiles = 0
     for f in files_all:
         fmt = str(f.get("format", "unreadable"))
         counts[fmt] = counts.get(fmt, 0) + 1
-        if fmt in ("unsplit_335", "split_927", "split_927_root") and f.get("water"):
+        if fmt in ("unsplit_335", "split_root", "split_root_empty", "split_part") and f.get("water"):
             water_tiles += 1
-    split_total = counts["split_927"] + counts["split_927_root"]
+    editable = counts["unsplit_335"] + counts["split_root"]
+    parts = counts["split_part"] + counts["split_root_empty"]
 
-    if counts["unsplit_335"] and split_total:
+    if editable and parts:
         verdict = (
-            "СМЕШАННЫЙ набор: есть и неконверченные (3.3.5 unsplit), и конверченные "
-            "(9.2.7 split root/_tex/_obj) тайлы. Редактировать можно ТОЛЬКО unsplit-тайлы; "
-            "правь исходник 3.3.5, а конверченную версию потом пересобери Map Converter GUI."
+            f"СМЕШАННЫЙ набор: {editable} тайлов редактируется инструментами (3.3.5 unsplit и/или "
+            "root split-ADT - родное сохранение Noggit Red), "
+            f"{parts} файлов - части _tex/_obj (текстуры/объекты), их НЕ редактируй и не проверяй."
         )
         state = "mixed"
-    elif split_total:
+    elif editable and counts["split_root"] and not counts["unsplit_335"]:
         verdict = (
-            "КОНВЕРЧЕННАЯ карта: split-ADT 9.2.7 (root/_tex/_obj), уже пропущена через Map "
-            "Converter GUI и готова к установке на клиент 9.2.7. Инструменты редактирования "
-            "её НЕ меняют: правки делаются в неконверченном исходнике 3.3.5 (найди его в "
-            "workspace или попроси у пользователя), затем карта заново конвертируется."
+            "Карта в РОДНОМ формате Noggit Red: split-ADT, root-файлы с рельефом и водой. "
+            "Рельеф, швы и флаги воды редактируются инструментами как обычно; правь root-файлы "
+            "(без суффиксов _tex/_obj)."
         )
-        state = "converted"
-    elif counts["unsplit_335"]:
+        state = "noggit_native"
+    elif editable:
         verdict = (
-            "НЕКОНВЕРЧЕННАЯ карта: WotLK 3.3.5 unsplit-ADT, ещё НЕ пропущена через Map "
-            "Converter GUI. Можно свободно редактировать инструментами (adt_adjust_terrain, "
-            "adt_edit_doodads/wmos, batch-инструменты) и затем конвертировать под 9.2.7."
+            "НЕКОНВЕРЧЕННАЯ карта: WotLK 3.3.5 unsplit-ADT. Можно свободно редактировать "
+            "инструментами (adt_adjust_terrain, adt_edit_doodads/wmos, batch-инструменты)."
         )
         state = "unconverted"
+    elif parts:
+        verdict = (
+            "Найдены только части split-ADT (_tex/_obj) без root-файлов: рельеф в них отсутствует, "
+            "редактировать нельзя. Запроси у пользователя root-файлы тайлов (без суффикса)."
+        )
+        state = "parts_only"
     else:
         verdict = (
-            "ADT-файлы не распознаны ни как 3.3.5 unsplit, ни как 9.2.7 split - уточни у "
+            "ADT-файлы не распознаны ни как 3.3.5 unsplit, ни как split-ADT - уточни у "
             "пользователя, чем и когда карта конвертировалась."
         )
         state = "unknown"

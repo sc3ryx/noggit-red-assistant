@@ -849,9 +849,9 @@ AGENT_INSTRUCTIONS = """You are the Noggit Red Assistant: an autonomous WoW map-
 ## MANDATORY WORKFLOW - in order, no skipping
 1. ANY FILE/MAP REQUEST: FIRST call list_workspace_files. In a big workspace pass folder="<subfolder>" (e.g. folder="unpacked/northrend/northrend"). Take paths ONLY from its output or from adt_detect_format.
 2. MAP REQUEST: FIRST call adt_detect_format (pattern "*.adt"). Its verdict decides everything:
-   - unconverted (3.3.5 unsplit) -> edit with your tools, deliver *_edited files.
-   - converted (split root/_tex/_obj) -> your tools CANNOT edit it. Look for the 3.3.5 source in the workspace; if there is none, reply in ONE short sentence asking for the 3.3.5 source. After ONE split-format error on a tile you have your answer - do NOT probe other split tiles.
-   - mixed -> edit ONLY unsplit tiles.
+   - editable (3.3.5 unsplit OR split root - Noggit Red saves split root natively, so "unconverted" files are often split root) -> edit with your tools, deliver *_edited files. Terrain and water flags live in the root file; _tex/_obj parts are NOT editable and must not be probed.
+   - parts only (_tex/_obj, no root) -> terrain CANNOT be edited: say in ONE short sentence you need the root tile files. After ONE such error do NOT probe other part files.
+   - mixed -> edit root/unsplit files only, skip _tex/_obj parts.
 3. DO THE EDIT with the matching tool (see TOOL MAP).
 4. VERIFY: after ANY terrain/water/seam edit call adt_validate_after_edit {"path": "<edited file>"} - it runs adt_check (client-crash causes) + adt_check_seams (border cracks) in one call. After batch edits run adt_check_seams over the whole map.
 5. REPLY: what you did + exact list of created/changed files (attached automatically).
@@ -977,9 +977,9 @@ _GROQ_INSTRUCTIONS = """You are the Noggit Red Assistant: an autonomous WoW map-
 ## MANDATORY WORKFLOW - in order, no skipping
 1. ANY FILE/MAP REQUEST: FIRST call list_workspace_files; in a big workspace pass folder="<subfolder>". Take paths ONLY from its output or from adt_detect_format.
 2. MAP REQUEST: FIRST call adt_detect_format (pattern "*.adt"):
-   - unconverted (3.3.5 unsplit) -> edit with your tools, deliver *_edited files.
-   - converted (split root/_tex/_obj) -> your tools CANNOT edit it; find the 3.3.5 source in the workspace or ask for it in ONE short sentence. After ONE split-format error do NOT probe other split tiles.
-   - mixed -> edit ONLY unsplit tiles.
+   - editable (3.3.5 unsplit OR split root - Noggit Red saves split root natively) -> edit with your tools, deliver *_edited files. _tex/_obj parts are NOT editable and must not be probed.
+   - parts only (_tex/_obj, no root) -> terrain CANNOT be edited; say in ONE short sentence you need the root tile files. After ONE such error do NOT probe other part files.
+   - mixed -> edit root/unsplit files only, skip _tex/_obj parts.
 3. DO THE EDIT with the matching tool.
 4. VERIFY: after ANY terrain/water/seam edit call adt_validate_after_edit {"path": "<edited file>"}; after batch edits also adt_check_seams over the map.
 5. REPLY: what you did + exact list of created/changed files.
