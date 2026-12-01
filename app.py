@@ -447,6 +447,12 @@ PAGE = r"""<!DOCTYPE html>
   #paths-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
   .paths-row { display: flex; flex-direction: column; gap: 4px; }
   .welcome { max-width: 560px; }
+  .msg.welcome-msg {
+    align-self: center; margin-left: 0; margin-right: 0;
+    max-width: min(920px, 94%); text-align: center;
+  }
+  .msg.welcome-msg .welcome { max-width: none; margin: 0 auto; }
+  .msg.welcome-msg .welcome-item, .msg.welcome-msg .welcome-hint { text-align: left; }
   .welcome-title { font-size: 19px; font-weight: 700; margin: 0 0 6px; }
   .welcome-sub { color: var(--text-dim); font-size: 14px; line-height: 1.5; margin: 0 0 14px; }
   .welcome-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 14px; }
@@ -1288,6 +1294,7 @@ function addMsg(text, cls, ts) {
   const div = document.createElement('div');
   div.className = 'msg ' + cls;
   div.dataset.raw = text || '';
+  if (cls === 'bot' && text.includes('class="welcome"')) div.classList.add('welcome-msg');
   if (cls === 'bot' && text.includes('<span')) { div.innerHTML = text; }
   else { div.textContent = text; }
   if (cls === 'user' && text) {
@@ -1587,8 +1594,9 @@ document.addEventListener('paste', async e => {
     if (it.kind !== 'file') continue;
     const f = it.getAsFile();
     if (!f) continue;
-    const hasExt = f.name && f.name.includes('.');
-    const ext = hasExt ? '' : ((f.type && f.type.startsWith('image/')) ? '.' + f.type.split('/')[1].replace('jpeg', 'jpg') : '.bin');
+    const origName = (f.name || '').trim();
+    let ext = origName.includes('.') ? origName.slice(origName.lastIndexOf('.')).toLowerCase() : '';
+    if (!ext) ext = (f.type && f.type.startsWith('image/')) ? '.' + f.type.split('/')[1].replace('jpeg', 'jpg') : '.bin';
     files.push(new File([f], 'paste_' + Date.now() + '_' + files.length + ext, { type: f.type || 'application/octet-stream' }));
   }
   if (files.length) { e.preventDefault(); uploadFiles(files); }
@@ -2468,6 +2476,20 @@ async def favicon(request: Request) -> Response:
     return Response(icon.read_bytes(), media_type="image/png", headers={"Cache-Control": "max-age=3600"})
 
 
+def _sniff_image_ext(head: bytes) -> str:
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if head.startswith(b"GIF8"):
+        return ".gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    if head.startswith(b"BM"):
+        return ".bmp"
+    return ""
+
+
 async def upload(request: Request) -> JSONResponse:
     form = await request.form()
     upload_obj = form.get("file")
@@ -2488,6 +2510,22 @@ async def upload(request: Request) -> JSONResponse:
     except Exception:
         target.unlink(missing_ok=True)
         return JSONResponse({"error": "upload failed"}, status_code=500)
+    if target.suffix.lower() in {"", ".bin"}:
+        try:
+            with open(target, "rb") as fh:
+                head = fh.read(16)
+            sniffed = _sniff_image_ext(head)
+            if sniffed:
+                renamed = target.with_name(target.stem + sniffed)
+                counter = 1
+                while renamed.exists():
+                    renamed = target.with_name(f"{target.stem}_{counter}{sniffed}")
+                    counter += 1
+                target.rename(renamed)
+                target = renamed
+                filename = target.name
+        except OSError:
+            pass
     unpacked = None
     unpacked_files = 0
     unpack_error = None

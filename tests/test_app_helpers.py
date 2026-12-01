@@ -109,3 +109,13 @@ class WorkspaceClearTest(unittest.TestCase):
 
         data = json_mod.loads(self._call().body)
         self.assertEqual(data["deleted"], 0)
+
+
+class SniffImageExtTest(unittest.TestCase):
+    def test_png_jpeg_gif_webp_bmp_and_unknown(self):
+        self.assertEqual(app._sniff_image_ext(b"\x89PNG\r\n\x1a\n" + b"0" * 8), ".png")
+        self.assertEqual(app._sniff_image_ext(b"\xff\xd8\xff\xe0" + b"0" * 8), ".jpg")
+        self.assertEqual(app._sniff_image_ext(b"GIF89a" + b"0" * 8), ".gif")
+        self.assertEqual(app._sniff_image_ext(b"RIFF" + b"0" * 4 + b"WEBP"), ".webp")
+        self.assertEqual(app._sniff_image_ext(b"BM" + b"0" * 10), ".bmp")
+        self.assertEqual(app._sniff_image_ext(b"PK\x03\x04" + b"0" * 8), "")
