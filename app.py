@@ -886,13 +886,13 @@ PAGE = r"""<!DOCTYPE html>
   }
   #exportbtn:hover { background: rgba(224, 82, 77, .18); color: #fff; transform: none; box-shadow: none; }
   #cleanbtn {
-    background: var(--bg-panel-2); color: var(--text-dim);
-    border: 2px solid rgba(224, 82, 77, .35); border-radius: 20px;
+    background: rgba(224, 82, 77, .10); color: #fff;
+    border: 2px solid rgba(224, 82, 77, .55); border-radius: 20px;
     padding: 6px 16px; font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
     box-shadow: none; flex: none; cursor: pointer;
     transition: all .18s ease;
   }
-  #cleanbtn:hover { color: var(--accent-soft); border-color: rgba(224, 82, 77, .55); transform: none; box-shadow: none; }
+  #cleanbtn:hover { background: rgba(224, 82, 77, .18); color: #fff; transform: none; box-shadow: none; }
 
   #quick { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 8px; }
   #quick button {
