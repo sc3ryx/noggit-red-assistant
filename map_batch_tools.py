@@ -19,8 +19,11 @@ from adt_tools import (
     _mcnks,
     _recalc_mcnr,
     _require_finite,
+    _shape_transform,
+    _validate_shape_args,
     store_adt_bytes,
 )
+from coords import tiles_in_bbox_coords
 from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern, report_stage
 
 _RESULT_DETAIL_CAP = 100
@@ -250,6 +253,142 @@ async def adt_batch_objects(
             results.append({"file": _rel(target), "error": f"unreadable: {exc}"})
 
     return _batch_summary(len(tiles), results)
+
+
+def _adt_tiles_in_area(center_x: float, center_y: float, radius: float) -> list[Path]:
+    tiles = set(
+        tiles_in_bbox_coords(
+            center_x - radius, center_x + radius, center_y - radius, center_y + radius
+        )
+    )
+    found = []
+    for p in WORKSPACE_DIR.rglob("*"):
+        if not p.is_file() or p.suffix.lower() != ".adt":
+            continue
+        parts = p.stem.rsplit("_", 2)
+        if len(parts) != 3:
+            continue
+        if not (parts[1].lstrip("-").isdigit() and parts[2].lstrip("-").isdigit()):
+            continue
+        if (int(parts[1]), int(parts[2])) in tiles:
+            found.append(p)
+    return sorted(found)
+
+
+@agents.tool(model_access="direct")
+async def adt_batch_shape(
+    preset: str,
+    center_x: float,
+    center_y: float,
+    radius: float,
+    height: float,
+    noise: float = 0.3,
+    terrace: int = 0,
+    seed: int = 1,
+    dry_run: bool = False,
+    confirm: bool = False,
+) -> dict[str, object]:
+    """Raise/lower a natural terrain shape across ALL tiles the area touches - use it when
+    the shape crosses tile borders (a single-tile adt_shape_terrain would leave a cliff edge).
+    The shape is a pure function of world coordinates, so shared edge vertices get identical
+    deltas on every tile and no new seams appear.
+    preset: "peak", "hill", "plateau", "canyon". height: yards ADDED to current heights
+    (canyon deepens). noise 0..1, terrace 0 or 2..10, seed any int. center/radius in world
+    yards (1 tile = 533.33).
+    dry_run=true predicts without writing; more than 32 tiles requires confirm=true. Run
+    adt_check_seams after applying, and wdl_sync_from_adt after big height changes."""
+    global BATCH_CANCEL
+    _require_finite(center_x=center_x, center_y=center_y, radius=radius, height=height, noise=noise)
+    preset = _validate_shape_args(preset, radius, noise, terrace)
+    transform = _shape_transform(
+        preset, center_x, center_y, radius, height, noise, terrace, seed
+    )
+    tiles = _adt_tiles_in_area(center_x, center_y, radius)
+    if not tiles:
+        raise agents.ToolError(
+            "no .adt tiles of this area found in the workspace - check center_x/center_y "
+            "against tile_from_world_coords and make sure the map files are copied in"
+        )
+    if len(tiles) > _BATCH_CONFIRM_TILES and not confirm and not dry_run:
+        raise agents.ToolError(
+            f"область накрывает {len(tiles)} тайлов - это массовая правка. Сначала вызови "
+            "с dry_run=true и покажи прогноз; для настоящей правки повтори тот же вызов "
+            "с confirm=true."
+        )
+    results: list[dict[str, object]] = []
+    delta_min: float | None = None
+    delta_max: float | None = None
+    cancelled = False
+    if len(tiles) > 4:
+        report_stage(f"Форма рельефа: {len(tiles)} тайлов")
+    for tile_ix, target in enumerate(tiles):
+        if BATCH_CANCEL:
+            cancelled = True
+            break
+        if len(tiles) > 4:
+            report_stage(f"Тайл {tile_ix + 1}/{len(tiles)}: {target.name}")
+        try:
+            data = bytearray(_load_adt(target))
+            stats: dict = {"delta_min": None, "delta_max": None}
+            changed_chunks = 0
+            changed_vertices = 0
+            for mcnk_off in _mcnks(data):
+                changed = _edit_mcnk_heights(
+                    data, mcnk_off, transform, mutate=not dry_run, dry_stats=stats
+                )
+                if changed:
+                    changed_chunks += 1
+                    changed_vertices += changed
+            if changed_vertices == 0:
+                results.append({"file": _rel(target), "skipped": "area does not reach this tile"})
+                continue
+            if stats["delta_min"] is not None:
+                if delta_min is None:
+                    delta_min, delta_max = stats["delta_min"], stats["delta_max"]
+                else:
+                    delta_min = min(delta_min, stats["delta_min"])
+                    delta_max = max(delta_max, stats["delta_max"])
+            if dry_run:
+                results.append({
+                    "file": _rel(target),
+                    "would_update_chunks": changed_chunks,
+                    "would_update_vertices": changed_vertices,
+                })
+                continue
+            _recalc_mcnr(data)
+            out = _batch_edited_path(target)
+            store_adt_bytes(out, data)
+            results.append({
+                "file": _rel(target),
+                "saved_as": _rel(out),
+                "chunks_updated": changed_chunks,
+                "vertices_updated": changed_vertices,
+            })
+        except agents.ToolError as exc:
+            results.append({"file": _rel(target), "error": str(exc)})
+        except Exception as exc:
+            results.append({"file": _rel(target), "error": f"unreadable: {exc}"})
+
+    summary = _batch_summary(len(tiles), results)
+    summary["preset"] = preset
+    if delta_min is not None:
+        summary["height_delta_range"] = [round(delta_min, 2), round(delta_max, 2)]
+    if dry_run:
+        summary["dry_run"] = True
+        summary["note"] = "DRY RUN: no files were changed. Re-run with dry_run=false to apply."
+    if summary.get("files_saved") and any(WORKSPACE_DIR.rglob("*.wdl")):
+        summary["wdl_note"] = (
+            "Terrain heights changed - the low-detail horizon (WDL) is now outdated; "
+            "call wdl_sync_from_adt so the distant horizon matches."
+        )
+    if cancelled:
+        BATCH_CANCEL = False
+        summary["cancelled"] = True
+        summary["note"] = (
+            "Stopped by the user: tiles processed before the stop are SAVED and backed up, "
+            "the rest were not touched. Re-run the same command to continue."
+        )
+    return summary
 
 
 def _wdt_tile_list(wdt: Path) -> list[tuple[int, int]]:

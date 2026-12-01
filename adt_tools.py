@@ -9,6 +9,7 @@ _tex/_obj/_lod part files hold textures/placements and are rejected with a clear
 """
 
 import math
+import os
 import random
 import struct
 from pathlib import Path
@@ -66,8 +67,14 @@ def _cache_stamp(path: Path) -> tuple[int, int] | None:
 
 
 def store_adt_bytes(path: Path, data: bytes | bytearray) -> None:
-    """Write ADT bytes and drop the stale cache entry for that path."""
-    path.write_bytes(bytes(data))
+    """Write ADT bytes atomically (tmp + os.replace) and drop the stale cache entry."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(bytes(data))
+    try:
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
     _ADT_CACHE.pop(path, None)
     try:
         note_map_change(
@@ -1015,6 +1022,82 @@ def _smoothstep(t: float) -> float:
     return t * t * (3.0 - 2.0 * t)
 
 
+def _post_edit_suffix(result: Path, dry_stats: dict | None) -> str:
+    """Append the applied delta range and an automatic adt_check summary so validation
+    happens in code, not by hoping the model remembers the prompt."""
+    note = ""
+    if dry_stats is not None and dry_stats.get("delta_min") is not None:
+        note += (
+            f" Applied height delta range [{dry_stats['delta_min']:.2f}.."
+            f"{dry_stats['delta_max']:.2f}] yards."
+        )
+    try:
+        warnings_ = _adt_check_report(result)["warnings"]
+    except Exception:
+        return note
+    if warnings_ and warnings_ != ["no problems detected"]:
+        shown = "; ".join(str(w) for w in warnings_[:2])
+        extra = f" (+{len(warnings_) - 2} more)" if len(warnings_) > 2 else ""
+        note += f" Auto-check found: {shown}{extra}. Run adt_check for the full list."
+    else:
+        note += " Auto-check: no problems detected."
+    return note
+
+
+def _validate_shape_args(preset: str, radius: float, noise: float, terrace: int) -> str:
+    if radius <= 0:
+        raise agents.ToolError("radius must be > 0")
+    if not 0 <= noise <= 1:
+        raise agents.ToolError("noise must be within 0..1")
+    preset = preset.strip().lower()
+    if preset not in ("peak", "hill", "plateau", "canyon"):
+        raise agents.ToolError(f"unknown preset '{preset}'; use peak, hill, plateau or canyon")
+    if terrace and not 2 <= terrace <= 10:
+        raise agents.ToolError("terrace must be 0 (off) or within 2..10")
+    return preset
+
+
+def _shape_transform(
+    preset: str,
+    center_x: float,
+    center_y: float,
+    radius: float,
+    height: float,
+    noise: float,
+    terrace: int,
+    seed: int,
+):
+    """World-coords height transform for terrain shapes. Noise is sampled at each
+    vertex's WORLD position (not distance from center), so features are not concentric;
+    attenuation happens once via the falloff term."""
+
+    def transform(value: float, pos_x: float, pos_y: float, pos_z: float) -> float:
+        dist = math.dist((pos_x, pos_y), (center_x, center_y))
+        if dist >= radius:
+            return value
+        falloff = 1.0 - dist / radius
+        if preset == "peak":
+            ridge = _ridged_noise(
+                pos_x / 50.0 + seed * 0.13, pos_y / 50.0 - seed * 0.31, seed
+            )
+            delta = height * pow(falloff, 1.4) * (1.0 - noise * (1.0 - ridge))
+        elif preset == "hill":
+            wobble = 1.0 + noise * (
+                2.0 * _value_noise(pos_x / 50.0, pos_y / 50.0, seed) - 1.0
+            )
+            delta = height * falloff * falloff * wobble
+        elif preset == "plateau":
+            delta = height * _smoothstep(falloff * 2.2)
+        else:
+            delta = -height * _smoothstep(falloff * 1.6)
+        if terrace:
+            step = height / terrace
+            delta = round(delta / step) * step
+        return value + delta
+
+    return transform
+
+
 @agents.tool(model_access="direct")
 async def adt_shape_terrain(
     path: str,
@@ -1046,42 +1129,10 @@ async def adt_shape_terrain(
     target = _resolve(path)
     data = bytearray(_load_adt(target))
     _require_finite(center_x=center_x, center_y=center_y, radius=radius, height=height, noise=noise)
-    if radius <= 0:
-        raise agents.ToolError("radius must be > 0")
-    if not 0 <= noise <= 1:
-        raise agents.ToolError("noise must be within 0..1")
-    preset = preset.strip().lower()
-    if preset not in ("peak", "hill", "plateau", "canyon"):
-        raise agents.ToolError(f"unknown preset '{preset}'; use peak, hill, plateau or canyon")
-    if terrace and not 2 <= terrace <= 10:
-        raise agents.ToolError("terrace must be 0 (off) or within 2..10")
-
-    def profile(dist: float) -> float:
-        falloff = max(0.0, 1.0 - dist / radius)
-        if falloff <= 0:
-            return 0.0
-        nx, ny = center_x / 50.0 + seed * 0.13, center_y / 50.0 - seed * 0.31
-        if preset == "peak":
-            ridge = _ridged_noise(nx + dist * 0.05, ny + dist * 0.05, seed)
-            value = height * pow(falloff, 1.4) * (1.0 - noise * (1.0 - ridge))
-        elif preset == "hill":
-            wobble = 1.0 + noise * (2.0 * _value_noise(nx + dist * 0.08, ny, seed) - 1.0)
-            value = height * falloff * falloff * wobble
-        elif preset == "plateau":
-            value = height * _smoothstep(falloff * 2.2)
-        else:
-            value = -height * _smoothstep(falloff * 1.6)
-        if terrace:
-            step = height / terrace
-            value = round(value / step) * step
-        return value
-
-    def transform(value: float, pos_x: float, pos_y: float, pos_z: float) -> float:
-        dist = math.dist((pos_x, pos_y), (center_x, center_y))
-        if dist >= radius:
-            return value
-        w = _smoothstep(max(0.0, 1.0 - dist / radius)) ** 0.5
-        return value + profile(dist) * w
+    preset = _validate_shape_args(preset, radius, noise, terrace)
+    transform = _shape_transform(
+        preset, center_x, center_y, radius, height, noise, terrace, seed
+    )
 
     changed_chunks = 0
     changed_vertices = 0
@@ -1111,9 +1162,8 @@ async def adt_shape_terrain(
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"(preset={preset}, height={height}, noise={noise}, terrace={terrace}; "
         f"{changed_chunks} chunks, {changed_vertices} vertices updated). "
-        "The previous version was automatically backed up. Next steps: adt_terrain_qa {\"path\": "
-        f"\"{result.relative_to(WORKSPACE_DIR).as_posix()}\"}}, then adt_check {{\"path\": "
-        f"\"{result.relative_to(WORKSPACE_DIR).as_posix()}\"}}."
+        "The previous version was automatically backed up."
+        + _post_edit_suffix(result, dry_stats)
     )
 
 
@@ -1298,10 +1348,9 @@ async def adt_erode(
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"({changed_vertices} vertices weathered, {seams_before} border mismatches averaged). "
-        "The previous version was automatically backed up. Next steps: adt_terrain_qa {\"path\": "
-        f"\"{result.relative_to(WORKSPACE_DIR).as_posix()}\"}}, then adt_check {{\"path\": "
-        f"\"{result.relative_to(WORKSPACE_DIR).as_posix()}\"}}; if heights changed a lot, "
+        "The previous version was automatically backed up; if heights changed a lot, "
         "run wdl_sync_from_adt."
+        + _post_edit_suffix(result, None)
     )
 
 
@@ -1622,8 +1671,8 @@ async def adt_adjust_terrain(
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"({changed_chunks} chunks, {changed_vertices} vertices updated). "
         "The previous version was automatically backed up (restore via restore_backup). "
-        "Next steps: adt_validate_after_edit {\"path\": "
-        f"\"{result.relative_to(WORKSPACE_DIR).as_posix()}\"}}; then test in the client."
+        "Then test in the client."
+        + _post_edit_suffix(result, dry_stats)
     )
 
 
@@ -1882,6 +1931,122 @@ def _mcnk_layout_state(data: bytes):
         index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
         keys.append((index_x, index_y))
     return len(keys), sorted(keys), complete
+
+
+@agents.tool(model_access="direct")
+async def adt_coord_audit(path: str) -> dict[str, object]:
+    """Detect which coordinate-axis order THIS real ADT file uses (never guess from docs).
+    Compares MDDF/MODF placement positions and bounds against the chunks that actually
+    reference them via MCRF, and MCNK header positions against the tile grid. Run it ONCE
+    per map before trusting object moves or world-coordinate edits; if the verdict is not
+    'up_last', do not trust object/area tools on this map and report to the user."""
+    target = _resolve(path)
+    data = _load_adt(target)
+    try:
+        geom = _mcnk_geometry(data)
+    except agents.ToolError as exc:
+        raise agents.ToolError(f"cannot audit coordinates: {exc}")
+    if not geom:
+        raise agents.ToolError("no MCNK chunks - not an editable ADT")
+
+    tile_match = None
+    parts = target.stem.rsplit("_", 2)
+    if len(parts) == 3 and parts[1].lstrip("-").isdigit() and parts[2].lstrip("-").isdigit():
+        tile_match = (int(parts[1]), int(parts[2]))
+    col_ok = row_ok = mcnk_checked = 0
+    if tile_match is not None:
+        row, col = tile_match
+        for _mcnk_off, _ix, _iy, px, py in geom:
+            mcnk_checked += 1
+            if -TILE_SIZE - 0.5 < px - (32 - col) * TILE_SIZE <= 0.5:
+                col_ok += 1
+            if -TILE_SIZE - 0.5 < py - (32 - row) * TILE_SIZE <= 0.5:
+                row_ok += 1
+
+    refs_by_chunk: dict[tuple[int, int], set[int]] = {}
+    for mcnk_off, ix, iy, _px, _py in geom:
+        mcrf_off, mcrf_size, n_doo, _n_wmo, entries = _mcrf_read(data, mcnk_off)
+        if mcrf_off is not None and entries is not None:
+            refs_by_chunk[(ix, iy)] = set(entries[:n_doo])
+
+    placements: list[tuple[int, tuple[float, float, float]]] = []
+    for name, offset, size in _chunks(data):
+        if name != "MDDF":
+            continue
+        for i in range(size // 36):
+            base = offset + 8 + i * 36
+            pos = struct.unpack_from("<fff", data, base + 8)
+            placements.append((i, pos))
+
+    hyp_names = {
+        "up_last": "slots (0,1) horizontal, slot 2 = height (project convention)",
+        "z_middle": "slots (0,2) horizontal, slot 1 = height",
+        "up_last_chunk_swap": "up_last but MCNK pos axes swapped",
+        "z_middle_chunk_swap": "z_middle but MCNK pos axes swapped",
+    }
+    scores = {k: 0 for k in hyp_names}
+    scored = 0
+    for di, pos in placements:
+        ref_chunks = {key for key, refs in refs_by_chunk.items() if di in refs}
+        if not ref_chunks:
+            continue
+        scored += 1
+        candidates = {
+            "up_last": {(g[1], g[2]) for g in geom if _chunk_contains(g[3], g[4], pos[0], pos[1])},
+            "z_middle": {(g[1], g[2]) for g in geom if _chunk_contains(g[3], g[4], pos[0], pos[2])},
+            "up_last_chunk_swap": {
+                (g[2], g[1]) for g in geom if _chunk_contains(g[3], g[4], pos[0], pos[1])
+            },
+            "z_middle_chunk_swap": {
+                (g[2], g[1]) for g in geom if _chunk_contains(g[3], g[4], pos[0], pos[2])
+            },
+        }
+        for key, cand in candidates.items():
+            if ref_chunks <= cand:
+                scores[key] += 1
+
+    best = max(scores, key=lambda k: scores[k])
+    if scored == 0 or scores[best] == 0:
+        verdict = "cannot determine: no MDDF placements with MCRF references in this tile"
+        confident = False
+    elif scores[best] < scored:
+        verdict = (
+            f"mixed evidence: best hypothesis '{best}' explains {scores[best]} of {scored} "
+            "placements - no single axis order fits"
+        )
+        confident = False
+    else:
+        verdict = f"'{best}' fits all {scored} referenced placements"
+        confident = True
+        if best != "up_last":
+            verdict += (
+                " - DO NOT trust adt_edit_doodads/adt_edit_wmos axis semantics or "
+                "world-coordinate edits on this map until the mapping is fixed"
+            )
+
+    return {
+        "file": target.relative_to(WORKSPACE_DIR).as_posix(),
+        "mcnk_axis_check": (
+            {
+                "pos_x_matches_tile_col": f"{col_ok}/{mcnk_checked}",
+                "pos_y_matches_tile_row": f"{row_ok}/{mcnk_checked}",
+            }
+            if tile_match is not None and mcnk_checked
+            else "file name has no _row_col suffix - skipped"
+        ),
+        "placements_checked": scored,
+        "hypotheses": {hyp_names[k]: scores[k] for k in hyp_names if scored},
+        "verdict": verdict,
+        "confident": confident,
+        "note": (
+            "This decides the real axis order from the file itself. Run once per map "
+            "(the order is the same for every tile of a map)."
+        ),
+    }
+
+
+def _chunk_contains(px: float, py: float, x: float, y: float) -> bool:
+    return px - _CHUNK_SIZE <= x < px and py - _CHUNK_SIZE <= y < py
 
 
 def _update_object_chunk_refs(

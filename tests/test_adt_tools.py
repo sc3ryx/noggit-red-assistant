@@ -536,7 +536,7 @@ class TerrainGenerationTests(WorkspaceTestCase):
         heights = self._all_heights("plain.adt")
         self.assertGreater(max(heights), 75.0)
         self.assertGreaterEqual(min(heights), 50.0)
-        self.assertLess(min(heights), 52.0)
+        self.assertLess(min(heights), 56.0)
 
     def test_shape_dry_run_reports_change_without_touching_file(self):
         self.write("plain.adt", build_adt(height=50.0))

@@ -81,6 +81,7 @@ from adt_tools import (
     adt_adjust_terrain,
     adt_audit_batch,
     adt_check,
+    adt_coord_audit,
     adt_detect_format,
     adt_edit_doodads,
     adt_edit_wmos,
@@ -97,7 +98,7 @@ from history_tools import search_chat_history
 from diagram_tools import annotate_screenshot, draw_diagram
 from knowledge_tools import diagnose, get_document, search_knowledge
 from client_tools import install_map_to_client
-from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_terrain
+from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_shape, adt_batch_terrain
 from map_tools import adt_check_seams, adt_fix_seams, adt_validate_after_edit, adt_diff_preview, map_preview
 from paths_tools import copy_map_files, export_edited_files, locate_map_files, set_paths, show_paths
 from style_tools import zone_style_profile
@@ -943,7 +944,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 ## TOOL MAP
 - user reports a problem/bug/odd behaviour -> diagnose(symptom) FIRST (verified error catalog), then search_knowledge; never invent causes
 - heights, one tile -> adt_adjust_terrain (modes shift/dome/bowl/flatten_to; saved in place, file keeps its name)
-- heights, many tiles / across borders -> adt_batch_terrain (NEVER loop single-tile tools when batch fits)
+- heights, many tiles / across borders -> adt_batch_terrain; a SHAPE (peak/hill/plateau/canyon) crossing a tile border -> adt_batch_shape (never a single-tile adt_shape_terrain - it would leave a cliff edge)
 - move/rotate/scale objects -> adt_edit_doodads / adt_edit_wmos (one tile), adt_batch_objects (across tiles)
 - whole map: audit -> adt_audit_map (WDT-based) or adt_audit_batch (adt_check over many tiles, ONE call); seams -> adt_check_seams; fix -> adt_fix_seams
 - terrain/slopes/textures/objects around a spot -> adt_terrain_report (READ-ONLY; run BEFORE artistic edits and to compare the spot with the zone)
@@ -1012,7 +1013,9 @@ _ALL_TOOLS = [
         adt_terrain_report,
         adt_terrain_qa,
         adt_shape_terrain,
+        adt_batch_shape,
         adt_erode,
+        adt_coord_audit,
         zone_style_profile,
         diagnose,
         adt_water_report,
@@ -1059,6 +1062,7 @@ _GROQ_TOOLS = [
     adt_terrain_report,
     adt_terrain_qa,
     adt_shape_terrain,
+    adt_batch_shape,
     adt_erode,
     zone_style_profile,
     diagnose,
@@ -1072,6 +1076,7 @@ _GROQ_TOOLS = [
     adt_audit_map,
     adt_audit_batch,
     adt_detect_format,
+    adt_coord_audit,
     wdl_sync_from_adt,
     adt_check_seams,
     adt_fix_seams,
@@ -1129,7 +1134,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 
 ## TOOL MAP
 - heights, one tile -> adt_adjust_terrain (modes shift/dome/bowl/flatten_to; saved in place, file keeps its name)
-- heights, many tiles / across borders -> adt_batch_terrain (NEVER loop single-tile tools)
+- heights, many tiles / across borders -> adt_batch_terrain; shape across a border -> adt_batch_shape
 - objects -> adt_edit_doodads / adt_edit_wmos (one tile), adt_batch_objects (across tiles)
 - whole map: adt_audit_map / adt_audit_batch (many tiles in one call); seams -> adt_check_seams; fix -> adt_fix_seams
 - problems/bugs -> diagnose(symptom) first, then search_knowledge
@@ -1194,6 +1199,7 @@ _MUTATING_TOOLS = {
     "adt_fix_seams",
     "adt_batch_terrain",
     "adt_batch_objects",
+    "adt_batch_shape",
     "wdl_sync_from_adt",
 }
 _LOOP_GUARD_LIMIT = 3

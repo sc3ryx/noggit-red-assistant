@@ -28,6 +28,7 @@ def build_refs_adt(
     mcrf_junk=None,
     mcse=None,
     zero_ofs_cvt=False,
+    origin=(0.0, 0.0),
 ) -> bytes:
     """Unsplit 3.3.5 ADT with correct ofsMCVT (base 0), MCNR 435+13 pad, MCIN with
     absolute offsets, optional per-chunk MCRF (doodad refs, wmo refs) and MCSE emitters.
@@ -58,7 +59,11 @@ def build_refs_adt(
         header = bytearray(0x80)
         struct.pack_into("<I", header, 0, 0x40)
         struct.pack_into("<II", header, 4, ix, iy)
-        pos = ((ix + 1) * CHUNK, (iy + 1) * CHUNK, 100.0)
+        pos = (
+            (ix + 1) * CHUNK + origin[0],
+            (iy + 1) * CHUNK + origin[1],
+            100.0,
+        )
         struct.pack_into("<fff", header, 0x68, *pos)
 
         values = chunk_heights(ix, iy) if chunk_heights else [height] * 145
