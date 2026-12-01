@@ -718,7 +718,7 @@ COMPLETION = _build_completion()
 
 def apply_backend(backend: str) -> None:
     """Switch Ollama/Groq at runtime: rebuild MODEL and the completion config."""
-    global BACKEND, MODEL, COMPLETION
+    global BACKEND, MODEL, COMPLETION, agent
     backend = (backend or "").strip().lower()
     if backend not in ("ollama", "groq", "gemini", "cf"):
         backend = "ollama"
@@ -750,6 +750,7 @@ def apply_backend(backend: str) -> None:
         _agent_kwargs["completion"] = COMPLETION
     save_backend(backend)
     save_model(MODEL)
+    agent = agents.Agent(**_agent_kwargs)
 
 
 HOTKEYS: dict[str, dict[str, str]] = {

@@ -70,7 +70,15 @@ def save_chat(chat: dict) -> None:
     tmp.write_text(
         json.dumps(chat, ensure_ascii=False, indent=1), encoding="utf-8"
     )
-    tmp.replace(path)
+    for attempt in range(3):
+        try:
+            tmp.replace(path)
+            return
+        except OSError:
+            if attempt == 2:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.05)
 
 
 def append_message(
@@ -135,7 +143,7 @@ def list_chats() -> list[dict[str, object]]:
     out = []
     for path in CHATS_DIR.glob("*.json"):
         chat = load_chat(path.stem)
-        if chat is None:
+        if chat is None or chat.get("id") != path.stem:
             continue
         out.append(
             {
