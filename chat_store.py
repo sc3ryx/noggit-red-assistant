@@ -165,12 +165,24 @@ _TOPIC_KEYWORDS = (
     "object", "error", "tile", "map", "уникальн", "unique", "архив",
 )
 
+# Service notes the app appends to replies (self-checks, timeout summaries).
+# They describe ONE past turn's tooling, so feeding them back into the restored
+# history re-primes the model to repeat that turn instead of answering the new
+# question - cut them before building any history block.
+_SERVICE_NOTE_RE = re.compile(
+    r"\n\n(?:⚠️|🔍|⏱|✋|🚫)[^\n]*(?:\n(?![\n⚠️🔍⏱✋🚫])[^\n]*)*"
+)
+
+
+def _strip_service_notes(text: str) -> str:
+    return _SERVICE_NOTE_RE.sub("", text).strip()
+
 
 def _compress_text(text: str, budget: int) -> str:
     """Extractive compression: keep the highest-value sentences within budget
     (file names, numbers, map-editing keywords, the opening sentence) instead of
     a blind cut in the middle."""
-    text = " ".join(text.split())
+    text = " ".join(_strip_service_notes(text).split())
     if len(text) <= budget:
         return text
     sentences = [s.strip() for s in _SENT_RE.split(text) if s.strip()]

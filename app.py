@@ -3299,6 +3299,17 @@ _PAST_REF_RE = re.compile(
     re.I,
 )
 
+# Greetings and questions about the assistant itself: answered with zero tools.
+# Greeting/thanks words count only when they ARE the whole message - "привет,
+# подними рельеф" is a task, not small talk.
+_SMALLTALK_RE = re.compile(
+    r"(?:что ты\b[^?!.]{0,20}(?:умеешь|можешь)|что умеешь|какие у тебя (?:возможност|функци)"
+    r"|кто ты|ты кто|как тебя зовут|расскажи о себе|список возможностей|что это за программ"
+    r"|^\s*(?:привет|здравствуй|хай|ку)[\s!,.?]*$"
+    r"|^\s*(?:большое |огромное )?(?:спасибо|благодарю)(?: тебе| вам| большое| огромное| дружище| друг)*[^\w]*$)",
+    re.I,
+)
+
 
 def _parse_xml_tool_call(text: str):
     """Detect a tool call leaked as XML text (qwen format):
@@ -3745,8 +3756,13 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                 before = _snapshot()
                 files_now = [f["name"] for f in list_files()]
                 full_message = message
+                # A greeting or a question about the assistant itself must not
+                # be primed by task context: the workspace listing, the done-log
+                # and the restored history drag a weak local model back into the
+                # previous map task instead of answering the question.
+                smalltalk = bool(message and _SMALLTALK_RE.search(message))
                 prev = chat["messages"][:-1] if message else chat["messages"]
-                if fresh and prev:
+                if fresh and prev and not smalltalk:
                     if not message:
                         for _m in reversed(prev):
                             if _m.get("role") == "user" and (_m.get("text") or "").strip():
@@ -3764,14 +3780,14 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             + full_message
                         )
                 done_log = _CHAT_TOOL_LOG.get(cid) or [] if fresh else []
-                if fresh and done_log:
+                if fresh and done_log and not smalltalk:
                     full_message += (
                         "\n\n(DONE SO FAR in this chat, earlier requests - most recent last:\n"
                         + "\n".join(done_log[-12:])
                         + "\n— these tool actions were ALREADY performed. Do NOT repeat them; "
                         "verify results with read-only tools if unsure.)"
                     )
-                if fresh:
+                if fresh and not smalltalk:
                     map_state = workspace_tools.read_map_state(limit=8)
                     if map_state:
                         state_lines = "\n".join(
@@ -3801,11 +3817,11 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             "\n\u2014 use them as context; if they do not answer the request, ask ONE "
                             "clarifying question.)"
                         )
-                if files_now:
+                if files_now and not smalltalk:
                     full_message += (
                         f"\n\n(Workspace files currently present: {_workspace_listing(files_now)})"
                     )
-                unpacked_now = _unpacked_summary()
+                unpacked_now = _unpacked_summary() if not smalltalk else ""
                 if unpacked_now:
                     full_message += (
                         "\n\n(The archives the user attached are ALREADY unpacked and ready: "
@@ -3813,6 +3829,14 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         + ". These files are visible to your workspace tools - work with them "
                         "directly according to the request. NEVER ask what to do with them and "
                         "NEVER ask the user to unpack anything.)"
+                    )
+                if smalltalk:
+                    full_message = (
+                        message
+                        + "\n\n(CHAT MODE: the user greets you or asks what you can do. "
+                        "Answer in plain Russian right away - ZERO tool calls. Do NOT touch "
+                        "workspace or map files, do NOT continue any earlier task, do NOT "
+                        "analyse crash logs: just describe your capabilities.)"
                     )
                 if thoughtful:
                     full_message += THOUGHTFUL_SUFFIX
