@@ -16,6 +16,7 @@ from mistralai import agents
 
 from workspace_tools import (
     WORKSPACE_DIR,
+    backup_file,
     match_pattern,
     resolve_file_fuzzy,
     resolve_in_workspace,
@@ -157,12 +158,8 @@ def _edited_path(target: Path, out: str | None) -> Path:
             raise agents.ToolError(f"Output file '{out}' already exists; pick another name.")
         result.parent.mkdir(parents=True, exist_ok=True)
         return result
-    result = target.with_name(target.stem + "_edited" + target.suffix)
-    if result.exists():
-        raise agents.ToolError(
-            f"Output file '{result.name}' already exists; pass a different 'out' name."
-        )
-    return result
+    backup_file(target)
+    return target
 
 
 @agents.tool(model_access="direct")
@@ -421,7 +418,7 @@ async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
     If a chunk has MCLQ data but no water flag, sets the River flag (0x4).
     If a chunk claims water but has no MCLQ data, clears its water-type bits (River/Ocean/Magma/Slime) -
     EXCEPT in files with MH2O water, where MCLQ absence is normal and clearing could hide real water.
-    Does not touch MH2O, ofsMCLQ or sizeLiquid. Saves to a NEW <name>_edited.adt (never overwrites the original).
+    Does not touch MH2O, ofsMCLQ or sizeLiquid. Edits the file in place (same name; the previous version is auto-backed up and restorable via restore_backup) unless 'out' is given.
     Run adt_water_report first; verify with adt_check afterwards."""
     target = _resolve(path)
     data = bytearray(_load_adt(target))
@@ -461,7 +458,7 @@ async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"(water flag set on {flag_added} chunks, cleared on {flag_cleared}; "
         f"chunks: {touched_chunks[:64]}). "
-        "The original file was not modified. Verify with adt_check and test in the client."
+        "The previous version was automatically backed up (restore via restore_backup). Verify with adt_check and test in the client."
     )
 
 
@@ -527,7 +524,7 @@ async def adt_adjust_terrain(
     chunk_iy: int | None = None,
     out: str | None = None,
 ) -> str:
-    """Edit terrain heights of a WotLK 3.3.5 ADT; saves to a NEW <name>_edited.adt (never overwrites the original).
+    """Edit terrain heights of a WotLK 3.3.5 ADT; edits the file in place (same name; the previous version is auto-backed up and restorable via restore_backup) unless 'out' is given.
     mode: "shift" (amount<0 lowers), "dome" (raise toward center fading to 0 at radius), "bowl" (lower), "flatten_to" (set absolute Z=amount).
     Scope: center_x/center_y + radius (world coords), or chunk_ix/chunk_iy (0-15), or neither = whole tile.
     Verify with adt_check afterwards.
@@ -579,7 +576,7 @@ async def adt_adjust_terrain(
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"({changed_chunks} chunks, {changed_vertices} vertices updated). "
-        "The original file was not modified. Verify with adt_check and test in the client."
+        "The previous version was automatically backed up (restore via restore_backup). Verify with adt_check and test in the client."
     )
 
 
@@ -651,7 +648,7 @@ async def adt_edit_doodads(
 ) -> str:
     """Move/rotate/scale an existing M2 doodad placement in a WotLK 3.3.5 ADT by its
     unique_id (find ids with adt_info); rotations in radians, scale 1.0 = normal.
-    Saves to a NEW file, never overwrites the original."""
+    Edits the file in place (same name; previous version auto-backed up) unless 'out' is given."""
     _require_finite(move_x=move_x, move_y=move_y, move_z=move_z,
                     rotate_x=rotate_x, rotate_y=rotate_y, rotate_z=rotate_z, scale=scale)
     if scale is not None and (scale <= 0 or not math.isfinite(scale)):
@@ -676,7 +673,7 @@ async def adt_edit_doodads(
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}': {found} M2 doodad "
         f"placement(s) with unique_id={unique_id} " + "; ".join(what) + ". "
-        "The original file was not modified. Verify in the client."
+        "The previous version was automatically backed up (restore via restore_backup). Verify in the client."
     )
 
 
@@ -693,8 +690,8 @@ async def adt_edit_wmos(
     out: str | None = None,
 ) -> str:
     """Move/rotate an existing WMO placement in a WotLK 3.3.5 ADT by its unique_id
-    (find ids with adt_info); rotations in radians. Saves to a NEW file, never
-    overwrites the original."""
+    (find ids with adt_info); rotations in radians. Edits the file in place (same name;
+    previous version auto-backed up) unless 'out' is given."""
     _require_finite(move_x=move_x, move_y=move_y, move_z=move_z,
                     rotate_x=rotate_x, rotate_y=rotate_y, rotate_z=rotate_z)
     target = _resolve(path)
@@ -715,7 +712,7 @@ async def adt_edit_wmos(
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}': {found} WMO "
         f"placement(s) with unique_id={unique_id} " + "; ".join(what) + ". "
-        "The original file was not modified. Verify in the client."
+        "The previous version was automatically backed up (restore via restore_backup). Verify in the client."
     )
 
 

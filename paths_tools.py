@@ -262,18 +262,18 @@ async def copy_map_files(map_name: str, destination: str = "", kinds: str = "roo
 
 
 @agents.tool(model_access="direct")
-async def export_edited_files(pattern: str = "*_edited*") -> dict[str, object]:
-    """Copy edited files from the assistant's workspace (e.g. northrend_17_24_edited.adt,
-    *_edited.wdl) into the user's delivery folder (upconverter_output, set once via set_paths),
-    keeping the folder structure. pattern: fnmatch mask on file names, default '*_edited*'.
-    Existing files at the destination are overwritten. The workspace originals stay untouched.
-    Never copy anything into the Noggit Red folder or the 3.3.5 maps source - the user installs
-    or converts the delivered files himself."""
+async def export_edited_files(pattern: str = "") -> dict[str, object]:
+    """Deliver edited files to the user's delivery folder (upconverter_output, set once via
+    set_paths). Without arguments it copies the LATEST edited_<time>.rar archive (all files
+    changed in the last edit round; edited files keep their original names - the archive name
+    is the marker). With an explicit pattern (fnmatch mask on names, e.g. '*.adt') it copies
+    matching workspace files keeping the folder structure. Existing files at the destination
+    are overwritten. Never copy anything into the Noggit Red folder or the 3.3.5 maps source -
+    the user installs or converts the delivered files himself."""
     from fnmatch import fnmatch
 
     from workspace_tools import WORKSPACE_DIR
 
-    mask = _clean(pattern) or "*_edited*"
     out_path = load_paths()["upconverter_output"]
     if not out_path or not Path(out_path).is_dir():
         raise agents.ToolError(
@@ -281,6 +281,21 @@ async def export_edited_files(pattern: str = "*_edited*") -> dict[str, object]:
             "через set_paths (upconverter_output) или кнопкой «Пути к папкам»."
         )
     dest = Path(out_path)
+    mask = _clean(pattern)
+    if not mask:
+        archives = sorted(
+            (p for p in WORKSPACE_DIR.iterdir() if p.is_file() and p.name.startswith("edited_") and p.suffix.lower() in (".rar", ".zip")),
+            key=lambda p: p.stat().st_mtime,
+        )
+        if not archives:
+            raise agents.ToolError(
+                "В рабочей папке нет архива edited_*.rar - сначала отредактируй карту, "
+                "архив со всеми изменёнными файлами появится автоматически."
+            )
+        archive = archives[-1]
+        target = dest / archive.name
+        shutil.copy2(archive, target)
+        return {"destination": str(dest), "copied": [archive.name], "copied_count": 1}
     copied: list[str] = []
     for path in sorted(WORKSPACE_DIR.rglob("*")):
         if not path.is_file() or not fnmatch(path.name.lower(), mask.lower()):
@@ -293,6 +308,6 @@ async def export_edited_files(pattern: str = "*_edited*") -> dict[str, object]:
     if not copied:
         raise agents.ToolError(
             f"В рабочей папке нет файлов под маску '{mask}'. Сначала отредактируй карту - "
-            "изменённые файлы *_edited.adt появятся в рабочей папке."
+            "изменённые файлы появятся в рабочей папке под исходными именами."
         )
     return {"destination": str(dest), "copied": copied, "copied_count": len(copied)}

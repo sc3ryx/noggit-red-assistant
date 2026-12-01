@@ -56,12 +56,10 @@ class AdtReadingTests(WorkspaceTestCase):
 
 
 class TerrainEditTests(WorkspaceTestCase):
-    def test_shift_updates_all_vertices_and_keeps_original(self):
+    def test_shift_updates_all_vertices_in_place(self):
         self.write("plain.adt", build_adt(height=10.0))
         run(adt_tools.adt_adjust_terrain("plain.adt", "shift", 3.5))
-        original = (self.ws / "plain.adt").read_bytes()
-        edited = (self.ws / "plain_edited.adt").read_bytes()
-        self.assertEqual(original, build_adt(height=10.0))
+        edited = (self.ws / "plain.adt").read_bytes()
         for off in mcnk_offsets_by_index(edited).values():
             for value in mcvt_values(edited, off):
                 self.assertAlmostEqual(value, 13.5, places=3)
@@ -69,7 +67,7 @@ class TerrainEditTests(WorkspaceTestCase):
     def test_flatten_to_sets_absolute_height(self):
         self.write("plain.adt", build_adt(height=10.0))
         run(adt_tools.adt_adjust_terrain("plain.adt", "flatten_to", -25.0))
-        edited = (self.ws / "plain_edited.adt").read_bytes()
+        edited = (self.ws / "plain.adt").read_bytes()
         for off in mcnk_offsets_by_index(edited).values():
             for value in mcvt_values(edited, off):
                 self.assertAlmostEqual(value, -25.0, places=3)
@@ -77,7 +75,7 @@ class TerrainEditTests(WorkspaceTestCase):
     def test_chunk_scope_edits_only_selected_chunk(self):
         self.write("plain.adt", build_adt(height=10.0))
         run(adt_tools.adt_adjust_terrain("plain.adt", "shift", 5.0, chunk_ix=3, chunk_iy=7))
-        edited = (self.ws / "plain_edited.adt").read_bytes()
+        edited = (self.ws / "plain.adt").read_bytes()
         offsets = mcnk_offsets_by_index(edited)
         self.assertTrue(all(v > 10.0 for v in mcvt_values(edited, offsets[(3, 7)])))
         self.assertTrue(all(v == 10.0 for v in mcvt_values(edited, offsets[(3, 6)])))
@@ -112,7 +110,7 @@ class TerrainEditTests(WorkspaceTestCase):
         run(adt_tools.adt_adjust_terrain(
             "plain.adt", "dome", amount, center_x=0.0, center_y=0.0, radius=radius
         ))
-        edited = (self.ws / "plain_edited.adt").read_bytes()
+        edited = (self.ws / "plain.adt").read_bytes()
         values = mcvt_values(edited, mcnk_offsets_by_index(edited)[(0, 0)])
         self.assertAlmostEqual(values[0] - 10.0, amount, places=2)
         for value in values:
@@ -128,7 +126,7 @@ class TerrainEditTests(WorkspaceTestCase):
         run(adt_tools.adt_adjust_terrain(
             "plain.adt", "dome", amount, center_x=0.0, center_y=0.0, radius=radius
         ))
-        edited = (self.ws / "plain_edited.adt").read_bytes()
+        edited = (self.ws / "plain.adt").read_bytes()
         for (ix, iy), off in mcnk_offsets_by_index(edited).items():
             pos_x, pos_y, _ = struct.unpack_from("<fff", edited, off + 8 + 0x68)
             values = mcvt_values(edited, off)
@@ -147,7 +145,7 @@ class TerrainEditTests(WorkspaceTestCase):
             "plain.adt", "dome", 25.0,
             center_x=7 * CHUNK_SIZE, center_y=8 * CHUNK_SIZE, radius=TILE_SIZE,
         ))
-        edited = (self.ws / "plain_edited.adt").read_bytes()
+        edited = (self.ws / "plain.adt").read_bytes()
         offsets = mcnk_offsets_by_index(edited)
         left = mcvt_values(edited, offsets[(7, 8)])
         right = mcvt_values(edited, offsets[(8, 8)])
@@ -162,7 +160,7 @@ class TerrainEditTests(WorkspaceTestCase):
         run(adt_tools.adt_adjust_terrain(
             "plain.adt", "bowl", 15.0, center_x=0.0, center_y=0.0, radius=200.0
         ))
-        edited = (self.ws / "plain_edited.adt").read_bytes()
+        edited = (self.ws / "plain.adt").read_bytes()
         offsets = mcnk_offsets_by_index(edited)
         near = mcvt_values(edited, offsets[(0, 0)])
         self.assertAlmostEqual(near[0], 10.0 - 15.0, places=2)
@@ -228,21 +226,21 @@ class WaterFlagTests(WorkspaceTestCase):
             ),
         )
         run(adt_tools.adt_fix_water_flags("plain.adt"))
-        original = (self.ws / "plain.adt").read_bytes()
-        edited = (self.ws / "plain_edited.adt").read_bytes()
-        self.assertNotEqual(original, edited)
+        edited = (self.ws / "plain.adt").read_bytes()
+        self.assertNotEqual(edited, build_adt(
+            mclq_chunks={(3, 3): (98.0, 100.0), (5, 5): (97.0, 99.0)},
+            flag_chunks={(4, 4), (5, 5)},
+        ))
         offsets = mcnk_offsets_by_index(edited)
         self.assertTrue(mcnk_flags(edited, offsets[(3, 3)]) & 0x4)
         self.assertFalse(mcnk_flags(edited, offsets[(4, 4)]) & 0x4)
         self.assertTrue(mcnk_flags(edited, offsets[(5, 5)]) & 0x4)
-        offsets_orig = mcnk_offsets_by_index(original)
-        self.assertFalse(mcnk_flags(original, offsets_orig[(3, 3)]) & 0x4)
 
     def test_no_op_raises(self):
         self.write("plain.adt", build_adt())
         with self.assertRaises(adt_tools.agents.ToolError):
             run(adt_tools.adt_fix_water_flags("plain.adt"))
-        self.assertFalse((self.ws / "plain_edited.adt").exists())
+        self.assertEqual((self.ws / "plain.adt").read_bytes(), build_adt())
 
 
 class SplitRootTests(WorkspaceTestCase):
@@ -267,17 +265,13 @@ class SplitRootTests(WorkspaceTestCase):
             "map/northrend_16_12.adt", "dome", 10.0,
             center_x=center[0], center_y=center[1], radius=200.0
         ))
-        edited_name = "map/northrend_16_12_edited.adt"
-        self.assertTrue((self.ws / edited_name).exists())
+        edited_name = "map/northrend_16_12.adt"
         edited = (self.ws / edited_name).read_bytes()
         offsets = mcnk_offsets_by_index(edited)
         center = mcvt_values(edited, offsets[(7, 7)])
         self.assertNotEqual(center[0], 50.0)
         edge = mcvt_values(edited, offsets[(0, 0)])
         self.assertEqual(edge[0], 50.0)
-        original = (self.ws / "map/northrend_16_12.adt").read_bytes()
-        offsets_orig = mcnk_offsets_by_index(original)
-        self.assertEqual(mcvt_values(original, offsets_orig[(7, 7)])[0], 50.0)
         report = run(adt_tools.adt_check(edited_name))
         self.assertEqual(report["warnings"], ["no problems detected"])
 
@@ -302,7 +296,7 @@ class SplitRootTests(WorkspaceTestCase):
         with self.assertRaises(adt_tools.agents.ToolError) as ctx:
             run(adt_tools.adt_fix_water_flags("map/northrend_16_12.adt"))
         self.assertIn("MH2O", str(ctx.exception))
-        self.assertFalse((self.ws / "map/northrend_16_12_edited.adt").exists())
+        self.assertEqual((self.ws / "map/northrend_16_12.adt").read_bytes(), data)
 
 
 class Mh2oReportTests(WorkspaceTestCase):
@@ -347,4 +341,4 @@ class Mh2oReportTests(WorkspaceTestCase):
         message = str(ctx.exception)
         self.assertIn("MH2O", message)
         self.assertIn("Do NOT run more", message)
-        self.assertFalse((self.ws / "map/northrend_16_12_edited.adt").exists())
+        self.assertEqual((self.ws / "map/northrend_16_12.adt").read_bytes(), adt)

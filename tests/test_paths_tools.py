@@ -125,10 +125,23 @@ class ExportEditedFilesTest(unittest.TestCase):
         with self.assertRaises(paths_tools.agents.ToolError):
             run(paths_tools.export_edited_files())
 
-    def test_export_copies_edited_files_keeping_structure(self):
+    def test_export_copies_latest_edited_archive(self):
         run(paths_tools.set_paths(upconverter_output=str(self.out)))
+        (self.ws / "edited_20260101-000000.rar").write_bytes(b"old")
+        (self.ws / "edited_20260102-000000.zip").write_bytes(b"new")
         result = run(paths_tools.export_edited_files())
         self.assertEqual(result["destination"], str(self.out))
+        self.assertEqual(result["copied"], ["edited_20260102-000000.zip"])
+        self.assertTrue((self.out / "edited_20260102-000000.zip").is_file())
+
+    def test_export_no_archive_errors(self):
+        run(paths_tools.set_paths(upconverter_output=str(self.out)))
+        with self.assertRaises(paths_tools.agents.ToolError):
+            run(paths_tools.export_edited_files())
+
+    def test_export_mask_mode_keeps_structure(self):
+        run(paths_tools.set_paths(upconverter_output=str(self.out)))
+        result = run(paths_tools.export_edited_files(pattern="*_edited*"))
         self.assertEqual(result["copied"], ["unpacked/northrend/northrend_16_12_edited.adt"])
         self.assertTrue((self.out / "unpacked" / "northrend" / "northrend_16_12_edited.adt").is_file())
         self.assertFalse((self.out / "unpacked" / "northrend" / "northrend_16_12.adt").exists())

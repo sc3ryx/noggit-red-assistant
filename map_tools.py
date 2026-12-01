@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw
 from mistralai import agents
 
 from adt_tools import TILE_SIZE, _find_subchunk, _load_adt, _mcnks, _resolve, adt_check
-from workspace_tools import WORKSPACE_DIR, match_pattern, resolve_in_workspace
+from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern, resolve_in_workspace
 
 CHUNK_SIZE = TILE_SIZE / 16.0
 UNIT = CHUNK_SIZE / 8.0
@@ -141,12 +141,8 @@ def _seam_pairs(tiles):
 
 
 def _next_edited_path(target: Path) -> Path:
-    stem, suffix = target.stem, target.suffix
-    for n in range(1, 100):
-        candidate = target.with_name(f"{stem}_edited{n if n > 1 else ''}{suffix}")
-        if not candidate.exists():
-            return candidate
-    raise agents.ToolError(f"Не удалось подобрать имя для результата файла '{target.name}'.")
+    backup_file(target)
+    return target
 
 
 @agents.tool(model_access="direct")
@@ -195,7 +191,7 @@ async def adt_check_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> dic
         "max_gap": round(worst, 3),
         "details": seams[:40],
         "note": "Use adt_fix_seams to repair: it averages the mismatched border vertices "
-                "and saves fixed copies as *_edited.adt.",
+                "and fixes the tiles in place (previous versions auto-backed up).",
     }
 
 
@@ -231,7 +227,8 @@ def _patch_chunk_edge(data: bytes, chunk, axis, high_side, values: dict[int, flo
 async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
     """Repair terrain seams: set every mismatched shared border vertex to the combined value from all touching seam
     pairs (corner vertices shared by several pairs get the average of their proposals, each chunk edge is patched
-    exactly once; only where both sides are in the workspace). Saves <name>_edited.adt; verify with adt_check_seams.
+    exactly once; only where both sides are in the workspace). Fixes tiles in place (previous versions
+    auto-backed up); verify with adt_check_seams.
     """
     tiles = _load_tiles(pattern)
     if not tiles:
@@ -279,8 +276,8 @@ async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
     lines = [f"Устранено несовпадений вершин: {fixed_vertices}."]
     for name, count in sorted(fixed_per_file.items()):
         lines.append(f"- {name}: исправлено вершин {count}")
-    lines.append("Сохранены новые файлы (оригиналы не тронуты): " + ", ".join(written))
-    lines.append("Проверь результат: adt_check_seams по *_edited*.adt и тест в клиенте.")
+    lines.append("Изменения сохранены прямо в файлах (прежние версии в бэкапах: list_backups/restore_backup): " + ", ".join(written))
+    lines.append("Проверь результат: adt_check_seams по изменённым тайлам и тест в клиенте.")
     return "\n".join(lines)
 
 

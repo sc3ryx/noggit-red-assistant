@@ -43,12 +43,11 @@ class MapToolsTest(WorkspaceTestCase):
         self.assertGreater(before["mismatched_vertices_total"], 0)
 
         report = asyncio.run(map_tools.adt_fix_seams.invoke(pattern="map_1*.adt"))
-        self.assertIn("map_10_10_edited.adt", report)
-        self.assertIn("map_10_11_edited.adt", report)
-        self.assertTrue((self.ws / "map_10_10_edited.adt").exists())
-        self.assertTrue((self.ws / "map_10_11_edited.adt").exists())
+        self.assertIn("map_10_10.adt", report)
+        self.assertIn("map_10_11.adt", report)
+        self.assertFalse((self.ws / "map_10_10_edited.adt").exists())
 
-        after = asyncio.run(map_tools.adt_check_seams.invoke(pattern="*_edited.adt"))
+        after = asyncio.run(map_tools.adt_check_seams.invoke(pattern="map_1*.adt"))
         self.assertEqual(after["mismatched_vertices_total"], 0)
 
     def test_fix_seams_split_root_tiles(self):
@@ -68,10 +67,9 @@ class MapToolsTest(WorkspaceTestCase):
         self.assertGreater(before["mismatched_vertices_total"], 0)
 
         report = asyncio.run(map_tools.adt_fix_seams.invoke(pattern="smap_1*.adt"))
-        self.assertTrue((self.ws / "smap_10_10_edited.adt").exists())
-        self.assertTrue((self.ws / "smap_10_11_edited.adt").exists())
+        self.assertIn("Изменения сохранены прямо в файлах", report)
 
-        after = asyncio.run(map_tools.adt_check_seams.invoke(pattern="smap_*_edited.adt"))
+        after = asyncio.run(map_tools.adt_check_seams.invoke(pattern="smap_1*.adt"))
         self.assertEqual(after["mismatched_vertices_total"], 0)
 
     def test_fix_seams_no_seams_returns_message(self):

@@ -34,7 +34,7 @@ class BatchTerrainTests(WorkspaceTestCase):
         self.make_tiles(2)
         run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", -4.0))
         for i in range(2):
-            edited = (self.ws / f"map/tile_{i:02d}_edited.adt").read_bytes()
+            edited = (self.ws / f"map/tile_{i:02d}.adt").read_bytes()
             for off in mcnk_offsets_by_index(edited).values():
                 for value in mcvt_values(edited, off):
                     self.assertAlmostEqual(value, 6.0, places=3)
@@ -66,7 +66,7 @@ class BatchTerrainTests(WorkspaceTestCase):
             run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", float("nan")))
         with self.assertRaises(map_batch_tools.agents.ToolError):
             run(map_batch_tools.adt_batch_terrain("map/*.adt", "mountain", 1.0))
-        saved = list(self.ws.rglob("*_edited.adt"))
+        saved = list(self.ws.rglob("*_edited*.adt"))
         self.assertEqual(saved, [])
 
     def test_batch_dome_matches_single_tile_edit(self):
@@ -74,9 +74,13 @@ class BatchTerrainTests(WorkspaceTestCase):
         run(map_batch_tools.adt_batch_terrain(
             "map/*.adt", "dome", 12.0, center_x=0.0, center_y=0.0, radius=150.0
         ))
-        batched = (self.ws / "map/tile_00_edited.adt").read_bytes()
+        batched = (self.ws / "map/tile_00.adt").read_bytes()
+        self.write(
+            "map/tile_00_fresh.adt",
+            build_adt(height=10.0, chunk_pos=lambda ix, iy: (ix * CHUNK_SIZE, iy * CHUNK_SIZE, 0.0)),
+        )
         run(adt_tools.adt_adjust_terrain(
-            "map/tile_00.adt", "dome", 12.0, center_x=0.0, center_y=0.0, radius=150.0,
+            "map/tile_00_fresh.adt", "dome", 12.0, center_x=0.0, center_y=0.0, radius=150.0,
             out="map/tile_00_single.adt",
         ))
         single = (self.ws / "map/tile_00_single.adt").read_bytes()

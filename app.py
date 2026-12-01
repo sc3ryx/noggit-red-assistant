@@ -1887,7 +1887,7 @@ newchat.onclick = () => { if (!busy) startEmptyChat(); };
 const QA_PROMPTS = {
   check: 'Проверь все файлы .adt в рабочей папке инструментом adt_check по очереди и кратко сообщи: в каких файлах есть проблемы и как их исправить. Алгоритм: 1) список файлов .adt; 2) adt_check для каждого; 3) сводка проблем + что делать. Если файлов нет — скажи об этом.',
   audit: 'Сделай полный аудит карты: найди .wdt в рабочей папке, запусти adt_audit_map и расскажи, какие тайлы есть на диске, чего не хватает по WDT, какие проблемы нашлись в тайлах и что исправить в первую очередь.',
-  changes: 'Посмотри файлы в рабочей папке, найди недавно изменённые и *_edited.adt, для них запусти adt_info и сравни с оригиналами. Расскажи по-простому, что именно менялось и чем изменённые файлы отличаются.',
+  changes: 'Посмотри файлы в рабочей папке (search_workspace_files и list_backups), найди недавно изменённые файлы карт, для них запусти adt_info и сравни с бэкапами. Расскажи по-простому, что именно менялось.',
   unpack: 'Посмотри содержимое приложенного архива (list_archive_contents) и распакуй его в рабочую папку (extract_archive), затем покажи список распакованных файлов.'
 };
 document.querySelectorAll('#quick button').forEach(b => {
@@ -2510,7 +2510,7 @@ def _snapshot() -> dict[str, float]:
 
 
 MAP_EXTS = {".adt", ".wdl", ".wdt"}
-CHANGES_PREFIX = "changes_"
+CHANGES_PREFIX = "edited_"
 
 
 def _find_rar() -> str | None:
@@ -2527,7 +2527,7 @@ def _find_rar() -> str | None:
 
 
 def _pack_changed(changed: list[str]) -> str | None:
-    """Pack changed map files into changes_<timestamp>.rar (falls back to .zip
+    """Pack changed map files into edited_<timestamp>.rar (falls back to .zip
     when WinRAR/Rar.exe is not installed). Returns the archive name or None."""
     names = [n for n in changed if Path(n).suffix.lower() in MAP_EXTS]
     if not names or len(changed) > 50:

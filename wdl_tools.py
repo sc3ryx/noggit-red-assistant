@@ -25,7 +25,7 @@ from pathlib import Path
 from mistralai import agents
 
 from adt_tools import _chunks, _find_subchunk, _load_adt, _mcnks
-from workspace_tools import WORKSPACE_DIR, resolve_in_workspace, resolve_file_fuzzy
+from workspace_tools import WORKSPACE_DIR, backup_file, resolve_in_workspace, resolve_file_fuzzy
 
 ADT_GRID = 129
 CHUNK_SIZE = 533.33333 / 16.0
@@ -302,12 +302,8 @@ def _edited_wdl_path(target: Path, out: str | None) -> Path:
             raise agents.ToolError(f"Файл результата '{out}' уже существует; выбери другое имя.")
         result.parent.mkdir(parents=True, exist_ok=True)
         return result
-    result = target.with_name(target.stem + "_edited" + target.suffix)
-    if result.exists():
-        raise agents.ToolError(
-            f"Файл результата '{result.name}' уже существует; передай другое имя в параметре 'out'."
-        )
-    return result
+    backup_file(target)
+    return target
 
 
 @agents.tool(model_access="direct")
@@ -316,7 +312,8 @@ async def wdl_sync_from_adt(
 ) -> str:
     """Rebuild the low-res horizon heights of a WDL from the map's ADT files
     (fixes distant-horizon glitches after terrain edits). ADT files are never
-    modified; the result is written to a NEW file <name>_edited.wdl (or `out`).
+    modified; the WDL is edited in place (same name; the previous version is
+    auto-backed up and restorable) unless `out` is given.
     Tiles without an ADT on disk are left unchanged."""
     target = _resolve(path)
     _version, data, offsets = _read_wdl(target)
@@ -385,7 +382,7 @@ async def wdl_sync_from_adt(
     message = (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
         f"({updated} tile(s) rebuilt from ADTs, {changed_points} heights changed). "
-        "The original WDL was not modified."
+        "The previous WDL version was automatically backed up (restore via restore_backup)."
     )
     if skipped:
         message += f" Skipped (no WDL tile or unreadable ADT): {', '.join(skipped[:10])}."

@@ -1,7 +1,7 @@
 """Batch processing of whole maps (many ADT tiles) and WDT-based map audit.
 
-Reuses the low-level ADT internals from adt_tools. All edits write NEW files
-(<stem>_edited.adt), originals are never modified.
+Reuses the low-level ADT internals from adt_tools. All edits are written in place
+(same file names; the previous version is auto-backed up and restorable).
 """
 
 import struct
@@ -19,7 +19,7 @@ from adt_tools import (
     _mcnks,
     _require_finite,
 )
-from workspace_tools import WORKSPACE_DIR, match_pattern, resolve_in_workspace
+from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern, resolve_in_workspace
 
 _RESULT_DETAIL_CAP = 100
 
@@ -69,12 +69,8 @@ def _batch_summary(
 
 
 def _batch_edited_path(target: Path) -> Path:
-    result = target.with_name(target.stem + "_edited" + target.suffix)
-    counter = 2
-    while result.exists():
-        result = target.with_name(f"{target.stem}_edited_{counter}{target.suffix}")
-        counter += 1
-    return result
+    backup_file(target)
+    return target
 
 
 def _rel(path: Path) -> str:
@@ -92,7 +88,7 @@ async def adt_batch_terrain(
 ) -> dict[str, object]:
     """Apply one terrain edit to MANY ADT tiles at once. pattern: filename wildcard ("*.adt", "my_map_*.adt").
     mode: "shift" (amount<0 lowers), "dome", "bowl" (need center_x/center_y/radius; world coords work across tile borders),
-    "flatten_to" (Z=amount). Saves *_edited.adt, originals untouched.
+    "flatten_to" (Z=amount). Edits files in place (same names; previous versions auto-backed up).
     """
     _require_finite(amount=amount, center_x=center_x, center_y=center_y, radius=radius)
     if mode not in ("shift", "dome", "bowl", "flatten_to"):
@@ -157,7 +153,7 @@ async def adt_batch_objects(
     scale: float | None = None,
 ) -> dict[str, object]:
     """Move/rotate/scale ONE placement (same unique_id) across MANY ADT tiles - for objects on tile borders.
-    pattern: filename wildcard. kind: "doodads" (M2) or "wmos". Find unique_id with adt_info. Saves *_edited.adt.
+    pattern: filename wildcard. kind: "doodads" (M2) or "wmos". Find unique_id with adt_info. Edits files in place (previous versions auto-backed up).
     """
     _require_finite(move_x=move_x, move_y=move_y, move_z=move_z,
                     rotate_x=rotate_x, rotate_y=rotate_y, rotate_z=rotate_z, scale=scale)
