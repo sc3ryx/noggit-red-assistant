@@ -2264,9 +2264,11 @@ async function openBackups() {
 const diagModal = document.getElementById('diagmodal');
 const diagPre = document.getElementById('diag-pre');
 document.getElementById('diag-close').onclick = () => { diagModal.hidden = true; };
-document.getElementById('diag-clear').onclick = async () => {
-  try { await fetch('/api/diagnostics/clear', { method: 'POST' }); } catch (e) {}
-  document.getElementById('diag-pre').textContent = 'Журнал очищен.';
+document.getElementById('diag-clear').onclick = () => {
+  askConfirm('Точно очистить журнал диагностики? Восстановить его будет нельзя.', async () => {
+    try { await fetch('/api/diagnostics/clear', { method: 'POST' }); } catch (e) {}
+    document.getElementById('diag-pre').textContent = 'Журнал очищен.';
+  });
 };
 diagModal.onclick = e => { if (e.target === diagModal) diagModal.hidden = true; };
 async function loadDiag() {
