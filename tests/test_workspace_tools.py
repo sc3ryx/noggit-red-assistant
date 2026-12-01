@@ -51,6 +51,25 @@ class SearchWorkspaceFilesTests(WorkspaceTestCase):
         with self.assertRaises(workspace_tools.agents.ToolError):
             run(workspace_tools.search_workspace_files(""))
 
+    def test_search_empty_result_explains_next_action(self):
+        result = run(workspace_tools.search_workspace_files("*41_41*"))
+        self.assertEqual(result["matched_count"], 0)
+        self.assertEqual(result["matches"], [])
+        hint = result["next_action"]
+        self.assertIn("НЕ повторяй", hint)
+        self.assertIn("northrend_16_12.adt", hint)
+
+    def test_search_empty_result_prefers_same_extension(self):
+        result = run(workspace_tools.search_workspace_files("*77_77.adt"))
+        self.assertEqual(result["matched_count"], 0)
+        self.assertIn("northrend_16_12.adt", result["next_action"])
+        self.assertNotIn("notes.txt", result["next_action"])
+
+    def test_search_empty_result_falls_back_to_all_files(self):
+        result = run(workspace_tools.search_workspace_files("*.mpq"))
+        self.assertEqual(result["matched_count"], 0)
+        self.assertIn("notes.txt", result["next_action"])
+
 
 class AutoUnpackMergeTests(WorkspaceTestCase):
     def make_zip(self, name: str, files: dict[str, bytes]) -> None:

@@ -165,8 +165,29 @@ async def search_workspace_files(pattern: str, folder: str = "") -> dict[str, ob
         if fnmatch.fnmatch(f["name"].lower(), mask_l)
         or fnmatch.fnmatch(f["name"].rsplit("/", 1)[-1].lower(), mask_l)
     ]
+    next_action: str = ""
+    if not matched:
+        ext = os.path.splitext(mask_l)[1]
+        same_ext = sorted({f["name"] for f in files if ext and f["name"].lower().endswith(ext)})
+        tokens = [t for t in re.findall(r"[a-z0-9]+", mask_l) if len(t) > 2]
+        similar = sorted(
+            {
+                f["name"]
+                for f in files
+                if any(t in f["name"].lower() for t in tokens)
+            }
+        )
+        examples = (same_ext or similar or [f["name"] for f in files])[:12]
+        next_action = (
+            "Ничего не найдено — файла/тайла НЕ СУЩЕСТВУЕТ. НЕ повторяй поиск этого же файла "
+            "с другими масками. Существующие файлы (с расширением "
+            f"{ext or 'любым'}): " + (", ".join(examples) if examples else "(рабочая папка пуста)")
+            + ". Дальше: покажи пользователю, какие тайлы реально есть, map_preview "
+            "(только по явной просьбе) или спроси точное имя/место."
+        )
     cap = 300
     return {
+        "next_action": next_action,
         "pattern": mask,
         "folder": folder or "вся рабочая папка (все подпапки)",
         "matched_count": len(matched),

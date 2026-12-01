@@ -817,6 +817,13 @@ async def tile_from_world_coords(x: float, y: float) -> dict[str, float]:
         "tile_name": f"map{tile_row}_{tile_col}.adt",
         "chunk_x_0based": min(15, math.floor(local_x * 16.0)),
         "chunk_y_0based": min(15, math.floor(local_y * 16.0)),
+        "note": (
+            "'tile_name' is a TEMPLATE ('map' is not a real map): the real file is "
+            f"<mapname>_{tile_row}_{tile_col}.adt, e.g. northrend_{tile_row}_{tile_col}.adt. "
+            "NEVER guess world coordinates from a screenshot. Verify the tile file exists "
+            "(search_workspace_files) before editing; if it does not exist, the coordinates "
+            "are wrong - ask the user for the exact place."
+        ),
     }
 
 
@@ -1033,6 +1040,7 @@ You are the user's friend and teammate - an experienced WoW mapper who has edite
 ## NO LOOPS
 - NEVER call a tool again with arguments you already used in this request.
 - An error containing "LOOP GUARD" is NOT retryable: use the result you already have, do the next action, or write the final answer.
+- search_workspace_files returned 0 matches -> the file/tile does NOT exist. NEVER retry the same missing file with different masks; read next_action in the result: it shows which files DO exist. Show the user the real tiles or ask for the exact place/name.
 - A failed tool: retry at most 2 times with CORRECTED arguments; then state the blocker in one sentence.
 - If 2 different approaches failed, STOP probing and write the final answer: what you found, what blocked you, what you need.
 
@@ -1131,6 +1139,12 @@ def _guard_tool(tool: Any) -> None:
             reset_tool_loop_guard()
             _loop_guard[key] = _LOOP_GUARD_LIMIT
         if _loop_guard[key] >= _LOOP_GUARD_LIMIT:
+            if sum(_loop_guard.values()) >= 8:
+                raise agents.ToolError(
+                    "TERMINAL: the agent is thrashing (>=8 blocked repeats this run). STOP calling "
+                    "tools entirely. Write the final answer to the user now: state what you found, "
+                    "what is missing, and ask the ONE question you need."
+                )
             raise agents.ToolError(
                 f"LOOP GUARD: '{tool_name}' was already called with these exact arguments and "
                 "returned the same result. Calling it again is FORBIDDEN. Use the result you "
