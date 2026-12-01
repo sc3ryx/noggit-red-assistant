@@ -1,8 +1,10 @@
 import asyncio
 import math
 import struct
+from unittest import mock
 
 import adt_tools
+import workspace_tools
 from adt_tools import TILE_SIZE, _MCVT_OFFSETS
 
 from _base import WorkspaceTestCase
@@ -19,6 +21,61 @@ from _synth import (
 
 def run(coro):
     return asyncio.run(coro)
+
+
+class PlacementRefTests(WorkspaceTestCase):
+    def test_check_flags_bad_mddf_nameid(self):
+        data = build_adt(
+            mmdx_names=("world/doodads/tree.m2",),
+            mddf_entries=[(5, 1, (0, 0, 0), (0, 0, 0), 0, 0)],
+        )
+        self.write("plain.adt", data)
+        report = run(adt_tools.adt_check("plain.adt"))
+        self.assertTrue(any("MDDF" in w for w in report["warnings"]), report["warnings"])
+
+    def test_check_clean_with_valid_refs(self):
+        data = build_adt(
+            mmdx_names=("world/doodads/tree.m2",),
+            mddf_entries=[(0, 1, (0, 0, 0), (0, 0, 0), 0, 0)],
+        )
+        self.write("plain.adt", data)
+        report = run(adt_tools.adt_check("plain.adt"))
+        self.assertEqual(report["warnings"], ["no problems detected"])
+
+
+class VerifyEditTests(WorkspaceTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(workspace_tools, "BACKUPS_DIR", self._tmp / "backups")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_verify_after_shift_reports_only_mcvt(self):
+        self.write("plain.adt", build_adt(height=10.0))
+        run(adt_tools.adt_adjust_terrain("plain.adt", "shift", 2.0))
+        report = run(adt_tools.adt_verify_edit("plain.adt"))
+        self.assertTrue(report["verdict"].startswith("OK"), report)
+        self.assertIn("MCVT", report["changed_subchunks"])
+        self.assertEqual(report["warnings"], [])
+
+    def test_verify_detects_unknown_chunk_corruption(self):
+        data = build_adt(height=10.0) + _synth_chunk("XXXX", b"\x01" * 16)
+        self.write("plain.adt", data)
+        run(adt_tools.adt_adjust_terrain("plain.adt", "shift", 2.0))
+        target = self.ws / "plain.adt"
+        corrupted = bytearray(target.read_bytes())
+        unknown_magic = corrupted.find(b"XXXX")
+        self.assertGreater(unknown_magic, 0)
+        corrupted[unknown_magic + 8] ^= 0xFF
+        target.write_bytes(bytes(corrupted))
+        report = run(adt_tools.adt_verify_edit("plain.adt"))
+        self.assertTrue(report["verdict"].startswith("ЗАМЕЧАНИЯ"), report)
+        self.assertTrue(any("XXXX" in w for w in report["warnings"]), report)
+
+    def test_verify_requires_backup(self):
+        self.write("fresh.adt", build_adt())
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_verify_edit("fresh.adt"))
 
 
 class AdtReadingTests(WorkspaceTestCase):

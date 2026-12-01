@@ -22,6 +22,7 @@ from workspace_tools import (
     resolve_file_fuzzy,
     resolve_in_workspace,
 )
+import workspace_tools
 
 TILE_SIZE = 533.33333
 
@@ -291,11 +292,172 @@ async def adt_check(path: str) -> dict[str, object]:
             "both MH2O and MCLQ water present; MCLQ flag mismatch can crash the client"
         )
 
+    top_chunks, walk_complete = _walk_chunks(data)
+    if not walk_complete:
+        warnings.append(
+            "цепочка чанков обрывается до конца файла — данные усечены или повреждены"
+        )
+    _check_placement_refs(data, top_chunks, warnings)
+
     return {
         "file": target.relative_to(WORKSPACE_DIR).as_posix(),
         "chunks_mcnk": mcnk_count,
         "water_mclq_flagged_chunks": water_chunks_mclq,
         "warnings": warnings if warnings else ["no problems detected"],
+    }
+
+
+_KNOWN_ROOT_CHUNKS = {
+    "MVER", "MHDR", "MCIN", "MCNK", "MTEX", "MMDX", "MMID", "MWMO", "MWID",
+    "MDDF", "MODF", "MH2O", "MFBO", "MTFX", "MAMP",
+}
+_EDITABLE_SUBCHUNKS = {"MCVT", "MCNR", "MCLY", "MCRF", "MCAL", "MCSH", "MCSE", "MCLQ", "MTFX"}
+_MDDF_ENTRY = 0x24
+_MODF_ENTRY = 0x40
+
+
+def _walk_chunks(data: bytes) -> tuple[list[tuple[str, int, int]], bool]:
+    chunks: list[tuple[str, int, int]] = []
+    offset = 0
+    while offset < len(data):
+        if offset + 8 > len(data):
+            return chunks, False
+        magic = data[offset:offset + 4][::-1]
+        try:
+            name = magic.decode("ascii")
+        except UnicodeDecodeError:
+            return chunks, False
+        size = struct.unpack_from("<I", data, offset + 4)[0]
+        if offset + 8 + size > len(data):
+            return chunks, False
+        chunks.append((name, offset, size))
+        offset += 8 + size
+    return chunks, True
+
+
+def _strings_count(data: bytes, chunk_off: int, chunk_size: int) -> int:
+    return sum(1 for part in data[chunk_off + 8:chunk_off + 8 + chunk_size].split(b"\x00") if part)
+
+
+def _check_placement_refs(data: bytes, top_chunks: list[tuple[str, int, int]], warnings: list[str]) -> None:
+    single: dict[str, tuple[int, int]] = {}
+    for name, offset, size in top_chunks:
+        single.setdefault(name, (offset, size))
+    mmdx = single.get("MMDX")
+    mddf = single.get("MDDF")
+    if mmdx and mddf:
+        count = _strings_count(data, *mmdx)
+        for i in range(mddf[1] // _MDDF_ENTRY):
+            name_id = struct.unpack_from("<I", data, mddf[0] + 8 + i * _MDDF_ENTRY)[0]
+            if name_id >= count:
+                warnings.append(
+                    f"MDDF[{i}]: ссылка на модель {name_id} вне диапазона MMDX ({count} имён) — клиент вылетит"
+                )
+    mwmo = single.get("MWMO")
+    modf = single.get("MODF")
+    if mwmo and modf:
+        count = _strings_count(data, *mwmo)
+        for i in range(modf[1] // _MODF_ENTRY):
+            name_id = struct.unpack_from("<I", data, modf[0] + 8 + i * _MODF_ENTRY)[0]
+            if name_id >= count:
+                warnings.append(
+                    f"MODF[{i}]: ссылка на WMO {name_id} вне диапазона MWMO ({count} имён) — клиент вылетит"
+                )
+
+
+def _mcnk_changed_parts(old: bytes, old_off: int, new: bytes, new_off: int) -> set[str]:
+    changed: set[str] = set()
+    if old[old_off + 8:old_off + 8 + 0x80] != new[new_off + 8:new_off + 8 + 0x80]:
+        changed.add("MCNK-header")
+    old_subs = {name: (off, size) for name, off, size in _subchunks(old, old_off)}
+    new_subs = {name: (off, size) for name, off, size in _subchunks(new, new_off)}
+    for name in set(old_subs) | set(new_subs):
+        if name not in old_subs or name not in new_subs:
+            changed.add(name)
+            continue
+        o, osz = old_subs[name]
+        n, nsz = new_subs[name]
+        if osz != nsz or old[o:o + osz] != new[n:n + nsz]:
+            changed.add(name)
+    return changed
+
+
+@agents.tool(model_access="direct")
+async def adt_verify_edit(path: str) -> dict[str, object]:
+    """Verify an edited ADT against the backup that was made right before the edit: which chunks
+    changed, whether ONLY terrain/water data moved while every unknown chunk stayed byte-identical,
+    and whether placement references (MDDF/MODF into MMDX/MWMO) are intact. Run it after in-place
+    edits when adt_check alone is not enough. Fails for files that were never edited in the app
+    (no pre-edit backup) - use adt_check for those."""
+    target = _resolve(path)
+    new = _load_adt(target)
+    rel = target.relative_to(WORKSPACE_DIR)
+    backup_dir = workspace_tools.BACKUPS_DIR / rel.parent
+    candidates = sorted(
+        backup_dir.glob(f"{rel.stem}.*{rel.suffix}.bak"),
+        key=lambda p: p.stat().st_mtime,
+    )
+    if not candidates:
+        raise agents.ToolError(
+            f"Для '{rel.as_posix()}' нет бэкапа перед правкой — сравнивать не с чем. "
+            "Так бывает с файлами, которые не редактировались в приложении; используй adt_check."
+        )
+    backup = candidates[-1]
+    old = backup.read_bytes()
+
+    old_top, old_ok = _walk_chunks(old)
+    new_top, new_ok = _walk_chunks(new)
+    warnings: list[str] = []
+    notes: list[str] = []
+    if not new_ok:
+        warnings.append("цепочка чанков в отредактированном файле обрывается — структура повреждена")
+    if not old_ok:
+        warnings.append("цепочка чанков в бэкапе обрывается — сравнение неполное")
+
+    changed_top: dict[str, int] = {}
+    changed_subs: set[str] = set()
+    unknown_changed: set[str] = set()
+    if old_ok and new_ok and [n for n, _, _ in old_top] == [n for n, _, _ in new_top]:
+        for (name, o_off, o_size), (_, n_off, n_size) in zip(old_top, new_top):
+            if o_size == n_size and old[o_off + 8:o_off + 8 + o_size] == new[n_off + 8:n_off + 8 + n_size]:
+                continue
+            changed_top[name] = changed_top.get(name, 0) + 1
+            if name not in _KNOWN_ROOT_CHUNKS:
+                unknown_changed.add(name)
+            if name == "MCNK":
+                changed_subs |= _mcnk_changed_parts(old, o_off, new, n_off)
+        unexpected_subs = changed_subs - _EDITABLE_SUBCHUNKS - {"MCNK-header"}
+        if unexpected_subs:
+            warnings.append(
+                "изменились данные MCNK, не относящиеся к правке: " + ", ".join(sorted(unexpected_subs))
+            )
+    elif old_ok and new_ok:
+        warnings.append("набор или порядок чанков верхнего уровня изменился — структура не сохранена")
+
+    changed_top.pop("MCNK", None)
+    if unknown_changed:
+        warnings.append(
+            "изменились неизвестные чанки верхнего уровня: " + ", ".join(sorted(unknown_changed))
+        )
+    if changed_top:
+        notes.append("изменились чанки верхнего уровня: " + ", ".join(sorted(changed_top)))
+    _check_placement_refs(new, new_top, warnings)
+
+    if warnings:
+        verdict = f"ЗАМЕЧАНИЯ ({len(warnings)}): " + "; ".join(warnings[:6])
+    else:
+        known_edited = changed_subs & _EDITABLE_SUBCHUNKS
+        what = ", ".join(sorted(known_edited)) if known_edited else "ничего в MCNK"
+        verdict = f"OK: правка коснулась только {what}; неизвестные данные сохранены."
+    return {
+        "file": rel.as_posix(),
+        "backup": backup.name,
+        "chunks_total": len(new_top),
+        "chunks_changed": changed_top,
+        "changed_subchunks": sorted(changed_subs),
+        "warnings": warnings,
+        "notes": notes,
+        "verdict": verdict,
     }
 
 
