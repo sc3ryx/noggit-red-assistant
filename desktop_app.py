@@ -6,6 +6,7 @@ import socket
 import sys
 import threading
 import time
+from pathlib import Path
 
 import uvicorn
 
@@ -26,6 +27,11 @@ def _start_server(port: int) -> None:
     config = uvicorn.Config(app, host=HOST, port=port, log_level="warning")
     server = uvicorn.Server(config)
     threading.Thread(target=server.run, daemon=True).start()
+
+
+def _window_icon() -> str | None:
+    icon = Path(__file__).resolve().parent / "assets" / "assistant.ico"
+    return str(icon) if icon.is_file() else None
 
 
 def _wait_ready(port: int, timeout: float = 20.0) -> bool:
@@ -61,7 +67,7 @@ def main() -> int:
                 pass
         return 0
     webview.create_window("Noggit AI Studio", URL, width=1440, height=920, min_size=(980, 640))
-    webview.start()
+    webview.start(icon=_window_icon())
     return 0
 
 

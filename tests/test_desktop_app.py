@@ -1,8 +1,17 @@
 import socket
 import unittest
 import threading
+from pathlib import Path
 
 import desktop_app
+
+
+class WindowIconTest(unittest.TestCase):
+    def test_icon_points_to_existing_asset(self):
+        icon = desktop_app._window_icon()
+        self.assertIsNotNone(icon)
+        self.assertTrue(Path(icon).is_file())
+        self.assertEqual(Path(icon).name, "assistant.ico")
 
 
 class PortHelpersTest(unittest.TestCase):

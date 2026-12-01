@@ -1,9 +1,11 @@
 """Free web access tools for the Noggit Red assistant (no API keys needed)."""
 
+import asyncio
 import html as html_mod
 import ipaddress
 import re
 import socket
+import urllib.error
 import urllib.parse
 import urllib.request
 from urllib.parse import urlparse
@@ -19,6 +21,22 @@ TIMEOUT = 20
 PAGE_TEXT_LIMIT = 12_000
 
 
+def _redirect_allowed(newurl: str) -> bool:
+    return bool(re.match(r"^https?://", newurl, re.I)) and _is_public(newurl)
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _redirect_allowed(newurl):
+            raise urllib.error.HTTPError(
+                newurl, code, "redirect to a private address is blocked", headers, fp
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SafeRedirectHandler)
+
+
 def _fetch(url: str, max_bytes: int = MAX_BYTES) -> str:
     request = urllib.request.Request(
         url,
@@ -28,7 +46,7 @@ def _fetch(url: str, max_bytes: int = MAX_BYTES) -> str:
             "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
         },
     )
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+    with _OPENER.open(request, timeout=TIMEOUT) as response:
         data = response.read(max_bytes)
         charset = response.headers.get_content_charset() or "utf-8"
     return data.decode(charset, errors="replace")
@@ -151,10 +169,10 @@ async def fetch_web_page(url: str) -> dict[str, object]:
     clean = url.strip()
     if not re.match(r"^https?://", clean, re.I):
         return {"error": "Only http/https URLs are supported."}
-    if not _is_public(clean):
+    if not await asyncio.to_thread(_is_public, clean):
         return {"error": "Private or local addresses are not allowed - only public web pages."}
     try:
-        raw = _fetch(clean)
+        raw = await asyncio.to_thread(_fetch, clean)
     except Exception as exc:
         return {"error": f"fetch failed: {exc}"}
     text = _strip_html(raw)

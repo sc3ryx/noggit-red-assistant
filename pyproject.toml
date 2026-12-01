@@ -11,6 +11,7 @@ dependencies = [
     "pywebview>=5.4",
     "python-multipart>=0.0.34",
     "rarfile>=4.5",
+    "httpx>=0.28",
     "starlette>=1.10.0",
     "uvicorn>=0.55.0",
 ]

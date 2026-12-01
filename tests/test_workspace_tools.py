@@ -20,6 +20,21 @@ class ResolveFileFuzzyTests(WorkspaceTestCase):
         self.assertEqual(resolved.name, "Northrend_17_34.adt")
 
 
+class ListFolderHintTests(WorkspaceTestCase):
+    def test_missing_nested_folder_points_to_existing_one(self):
+        self.write("unpacked/northrend/northrend_16_12.adt", build_adt())
+        with self.assertRaises(workspace_tools.agents.ToolError) as ctx:
+            run(workspace_tools.list_workspace_files(folder="unpacked/northrend/northrend"))
+        message = str(ctx.exception)
+        self.assertIn("Файлы есть в 'unpacked/northrend'", message)
+
+    def test_missing_folder_without_similar_has_no_location_hint(self):
+        self.write("notes.txt", b"x")
+        with self.assertRaises(workspace_tools.agents.ToolError) as ctx:
+            run(workspace_tools.list_workspace_files(folder="unpacked/azjol"))
+        self.assertNotIn("Файлы есть в", str(ctx.exception))
+
+
 class SearchWorkspaceFilesTests(WorkspaceTestCase):
     def setUp(self):
         super().setUp()

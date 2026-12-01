@@ -125,7 +125,7 @@ def _client_path_hint(folder: str) -> str:
 @agents.tool(model_access="direct")
 async def list_workspace_files(folder: str = "") -> list[dict[str, object]]:
     """List workspace files with sizes, including files unpacked from archives (unpacked/).
-    In a big workspace narrow it down: folder="unpacked/northrend/northrend" lists only that subtree.
+    In a big workspace narrow it down: folder="unpacked/northrend" lists only that subtree.
     """
     files = list_files(include_unpacked=True)
     if not files and not folder:
@@ -141,8 +141,16 @@ async def list_workspace_files(folder: str = "") -> list[dict[str, object]]:
         matched = [f for f in files if f["name"] == clean or f["name"].startswith(prefix)]
         if not matched:
             top = sorted({n.split("/")[0] for n in (f["name"] for f in files)})
+            parts = clean.split("/")
+            existing = ""
+            for depth in range(len(parts) - 1, 0, -1):
+                prefix = "/".join(parts[:depth])
+                if any(f["name"] == prefix or f["name"].startswith(prefix + "/") for f in files):
+                    existing = prefix
+                    break
+            location = f" Файлы есть в '{existing}' - вызывай с этим folder." if existing else ""
             raise agents.ToolError(
-                f"В рабочей папке нет файлов в '{folder}'. Папки верхнего уровня: {', '.join(top[:20])}."
+                f"В рабочей папке нет файлов в '{folder}'. Папки верхнего уровня: {', '.join(top[:20])}.{location}"
                 + _client_path_hint(folder)
             )
         files = matched
@@ -154,7 +162,7 @@ async def list_workspace_files(folder: str = "") -> list[dict[str, object]]:
         if out and used + line > budget:
             out.append({
                 "name": (f"\u2026 и ещё {len(files) - len(out)} файлов — вызови снова с folder=\"<папка>\", "
-                         "например folder=\"unpacked/northrend/northrend\""),
+                         "например folder=\"unpacked/northrend\""),
                 "size_bytes": 0,
             })
             break

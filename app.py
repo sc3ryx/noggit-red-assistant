@@ -24,6 +24,8 @@ import webbrowser
 from pathlib import Path
 
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
@@ -3818,7 +3820,22 @@ async def export_files(request: Request) -> JSONResponse:
     body = await request.json()
     dest = str(body.get("dest") or "").strip()
     names = body.get("files") or []
-    if not dest or not os.path.isdir(dest):
+    import paths_tools
+
+    delivery = (paths_tools.load_paths().get("upconverter_output") or "").strip()
+    if not delivery or not os.path.isdir(delivery):
+        return JSONResponse(
+            {"error": "папка выгрузки не задана - назначь её через Пути к папкам (upconverter_output)"},
+            status_code=400,
+        )
+    dest_path = Path(dest).resolve()
+    delivery_path = Path(delivery).resolve()
+    if delivery_path != dest_path and delivery_path not in dest_path.parents:
+        return JSONResponse(
+            {"error": "экспорт разрешён только в папку выгрузки (upconverter_output) и её подпапки"},
+            status_code=400,
+        )
+    if not dest_path.is_dir():
         return JSONResponse({"error": "указанной папки не существует"}, status_code=400)
     if not isinstance(names, list) or not names:
         return JSONResponse({"error": "no files selected"}, status_code=400)
@@ -4530,6 +4547,27 @@ def _start_background() -> None:
         asyncio.ensure_future(knowledge_refresh.refresh_once())
 
 
+ALLOWED_HOSTS = {"127.0.0.1:8000", "localhost:8000"}
+ALLOWED_ORIGINS = {"http://127.0.0.1:8000", "http://localhost:8000"}
+
+
+class LocalGuardMiddleware(BaseHTTPMiddleware):
+    """Block DNS-rebinding (foreign Host) and cross-site POSTs from web pages."""
+
+    async def dispatch(self, request, call_next):
+        host = (request.headers.get("host") or "").lower()
+        if host not in ALLOWED_HOSTS:
+            return JSONResponse({"error": "доступ только с localhost"}, status_code=403)
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = (request.headers.get("origin") or "").lower().rstrip("/")
+            site = (request.headers.get("sec-fetch-site") or "").lower()
+            if origin and origin not in ALLOWED_ORIGINS:
+                return JSONResponse({"error": "кросс-доменный запрос заблокирован"}, status_code=403)
+            if site == "cross-site":
+                return JSONResponse({"error": "кросс-доменный запрос заблокирован"}, status_code=403)
+        return await call_next(request)
+
+
 @contextlib.asynccontextmanager
 async def lifespan(_app):
     _start_background()
@@ -4537,6 +4575,7 @@ async def lifespan(_app):
 
 
 app = Starlette(
+    middleware=[Middleware(LocalGuardMiddleware)],
     routes=[
         Route("/", index),
         Route("/favicon", favicon),
