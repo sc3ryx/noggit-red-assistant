@@ -235,3 +235,42 @@ class KnowledgeRefreshGuardTest(unittest.TestCase):
         size = self.kr.AUTO_FILE.stat().st_size
         self.assertLess(size, self.kr.AUTO_MAX_BYTES)
         self.assertGreater(size, 0)
+
+
+class UploadImageDedupTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self._tmp = Path(tempfile.mkdtemp(prefix="noggit_dedup_tests_"))
+        self.ws = self._tmp / "workspace"
+        self.ws.mkdir()
+        patch = mock.patch.object(app, "WORKSPACE_DIR", self.ws)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(lambda: shutil.rmtree(self._tmp, ignore_errors=True))
+        self.client = make_client()
+
+    def _upload(self, name, data):
+        return self.client.post(
+            "/api/upload",
+            files={"file": (name, data)},
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+
+    def test_same_image_content_returns_existing_name(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"same-bytes" * 10
+        first = self._upload("shot_one.png", png)
+        second = self._upload("shot_two.png", png)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertTrue(second.json()["duplicate"])
+        self.assertEqual(second.json()["saved"], first.json()["saved"])
+        self.assertTrue((self.ws / "shot_one.png").is_file())
+        self.assertFalse((self.ws / "shot_two.png").exists())
+
+    def test_different_image_content_kept_both(self):
+        a = self._upload("a.png", b"\x89PNG\r\n\x1a\nAAAA")
+        b = self._upload("b.png", b"\x89PNG\r\n\x1a\nBBBB")
+        self.assertFalse(a.json().get("duplicate", False))
+        self.assertFalse(b.json().get("duplicate", False))
+        self.assertTrue((self.ws / "a.png").is_file())
+        self.assertTrue((self.ws / "b.png").is_file())

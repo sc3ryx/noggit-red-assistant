@@ -10,6 +10,7 @@ Run:  uv run --env-file .env python app.py   (or double-click start_assistant.ba
 import asyncio
 import contextlib
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 import shutil
@@ -1633,6 +1634,11 @@ function uploadOne(f) {
       try {
         const d = JSON.parse(xhr.responseText || '{}');
         if (xhr.status === 200) {
+          if (d.duplicate && d.saved) {
+            const i = pending.indexOf(f.name);
+            if (i >= 0) pending[i] = d.saved;
+            renderChips();
+          }
           if (d.unpacked) addMsg('📦 ' + f.name + ' распакован в папку ' + d.unpacked + ' (' + d.unpacked_files + ' файлов). Файлы готовы — агент увидит их сам.', 'bot');
           else if (d.unpacked_error) addMsg('⚠️ Не удалось распаковать ' + f.name + ': ' + d.unpacked_error, 'bot');
         }
@@ -1660,6 +1666,22 @@ async function uploadFiles(fileList) {
 
 fileinput.onchange = async () => { await uploadFiles(fileinput.files); fileinput.value = ''; };
 
+async function contentName(f, ext) {
+  try {
+    const buf = await f.arrayBuffer();
+    if (window.crypto && crypto.subtle) {
+      const h = await crypto.subtle.digest('SHA-256', buf);
+      return 'paste_' + [...new Uint8Array(h)].slice(0, 10).map(b => b.toString(16).padStart(2, '0')).join('') + ext;
+    }
+    const u8 = new Uint8Array(buf);
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (let i = 0; i < u8.length; i++) { h1 = ((h1 ^ u8[i]) * 0x01000193) >>> 0; h2 = ((h2 * 31) + u8[i]) >>> 0; }
+    return 'paste_' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0') + '_' + u8.length.toString(36) + ext;
+  } catch (err) {
+    return 'paste_' + Date.now() + '_' + Math.floor(Math.random() * 1000) + ext;
+  }
+}
+
 document.addEventListener('paste', async e => {
   if (busy || !e.clipboardData) return;
   const files = [];
@@ -1670,7 +1692,9 @@ document.addEventListener('paste', async e => {
     const origName = (f.name || '').trim();
     let ext = origName.includes('.') ? origName.slice(origName.lastIndexOf('.')).toLowerCase() : '';
     if (!ext) ext = (f.type && f.type.startsWith('image/')) ? '.' + f.type.split('/')[1].replace('jpeg', 'jpg') : '.bin';
-    files.push(new File([f], 'paste_' + Date.now() + '_' + files.length + ext, { type: f.type || 'application/octet-stream' }));
+    const name = await contentName(f, ext);
+    if (files.some(x => x.name === name)) continue;
+    files.push(new File([f], name, { type: f.type || 'application/octet-stream' }));
   }
   if (files.length) { e.preventDefault(); uploadFiles(files); }
 });
@@ -2669,6 +2693,30 @@ def _sniff_image_ext(head: bytes) -> str:
     return ""
 
 
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _find_image_duplicate(target: Path, size: int) -> str | None:
+    if size <= 0:
+        return None
+    digest = _file_sha256(target)
+    for cand in WORKSPACE_DIR.iterdir():
+        if not cand.is_file() or cand == target or cand.suffix.lower() != target.suffix.lower():
+            continue
+        try:
+            if cand.stat().st_size != size or _file_sha256(cand) != digest:
+                continue
+        except OSError:
+            continue
+        return cand.name
+    return None
+
+
 async def upload(request: Request) -> JSONResponse:
     form = await request.form()
     upload_obj = form.get("file")
@@ -2715,6 +2763,18 @@ async def upload(request: Request) -> JSONResponse:
                 filename = target.name
         except OSError:
             pass
+    if target.suffix.lower() in IMAGE_EXTS:
+        dup = _find_image_duplicate(target, written)
+        if dup is not None:
+            target.unlink(missing_ok=True)
+            return JSONResponse({
+                "saved": dup,
+                "size": written,
+                "unpacked": None,
+                "unpacked_files": 0,
+                "unpacked_error": None,
+                "duplicate": True,
+            })
     unpacked = None
     unpacked_files = 0
     unpack_error = None
