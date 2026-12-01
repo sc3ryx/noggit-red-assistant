@@ -84,5 +84,5 @@ if errorlevel 1 (
 )
 :skip_ollama
 
-uv run --env-file .env python app.py
+uv run --env-file .env python desktop_app.py
 pause

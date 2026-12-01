@@ -39,3 +39,4 @@ upconverter_dir.txt
 # Knowledge base index (rebuilt automatically from knowledge/*.md)
 knowledge/_index.db
 knowledge/_index.tmp
+knowledge/_auto_updates.md
