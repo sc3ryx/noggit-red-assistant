@@ -323,6 +323,16 @@ def _note_stream_activity() -> None:
     _LAST_STREAM_ITEM_AT = time.monotonic()
 
 
+_SECRET_RE = re.compile(
+    r"(gsk_[A-Za-z0-9]{8,}|AIza[A-Za-z0-9_\-]{8,}|cf_[A-Za-z0-9]{8,}"
+    r"|sk-[A-Za-z0-9]{8,}|Bearer\s+[-A-Za-z0-9._/=+]{8,})"
+)
+
+
+def _mask_secrets(text: str) -> str:
+    return _SECRET_RE.sub("***", text)
+
+
 _FIRST_OUTPUT_TIMEOUT = 150.0
 
 
@@ -342,7 +352,7 @@ class _QuotaTrackingMixin:
             status = getattr(exc, "status_code", None)
             print(
                 f"[{self.backend.upper()}] открытие стрима не удалось: {type(exc).__name__} "
-                f"status={status}: {str(exc)[:300]}",
+                f"status={status}: {_mask_secrets(str(exc))[:300]}",
                 flush=True,
             )
             raise

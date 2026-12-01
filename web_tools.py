@@ -37,6 +37,8 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 _OPENER = urllib.request.build_opener(_SafeRedirectHandler)
 
+_ALLOWED_CONTENT_TYPES = ("text/html", "text/plain", "application/json", "application/xhtml", "application/xml", "text/xml")
+
 
 def _fetch(url: str, max_bytes: int = MAX_BYTES) -> str:
     request = urllib.request.Request(
@@ -48,6 +50,14 @@ def _fetch(url: str, max_bytes: int = MAX_BYTES) -> str:
         },
     )
     with _OPENER.open(request, timeout=TIMEOUT) as response:
+        final_url = response.geturl()
+        if final_url != url and not _is_public(final_url):
+            raise ValueError("redirected to a non-public address - blocked")
+        ctype = (response.headers.get_content_type() or "").split(";")[0]
+        if ctype and not ctype.startswith(_ALLOWED_CONTENT_TYPES):
+            raise ValueError(
+                f"unsupported content type '{ctype}' - only text pages and JSON are fetched"
+            )
         declared = response.headers.get("Content-Length") or ""
         if declared.isdigit() and int(declared) > max_bytes * 5:
             raise ValueError(

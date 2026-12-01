@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -29,7 +30,9 @@ _PRUNE_DIRS = {
 }
 _WALK_MAX_DEPTH = 6
 _DISCOVER_DEPTH = 6
-_DISCOVER_DRIVE_DEPTH = 2
+_DISCOVER_DRIVE_DEPTH = 1
+_DISCOVER_CACHE_TTL = 300.0
+_DISCOVER_CACHE: tuple[float, list[Path]] | None = None
 _DISCOVER_CAP = 8
 
 
@@ -95,7 +98,11 @@ def _maps_weight(root: Path) -> int:
 
 
 def _discover_map_roots(bases: list[Path] | None = None) -> list[Path]:
+    global _DISCOVER_CACHE
     if bases is None:
+        now = time.monotonic()
+        if _DISCOVER_CACHE is not None and now - _DISCOVER_CACHE[0] < _DISCOVER_CACHE_TTL:
+            return list(_DISCOVER_CACHE[1])
         bases = _discover_bases()
     found: list[Path] = []
     seen: set[Path] = set()
@@ -117,7 +124,10 @@ def _discover_map_roots(bases: list[Path] | None = None) -> list[Path]:
                     dirnames[:] = []
         except OSError:
             continue
-    return sorted(found[:_DISCOVER_CAP], key=_maps_weight, reverse=True)
+    result = sorted(found[:_DISCOVER_CAP], key=_maps_weight, reverse=True)
+    if bases is None:
+        _DISCOVER_CACHE = (time.monotonic(), list(result))
+    return result
 
 
 def load_paths() -> dict[str, str]:
@@ -131,10 +141,12 @@ def load_paths() -> dict[str, str]:
 
 
 def save_paths(paths: dict[str, str]) -> None:
+    global _DISCOVER_CACHE
     _PATHS_FILE.write_text(
         json.dumps({key: paths.get(key, "") for key in PATH_KEYS}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    _DISCOVER_CACHE = None
 
 
 def _clean(value: str) -> str:

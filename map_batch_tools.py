@@ -19,7 +19,7 @@ from adt_tools import (
     _require_finite,
     store_adt_bytes,
 )
-from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern
+from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern, report_stage
 
 _RESULT_DETAIL_CAP = 100
 
@@ -115,10 +115,14 @@ async def adt_batch_terrain(
     tiles = _workspace_adts(pattern)
     results: list[dict[str, object]] = []
     cancelled = False
-    for target in tiles:
+    if len(tiles) > 4:
+        report_stage(f"Пакетная правка: {len(tiles)} тайлов")
+    for tile_ix, target in enumerate(tiles):
         if BATCH_CANCEL:
             cancelled = True
             break
+        if len(tiles) > 4:
+            report_stage(f"Тайл {tile_ix + 1}/{len(tiles)}: {target.name}")
         try:
             data = bytearray(_load_adt(target))
             changed_chunks = 0
@@ -195,7 +199,11 @@ async def adt_batch_objects(
 
     tiles = _workspace_adts(pattern)
     results: list[dict[str, object]] = []
-    for target in tiles:
+    if len(tiles) > 4:
+        report_stage(f"Объекты на {len(tiles)} тайлах")
+    for tile_ix, target in enumerate(tiles):
+        if len(tiles) > 4:
+            report_stage(f"Тайл {tile_ix + 1}/{len(tiles)}: {target.name}")
         try:
             data = bytearray(_load_adt(target))
             found, _ = _edit_objects(data, chunk_name, entry_size, unique_id, delta_pos, delta_rot, scale)
@@ -273,7 +281,11 @@ async def adt_audit_map(map_name: str | None = None) -> dict[str, object]:
     declared = _wdt_tile_list(wdt)
     tile_reports: list[dict[str, object]] = []
     total_problems = 0
-    for target in tiles_on_disk:
+    if len(tiles_on_disk) > 4:
+        report_stage(f"Аудит {len(tiles_on_disk)} тайлов карты")
+    for tile_ix, target in enumerate(tiles_on_disk):
+        if len(tiles_on_disk) > 4:
+            report_stage(f"Аудит тайла {tile_ix + 1}/{len(tiles_on_disk)}: {target.name}")
         report: dict[str, object] = {"file": _rel(target)}
         problems: list[str] = []
         try:

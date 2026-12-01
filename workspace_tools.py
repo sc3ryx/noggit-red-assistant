@@ -1,5 +1,6 @@
 """Workspace file tools for the Noggit Red assistant."""
 
+import contextvars
 import fnmatch
 import io
 import os
@@ -32,6 +33,20 @@ def backup_file(workspace_path: Path) -> Path | None:
     backup_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(workspace_path, backup_path)
     return backup_path
+
+_stage_sink: contextvars.ContextVar = contextvars.ContextVar("noggit_stage_sink", default=None)
+
+
+def report_stage(text: str) -> None:
+    """Push a progress line to the UI stream when a request is active; no-op otherwise."""
+    sink = _stage_sink.get()
+    if sink is None:
+        return
+    try:
+        sink(text)
+    except Exception:
+        pass
+
 
 MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024
 MAX_EXTRACT_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
@@ -174,6 +189,9 @@ async def list_workspace_files(folder: str = "") -> list[dict[str, object]]:
         line = len(str(f["name"])) + 25
         if out and used + line > budget:
             out.append({
+                "truncated": True,
+                "total_files": len(files),
+                "shown": len(out),
                 "name": (f"\u2026 и ещё {len(files) - len(out)} файлов — вызови снова с folder=\"<папка>\", "
                          "например folder=\"unpacked/northrend\""),
                 "size_bytes": 0,
@@ -557,10 +575,16 @@ def auto_unpack(target: Path, folder: str = "", pattern: str = "") -> tuple[str,
             and all(_member_path_safe(info.filename) for info in members)
         )
         if bulk:
+            if len(members) > 50:
+                report_stage(f"Распаковываю {len(members)} файлов одним проходом…")
             archive.extract_to(dest)
             extracted, written_total = _finish_bulk_extract(dest, members)
+            if len(members) > 50:
+                report_stage(f"Распаковка завершена: {extracted} файлов")
             return dest.relative_to(WORKSPACE_DIR).as_posix(), extracted
-        for info in members:
+        for member_ix, info in enumerate(members):
+            if len(members) > 50 and member_ix % 25 == 0:
+                report_stage(f"Распаковка: {member_ix}/{len(members)} файлов")
             raw_member = dest / info.filename
             if raw_member.is_symlink():
                 raw_member.unlink()

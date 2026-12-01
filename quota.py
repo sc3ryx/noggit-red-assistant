@@ -231,12 +231,12 @@ def _groq_row(state: dict[str, Any]) -> dict[str, str]:
     if tpd:
         tokens_left = max(0, tpd - used)
         if tokens_left <= 0:
-            return _row("groq", "red", "закончился · обновится в 03:00 по МСК")
+            return _row("groq", "red", "закончился · обновится в " + _reset_at_msk(datetime.fromtimestamp(_next_utc_midnight(), timezone.utc)))
         candidates.append((tokens_left / tpd, f"{_fmt_int(tokens_left)} из {_fmt_int(tpd)} токенов"))
     req_rem, req_lim = groq.get("remaining_requests_day"), groq.get("limit_requests_day")
     if req_rem is not None and req_lim:
         if req_rem <= 0:
-            return _row("groq", "red", "закончился · обновится в 03:00 по МСК")
+            return _row("groq", "red", "закончился · обновится в " + _reset_at_msk(datetime.fromtimestamp(_next_utc_midnight(), timezone.utc)))
         candidates.append((req_rem / req_lim, f"{_fmt_int(req_rem)} из {_fmt_int(req_lim)} запросов"))
     if not candidates:
         return _row("groq", "gray", "нет данных")
@@ -275,7 +275,7 @@ def _cf_row(state: dict[str, Any]) -> dict[str, str]:
     remaining = max(0.0, _CF_FREE_NEURONS - used)
     text = f"{_fmt_int(remaining)} из {_fmt_int(_CF_FREE_NEURONS)} нейронов"
     if remaining <= 0:
-        return _row("cf", "red", "закончился · обновится в 03:00 по МСК")
+        return _row("cf", "red", "закончился · обновится в " + _reset_at_msk(datetime.fromtimestamp(_next_utc_midnight(), timezone.utc)))
     detail = ""
     if used_api is None:
         text += " (оценка)"

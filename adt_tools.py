@@ -25,6 +25,7 @@ from workspace_tools import (
 import workspace_tools
 
 TILE_SIZE = 533.33333
+_MCVT_UNIT = TILE_SIZE / 16 / 8
 
 
 def _chunks(data: bytes):
@@ -1277,7 +1278,6 @@ async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
     )
 
 
-_MCVT_UNIT = TILE_SIZE / 16 / 8
 _MCVT_OFFSETS: list[tuple[float, float]] = []
 for _k in range(9):
     for _col in range(9):

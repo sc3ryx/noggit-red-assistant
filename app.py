@@ -33,16 +33,19 @@ from starlette.routing import Route
 
 import chat_store
 import knowledge_refresh
+import adt_synth
 import knowledge_tools
 import main
 import paths_tools
 import quota
+import workspace_tools
 from workspace_tools import WORKSPACE_DIR, auto_unpack, list_backups, list_files, restore_backup
 
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 _page_lock = asyncio.Lock()
 _agent_sessions: dict[str, object] = {}
 _ACTIVE_RUNS: set[str] = set()
+_CHAT_TOOL_LOG: dict[str, list[str]] = {}
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -1071,6 +1074,9 @@ PAGE = r"""<!DOCTYPE html>
     <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🔧 Журнал диагностики</button>
     <button id="pathsbtn" title="Папки: клиент 3.3.5, Noggit Red, MapUpconverter и куда падает результат конвертации">📁 Пути к папкам</button>
     <button id="kbbtn" title="База знаний: поиск по справочникам WoW/Noggit — те же документы, что использует агент">📚 База знаний</button>
+    <button id="testmapbtn" title="Создать в workspace маленькую тестовую карту — попробуй правки рельефа без риска для своей карты">🧪 Тестовая карта</button>
+    <button id="faqbtn" title="Ответы на частые вопросы: бэкапы, откат правок, почему карта не грузится">❓ Помощь</button>
+    <button id="tourbtn" title="Короткий тур по интерфейсу (4 шага)">🧭 Тур</button>
     <div id="modelbox">
       <button id="model-btn" title="Модель агента">
         <span id="model-cur">Модель…</span>
@@ -1522,6 +1528,7 @@ async function openPreview(name) {
   modalTitle.textContent = name;
   modalDl.href = '/api/download/' + encodeURIComponent(name);
   modalDl.download = name;
+  modalDl.hidden = false;
   modalBody.innerHTML = '<span class="empty">Загрузка...</span>';
   modal.classList.remove('imgmode');
   modalCopy.hidden = true;
@@ -2261,6 +2268,22 @@ function showBusyWarn(text) {
   busyWarnTimer = setTimeout(() => { busyWarn.hidden = true; }, 15000);
 }
 
+let ollamaNoteShown = false;
+async function maybeOllamaLoadNote(loaded) {
+  if (ollamaNoteShown || busy) { return; }
+  if (loaded === undefined) {
+    try {
+      const r = await fetch('/api/backend');
+      const d = await r.json();
+      loaded = d.ollama_model_loaded;
+    } catch (e) { return; }
+  }
+  if (loaded === false && !busy) {
+    ollamaNoteShown = true;
+    showBusyWarn('ℹ️ Модель Ollama ещё не в памяти — первый запрос загрузит её (до минуты).');
+  }
+}
+
 const modelBtn = document.getElementById('model-btn');
 const modelMenu = document.getElementById('model-menu');
 const modelCur = document.getElementById('model-cur');
@@ -2371,6 +2394,7 @@ async function switchBackend(b) {
       backendMenu.hidden = true;
       backendBox.classList.remove('open');
       if (key) { if (b === 'groq') groqKeyInput.value = ''; else if (b === 'gemini') geminiKeyInput.value = ''; else if (b === 'cf') cfKeyInput.value = ''; }
+      if (d.backend === 'ollama') { maybeOllamaLoadNote(); }
       await checkHealth();
     } else {
       setBackendLabel(currentBackend);
@@ -2393,6 +2417,7 @@ document.getElementById('cf-save').onclick = (e) => { e.stopPropagation(); switc
     const r = await fetch('/api/backend');
     const d = await r.json();
     setBackendLabel(d.backend || 'ollama');
+    if ((d.backend || 'ollama') === 'ollama') { maybeOllamaLoadNote(d.ollama_model_loaded); }
   } catch (e) { setBackendLabel('ollama'); }
 })();
 async function selectModel(m) {
@@ -2697,6 +2722,120 @@ document.getElementById('exportchat').onclick = () => {
   if (!chatId) { status.textContent = '\u042d\u043a\u0441\u043f\u043e\u0440\u0442\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u043f\u043e\u043a\u0430 \u043d\u0435\u0447\u0435\u0433\u043e \u2014 \u043d\u0430\u0447\u043d\u0438 \u0447\u0430\u0442.'; return; }
   location.href = '/api/chats/' + chatId + '/export';
 };
+document.getElementById('testmapbtn').onclick = async () => {
+  if (busy) { showBusyWarn('⚠️ Дождись ответа агента — потом создам тестовую карту.'); return; }
+  try {
+    const r = await fetch('/api/testmap', { method: 'POST' });
+    const d = await r.json();
+    if (d.file) { refreshFiles(); showBusyWarn('✅ ' + d.file + ' создана в workspace — попробуй на ней правки рельефа.'); }
+    else { showBusyWarn('⚠️ ' + (d.error || 'Не удалось создать тестовую карту.')); }
+  } catch (e) { showBusyWarn('⚠️ Не удалось создать тестовую карту.'); }
+};
+
+const FAQ_ITEMS = [
+  ['Где мои файлы и распакованные карты?',
+   'Всё лежит в папке workspace рядом с программой (список — кнопка «📁 Файлы» слева). Архивы распаковываются в workspace/unpacked/. Файлы вне этой папки агент не трогает.'],
+  ['Как откатить правку?',
+   'Перед каждой правкой агент сохраняет копию файла в папку backups/. Кнопка «🗄 Бэкапы» слева показывает все копии — выбери файл и восстанови его одной кнопкой. Также можно просто попросить агента: «откати plain.adt к состоянию до правки».'],
+  ['Почему карта не грузится в Noggit или в игру?',
+   'Попроси агента: «проверь файл <имя>.adt» — он прогонит проверку повреждений (chunk count, MCVT, позиции чанков, слои текстур, вода). Частые причины: split-ADT от новых версий клиента, отсутствие соседних тайлов, битые позиции чанков в заголовке.'],
+  ['Где взять файлы карты для работы?',
+   'Прикрепи архив карты (zip/rar/7z) через «+» — агент сам распакует и найдёт ADT. Или укажи папку клиента 3.3.5 в «📁 Пути к папкам» и попроси: «найди карту northrend в клиенте» — агент скопирует нужные тайлы в workspace.'],
+  ['Как установить готовую карту в клиент?',
+   'Когда правки готовы, попроси: «установи карту в клиент» — агент соберёт patch-N.MPQ и положит его в Data/ клиента (нужен путь к клиенту, указывается в «📁 Пути к папкам»). Клиент никогда не изменяется без явной просьбы.'],
+  ['Обрывы рельефа / швы на границе тайлов',
+   'Попроси агента: «проверь карту и почини стыки высот» — он прогонит проверку рельефа по тайлам и выровняет высоты на границах соседних тайлов.'],
+  ['Что агент НЕ умеет?',
+   'Агент не редактирует текстуры (только читает), не редактирует воду MH2O, не двигает объекты в Noggit и не нажимает кнопки в программах. Такие правки делаются вручную в Noggit Red — попроси агента подсказать точные шаги.'],
+  ['Как забрать готовый результат?',
+   'Кнопка «⬇ Экспорт чата» сохраняет переписку в Markdown. Отредактированные файлы скачиваются через «📁 Файлы» (клик по файлу → Скачать). Если указана папка upconverter_output, кнопка «📤 Экспорт» скопирует готовые файлы прямо туда.'],
+  ['Лимиты Groq / Gemini / Cloudflare исчерпаны',
+   'Индикаторы квот — вверху экрана. Когда лимит кончился, переключись на Ollama («🖥 Ollama» слева) — она бесплатная и локальная, модель загрузится при первом запросе (до минуты).'],
+  ['Агент завис или делает не то',
+   'Нажми Stop (или Esc) — агент прервётся, уже сделанные правки сохранятся с бэкапами. Подробности этапов и ошибок — в «🔧 Журнале диагностики» слева.'],
+];
+document.getElementById('faqbtn').onclick = () => {
+  modalTitle.textContent = '❓ Частые вопросы';
+  modal.classList.remove('imgmode');
+  modalCopy.hidden = true;
+  modalDl.hidden = true;
+  modalBody.innerHTML = FAQ_ITEMS.map(function (item) {
+    return '<div style="margin: 0 0 14px;"><b>' + esc(item[0]) + '</b>' +
+      '<p style="margin: 4px 0 0; white-space: pre-wrap;">' + esc(item[1]) + '</p></div>';
+  }).join('');
+  modal.hidden = false;
+};
+
+tourbtnEl = document.getElementById('tourbtn');
+tourbtnEl.onclick = startTour;
+
+function startTour() {
+  if (document.getElementById('tour-overlay')) { return; }
+  const steps = [
+    { sel: '#attach', text: 'Шаг 1 из 4 — нажми «+», чтобы прикрепить архив или ADT-файлы карты. Можно просто перетащить файлы в окно.' },
+    { sel: '#input', text: 'Шаг 2 из 4 — напиши, что сделать: «подними рельеф на 15 ярдов в центре», «проверь карту», «сделай плоскую площадку». Enter — отправить.' },
+    { sel: '#exportchat', text: 'Шаг 3 из 4 — переписку можно скачать как Markdown, а правки откатить через «🗄 Бэкапы».' },
+    { sel: '#pathsbtn', text: 'Шаг 4 из 4 — укажи здесь папки клиента 3.3.5 и Noggit Red: агент сам найдёт карты и установит результат в игру.' },
+  ];
+  let stepIx = 0;
+  const overlay = document.createElement('div');
+  overlay.id = 'tour-overlay';
+  overlay.style.cssText = 'position: fixed; inset: 0; z-index: 70;';
+  const spot = document.createElement('div');
+  spot.style.cssText = 'position: fixed; border: 2px solid #e05545; border-radius: 10px; ' +
+    'box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55); pointer-events: none; transition: all .15s ease;';
+  const card = document.createElement('div');
+  card.style.cssText = 'position: fixed; max-width: 340px; background: #23262d; color: #e8e8e8; ' +
+    'border: 1px solid #3a3f49; border-radius: 10px; padding: 12px 14px; font-size: 13px; ' +
+    'line-height: 1.45; box-shadow: 0 10px 30px rgba(0, 0, 0, .5);';
+  const btnRow = document.createElement('div');
+  btnRow.id = 'tour-btnrow';
+  btnRow.style.cssText = 'margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end;';
+  const skipBtn = document.createElement('button');
+  skipBtn.textContent = 'Пропустить';
+  skipBtn.style.cssText = 'background: none; border: none; color: #9aa0aa; cursor: pointer; font-size: 12px;';
+  const nextBtn = document.createElement('button');
+  nextBtn.textContent = 'Далее →';
+  nextBtn.style.cssText = 'background: #e05545; border: none; color: #fff; cursor: pointer; ' +
+    'border-radius: 6px; padding: 4px 12px; font-size: 12px;';
+  btnRow.appendChild(skipBtn);
+  btnRow.appendChild(nextBtn);
+  card.appendChild(btnRow);
+  overlay.appendChild(spot);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+  function endTour() {
+    try { localStorage.setItem('noggit_tour_done', '1'); } catch (e) { }
+    document.removeEventListener('keydown', onKey, true);
+    overlay.remove();
+  }
+  function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); endTour(); } }
+  document.addEventListener('keydown', onKey, true);
+  function showStep() {
+    if (stepIx >= steps.length) { endTour(); return; }
+    const el = document.querySelector(steps[stepIx].sel);
+    if (!el) { stepIx += 1; showStep(); return; }
+    el.scrollIntoView({ block: 'center' });
+    const r = el.getBoundingClientRect();
+    spot.style.left = (r.left - 6) + 'px';
+    spot.style.top = (r.top - 6) + 'px';
+    spot.style.width = (r.width + 12) + 'px';
+    spot.style.height = (r.height + 12) + 'px';
+    const txt = document.createElement('div');
+    txt.textContent = steps[stepIx].text;
+    const old = card.querySelector('div:not(#tour-btnrow)');
+    if (old) { old.remove(); }
+    card.insertBefore(txt, btnRow);
+    const below = r.bottom + 14 + 180 < window.innerHeight;
+    card.style.left = Math.max(10, Math.min(r.left, window.innerWidth - 360)) + 'px';
+    card.style.top = below ? (r.bottom + 14) + 'px' : Math.max(10, r.top - 194) + 'px';
+    nextBtn.textContent = stepIx === steps.length - 1 ? 'Готово ✓' : 'Далее →';
+  }
+  nextBtn.onclick = () => { stepIx += 1; showStep(); };
+  skipBtn.onclick = endTour;
+  showStep();
+}
+if (!localStorage.getItem('noggit_tour_done')) { setTimeout(startTour, 800); }
 
 function bkDate(ts) {
   return new Date(ts * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -3004,8 +3143,18 @@ FEEDBACK_PATH = Path(__file__).resolve().parent / "feedback.jsonl"
 
 _DIAG_MAX_BYTES = 1_500_000
 
+_SECRET_RE = re.compile(
+    r"(gsk_[A-Za-z0-9]{8,}|AIza[A-Za-z0-9_\-]{8,}|cf_[A-Za-z0-9]{8,}"
+    r"|sk-[A-Za-z0-9]{8,}|Bearer\s+[-A-Za-z0-9._/=+]{8,})"
+)
+
+
+def _mask_secrets(text: str) -> str:
+    return _SECRET_RE.sub("***", text)
+
 
 def _diag(event: str, detail: str = "") -> None:
+    detail = _mask_secrets(detail)
     line = f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | {event}" + (f" | {detail}" if detail else "")
     try:
         if DIAG_PATH.exists() and DIAG_PATH.stat().st_size > _DIAG_MAX_BYTES:
@@ -3579,6 +3728,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                     if len(_agent_sessions) > 100:
                         for old_cid in list(_agent_sessions)[: len(_agent_sessions) - 50]:
                             _agent_sessions.pop(old_cid, None)
+                            _CHAT_TOOL_LOG.pop(old_cid, None)
                     _agent_sessions[cid] = await main.agent.start_session()
                     session = _agent_sessions[cid]
                     _diag("SESSION", "новая сессия агента")
@@ -3603,6 +3753,14 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             + "\n— end of restored history. Address the user directly as \u0442\u044b and in first person; never describe them in third person; do not repeat the history.)\n\n"
                             + full_message
                         )
+                done_log = _CHAT_TOOL_LOG.get(cid) or [] if fresh else []
+                if fresh and done_log:
+                    full_message += (
+                        "\n\n(DONE SO FAR in this chat, earlier requests - most recent last:\n"
+                        + "\n".join(done_log[-12:])
+                        + "\n— these tool actions were ALREADY performed. Do NOT repeat them; "
+                        "verify results with read-only tools if unsure.)"
+                    )
                 if message and _PAST_REF_RE.search(message):
                     try:
                         past_hits = chat_store.search_history(message, limit=8)[:3]
@@ -3668,6 +3826,14 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         elif entry.__class__.__name__ == "ToolCallEntry":
                             tool_call_count[0] += 1
                             _tool_timing_start(tool_pending, entry.name.split(".")[-1], time.monotonic())
+                            try:
+                                log = _CHAT_TOOL_LOG.setdefault(cid, [])
+                                log.append(
+                                    f"{entry.name.split('.')[-1]}({_args_brief(entry.arguments)})"
+                                )
+                                del log[:-30]
+                            except Exception:
+                                pass
                             stage = _stage_for_tool(entry.name)
                             stage_names.append(stage)
                             try:
@@ -3690,6 +3856,8 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             )
                             if spent is not None:
                                 tool_seconds_total[0] += spent
+                                if spent > 60:
+                                    _diag("SLOW_TOOL", f"{tool_name}: {spent:.1f} с")
                             spent_txt = f" за {spent:.1f} с" if spent is not None else ""
                             outcome = (
                                 "ошибка, пробую по-другому"
@@ -3712,6 +3880,12 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                     if len(tool_error_names) < 8:
                                         tool_error_names.append(tool_name)
                                     _diag("TOOL_ERROR", f"{tool_name}: {err_text[:4000]}{spent_txt}")
+                                    try:
+                                        log = _CHAT_TOOL_LOG.setdefault(cid, [])
+                                        log.append(f"{tool_name} → ошибка: {err_text[:120]}")
+                                        del log[:-30]
+                                    except Exception:
+                                        pass
                             else:
                                 try:
                                     total = sum(
@@ -3730,6 +3904,9 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             partial_text[0] += event.text
                             queue.put_nowait({"delta": event.text})
 
+                workspace_tools._stage_sink.set(
+                    lambda text: queue.put_nowait({"stage": text})
+                )
                 main.reset_tool_loop_guard()
                 _ACTIVE_RUNS.add(cid)
                 task = asyncio.create_task(
@@ -4447,7 +4624,29 @@ async def download(request: Request) -> FileResponse | JSONResponse:
         return JSONResponse({"error": "invalid path"}, status_code=400)
     if not target.is_file():
         return JSONResponse({"error": "file not found"}, status_code=404)
-    return FileResponse(target, filename=target.name)
+    headers = {}
+    if target.suffix.lower() == ".svg":
+        headers["X-Content-Type-Options"] = "nosniff"
+        headers["Content-Security-Policy"] = "sandbox"
+    return FileResponse(target, filename=target.name, headers=headers)
+
+
+async def testmap(request: Request) -> JSONResponse:
+    name = "testmap_32_32.adt"
+    data = await asyncio.to_thread(adt_synth.build_testmap)
+    target = WORKSPACE_DIR / name
+    if target.is_symlink() or (
+        target.exists() and not target.resolve().is_relative_to(WORKSPACE_DIR.resolve())
+    ):
+        return JSONResponse({"error": "invalid target"}, status_code=400)
+    target.write_bytes(data)
+    _diag("TESTMAP", f"{name} ({len(data)} байт)")
+    return JSONResponse({
+        "file": name,
+        "bytes": len(data),
+        "note": "Тестовая карта создана в workspace: плоский тайл 32_32, высота 50. "
+                "Прикрепи её через «+» или просто попроси агента править testmap_32_32.adt.",
+    })
 
 
 async def _ollama_tags() -> list[str] | None:
@@ -4690,6 +4889,11 @@ async def _gemini_health() -> JSONResponse:
 
 
 async def backend_info(request: Request) -> JSONResponse:
+    ollama_loaded: bool | None = None
+    if main.BACKEND == "ollama":
+        models = await _ollama_tags()
+        if models is not None:
+            ollama_loaded = _model_present(models, main.MODEL)
     return JSONResponse({
         "backend": main.BACKEND,
         "has_key": bool(main.groq_api_key()),
@@ -4700,6 +4904,7 @@ async def backend_info(request: Request) -> JSONResponse:
         "has_cf_key": bool(main.cf_api_key()),
         "has_cf_account": bool(main.cf_account_id()),
         "model": main.MODEL,
+        "ollama_model_loaded": ollama_loaded,
     })
 
 
@@ -4741,7 +4946,22 @@ async def set_backend(request: Request) -> JSONResponse:
     main.agent = main.agents.Agent(**main._agent_kwargs)
     _agent_sessions.clear()
     _diag("BACKEND", f"переключено на {backend}, модель {main.MODEL}")
+    if backend == "ollama":
+        task = asyncio.create_task(_note_ollama_model())
+        _BG_TASKS.add(task)
+        task.add_done_callback(_BG_TASKS.discard)
     return JSONResponse({"backend": backend, "model": main.MODEL, "sessions_reset": True})
+
+
+_BG_TASKS: set[asyncio.Task] = set()
+
+
+async def _note_ollama_model() -> None:
+    models = await _ollama_tags()
+    if models is None:
+        _diag("BACKEND", "ollama недоступен после переключения")
+    elif not _model_present(models, main.MODEL):
+        _diag("BACKEND", f"модель {main.MODEL} ещё не загружена в ollama — первый запрос загрузит её (до минуты)")
 
 
 async def health(request: Request) -> JSONResponse:
@@ -4976,6 +5196,7 @@ app = Starlette(
         Route("/api/cancel", cancel_run, methods=["POST"]),
         Route("/api/export", export_files, methods=["POST"]),
         Route("/api/workspace/clear", workspace_clear, methods=["POST"]),
+        Route("/api/testmap", testmap, methods=["POST"]),
         Route("/api/health", health),
         Route("/api/quota", quota_info),
         Route("/api/backend", backend_info),
