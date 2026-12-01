@@ -265,6 +265,9 @@ def _cf_row(state: dict[str, Any]) -> dict[str, str]:
     exhausted, until = _exhausted(state, "cf")
     cf = state["cf"]
     used_api = cf.get("neurons_used_api")
+    api_at = cf.get("neurons_used_api_at") or 0
+    if used_api is not None and time.time() - api_at > 86400:
+        used_api = None
     used_est = cf.get("neurons_used") or 0
     if exhausted:
         return _row("cf", "red", f"закончился · обновится в {_reset_at_msk(datetime.fromtimestamp(until, timezone.utc))}")
@@ -402,6 +405,7 @@ async def _refresh_cf(client: httpx.AsyncClient) -> None:
     cf = state["cf"]
     if exact or used > 0:
         cf["neurons_used_api"] = round(used, 2)
+        cf["neurons_used_api_at"] = time.time()
         cf.pop("api_error", None)
         if used < _CF_FREE_NEURONS * 0.98:
             cf["exhausted_until"] = 0

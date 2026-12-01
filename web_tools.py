@@ -47,6 +47,11 @@ def _fetch(url: str, max_bytes: int = MAX_BYTES) -> str:
         },
     )
     with _OPENER.open(request, timeout=TIMEOUT) as response:
+        declared = response.headers.get("Content-Length") or ""
+        if declared.isdigit() and int(declared) > max_bytes * 5:
+            raise ValueError(
+                f"response too large: Content-Length {int(declared)} bytes exceeds limit"
+            )
         data = response.read(max_bytes)
         charset = response.headers.get_content_charset() or "utf-8"
     return data.decode(charset, errors="replace")

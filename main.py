@@ -833,17 +833,15 @@ async def tile_from_world_coords(x: float, y: float) -> dict[str, float]:
     return {
         "tile_col_0based": tile_col,
         "tile_row_0based": tile_row,
-        "tile_name": f"map{tile_row}_{tile_col}.adt",
         "chunk_x_0based": min(15, math.floor(local_x * 16.0)),
         "chunk_y_0based": min(15, math.floor(local_y * 16.0)),
         "note": (
-            "'tile_name' is a TEMPLATE using Blizzard's internal naming map<row>_<col> - "
-            "NO real file is named that ('map' is not a map name). In the workspace the "
-            "file is <mapname>_<row>_<col>.adt, e.g. northrend_"
-            f"{tile_row}_{tile_col}.adt. NEVER concatenate the map name with 'map{tile_row}_{tile_col}' "
-            "and never search for 'map<row>_<col>' - such a file does not exist. Verify the "
-            "real file with search_workspace_files('<mapname>_<row>_<col>.adt') before editing; "
-            "if it does not exist, the coordinates are wrong - ask the user for the exact place."
+            "There is NO file literally named map<row>_<col>.adt - 'map' is not a map name. "
+            "In the workspace the file is <mapname>_<row>_<col>.adt, e.g. northrend_"
+            f"{tile_row}_{tile_col}.adt. NEVER invent a file name from these indices alone: "
+            "verify the real file with search_workspace_files('<mapname>_<row>_<col>.adt') "
+            "before editing; if it does not exist, the coordinates are wrong - ask the user "
+            "for the exact place."
         ),
     }
 
@@ -1168,6 +1166,19 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 _loop_guard: dict[str, int] = {}
 _loop_blocked: set[str] = set()
 _unknown_args_count: dict[str, int] = {}
+_applied_mutations: set[str] = set()
+_MUTATING_TOOLS = {
+    "adt_adjust_terrain",
+    "adt_shape_terrain",
+    "adt_erode",
+    "adt_edit_doodads",
+    "adt_edit_wmos",
+    "adt_fix_water_flags",
+    "adt_fix_seams",
+    "adt_batch_terrain",
+    "adt_batch_objects",
+    "wdl_sync_from_adt",
+}
 _LOOP_GUARD_LIMIT = 3
 _LOOP_LIMIT_OVERRIDE = {"describe_screenshot": 2}
 _LOOP_NAME_LIMIT = 6
@@ -1183,6 +1194,7 @@ def reset_tool_loop_guard() -> None:
     _loop_guard.clear()
     _loop_blocked.clear()
     _unknown_args_count.clear()
+    _applied_mutations.clear()
 
 
 def _allow_extra_args(tool: Any) -> None:
@@ -1233,7 +1245,19 @@ def _guard_tool(tool: Any) -> None:
             flat = str(payload)[:600]
         return f"{tool_name}:{flat}"
 
-    def _check(hkwargs: dict[str, Any]) -> None:
+    def _is_dry_run(call_args: Any) -> bool:
+        if call_args is None:
+            return False
+        if hasattr(call_args, "model_dump"):
+            try:
+                return bool(call_args.model_dump(mode="json").get("dry_run"))
+            except Exception:
+                return False
+        if isinstance(call_args, dict):
+            return bool(call_args.get("dry_run"))
+        return False
+
+    def _check(hkwargs: dict[str, Any]) -> str | None:
         call_args = hkwargs.get("args")
         unknown = getattr(call_args, "model_extra", None) or {}
         if unknown:
@@ -1258,6 +1282,13 @@ def _guard_tool(tool: Any) -> None:
                 "Retry with corrected argument names - do not repeat this call as-is."
             )
         key = _key_of(hkwargs)
+        if tool_name in _MUTATING_TOOLS and not _is_dry_run(call_args) and key in _applied_mutations:
+            raise agents.ToolError(
+                f"IDEMPOTENCY GUARD: '{tool_name}' was ALREADY APPLIED this run with exactly "
+                "these arguments. Applying the same mutation twice would compound it (e.g. "
+                "shift twice = double shift). Do NOT call it again; use a read-only tool to "
+                "verify the result, or write the final answer."
+            )
         _loop_guard[key] = _loop_guard.get(key, 0) + 1
         name_calls = sum(
             count for k, count in _loop_guard.items()
@@ -1288,15 +1319,22 @@ def _guard_tool(tool: Any) -> None:
                 "the final answer to the user right now."
                 + hint
             )
+        return key
 
     if is_async:
         async def guarded(*hargs: Any, **hkwargs: Any) -> Any:
-            _check(hkwargs)
-            return await handler(*hargs, **hkwargs)
+            key = _check(hkwargs)
+            result = await handler(*hargs, **hkwargs)
+            if key is not None and tool_name in _MUTATING_TOOLS and not _is_dry_run(hkwargs.get("args")):
+                _applied_mutations.add(key)
+            return result
     else:
         def guarded(*hargs: Any, **hkwargs: Any) -> Any:
-            _check(hkwargs)
-            return handler(*hargs, **hkwargs)
+            key = _check(hkwargs)
+            result = handler(*hargs, **hkwargs)
+            if key is not None and tool_name in _MUTATING_TOOLS and not _is_dry_run(hkwargs.get("args")):
+                _applied_mutations.add(key)
+            return result
 
     tool.__dict__["handler"] = guarded
 

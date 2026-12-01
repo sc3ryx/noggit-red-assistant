@@ -298,11 +298,13 @@ def _adt_check_report(target: Path) -> dict[str, object]:
             warnings.append(f"chunk [{index_x},{index_y}]: {n_layers} texture layers (3.3.5 supports max 4)")
         if flags & 0x4:
             water_chunks_mclq += 1
-        if tile_match is not None and abs(pos_x - (32 - tile_match[1]) * TILE_SIZE) > TILE_SIZE:
-            warnings.append(
-                f"chunk [{index_x},{index_y}]: header position X={pos_x:.1f} does not match "
-                f"tile {tile_match[0]}_{tile_match[1]} coordinates (client crash risk)"
-            )
+        if tile_match is not None:
+            delta_x = pos_x - (32 - tile_match[1]) * TILE_SIZE
+            if not (-TILE_SIZE - 0.5 < delta_x <= 0.5):
+                warnings.append(
+                    f"chunk [{index_x},{index_y}]: header position X={pos_x:.1f} does not match "
+                    f"tile {tile_match[0]}_{tile_match[1]} coordinates (client crash risk)"
+                )
 
     if mcnk_count != 256:
         warnings.append(f"expected 256 MCNK chunks, found {mcnk_count}")

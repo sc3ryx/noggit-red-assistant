@@ -101,7 +101,8 @@ class TileMathTests(unittest.TestCase):
         info = run(tile_from_world_coords(0.0, 0.0))
         self.assertEqual(info["tile_col_0based"], 32)
         self.assertEqual(info["tile_row_0based"], 32)
-        self.assertEqual(info["tile_name"], "map32_32.adt")
+        self.assertNotIn("tile_name", info)
+        self.assertIn("northrend_32_32.adt", info["note"])
         self.assertEqual(info["chunk_x_0based"], 0)
         self.assertEqual(info["chunk_y_0based"], 0)
 

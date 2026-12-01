@@ -1895,9 +1895,31 @@ if (histbtn && histmenu) {
   });
 }
 
+function notifyDone() {
+  if (!document.hidden) return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) {
+      const ctx = window._dingCtx || (window._dingCtx = new Ctx());
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.connect(g); g.connect(ctx.destination);
+      o.frequency.value = 880;
+      g.gain.setValueAtTime(0.08, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35);
+      o.start(); o.stop(ctx.currentTime + 0.4);
+    }
+  } catch (e) {}
+  if (window.Notification && Notification.permission === 'granted') {
+    try { new Notification('Noggit Ассистент', { body: 'Агент закончил ответ' }); } catch (e) {}
+  }
+}
+
 async function doSend(opts) {
   opts = opts || {};
   if (busy) return;
+  if (window.Notification && Notification.permission === 'default') {
+    try { Notification.requestPermission(); } catch (e) {}
+  }
   const t0 = performance.now();
   let text;
   let bot;
@@ -2027,6 +2049,7 @@ async function doSend(opts) {
     busy = false;
     status.textContent = '🐵 Noggit Ассистент ожидает запроса';
     refreshFiles();
+    notifyDone();
   }
 }
 
@@ -3110,6 +3133,14 @@ _INTENT_REPLY_RE = re.compile(
 )
 
 
+_PAST_REF_RE = re.compile(
+    r"(?:как в прошлый|в прошлый раз|как мы делали|как я просил|что я просил"
+    r"|прошл[аоы][хйм]? чат|в том чате|в другом чате|что мы делали|как делали"
+    r"|like last time|as before|previous chat|earlier chat)",
+    re.I,
+)
+
+
 def _parse_xml_tool_call(text: str):
     """Detect a tool call leaked as XML text (qwen format):
     <function=name><parameter=key>value</parameter></function>."""
@@ -3571,6 +3602,22 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             + block
                             + "\n— end of restored history. Address the user directly as \u0442\u044b and in first person; never describe them in third person; do not repeat the history.)\n\n"
                             + full_message
+                        )
+                if message and _PAST_REF_RE.search(message):
+                    try:
+                        past_hits = chat_store.search_history(message, limit=8)[:3]
+                    except Exception:
+                        past_hits = []
+                    if past_hits:
+                        past_lines = "\n".join(
+                            f"- [{h.get('chat', '?')}] {h.get('role', '?')}: {h.get('excerpt', '')}"
+                            for h in past_hits
+                        )
+                        full_message += (
+                            "\n\n(The user seems to reference an earlier conversation. Relevant "
+                            "excerpts from past chats:\n" + past_lines +
+                            "\n\u2014 use them as context; if they do not answer the request, ask ONE "
+                            "clarifying question.)"
                         )
                 if files_now:
                     full_message += (
@@ -4897,7 +4944,13 @@ class LocalGuardMiddleware(BaseHTTPMiddleware):
                 return JSONResponse({"error": "кросс-доменный запрос заблокирован"}, status_code=403)
             if site == "cross-site":
                 return JSONResponse({"error": "кросс-доменный запрос заблокирован"}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:",
+        )
+        return response
 
 
 @contextlib.asynccontextmanager
