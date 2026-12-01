@@ -826,8 +826,8 @@ async def tile_from_world_coords(x: float, y: float) -> dict[str, float]:
     """ADT tile and chunk indices from WoW world coordinates (in-game /yy/ and /xx/ yards).
 
     WoW maps are a 64x64 grid of ADT tiles, each 533.33333 yards, split into 16x16
-    chunks of 33.33333 yards. Returns the 1-based tile (as shown in Noggit) and the
-    0-based chunk-within-tile indices.
+    chunks of 33.33333 yards. Returns 0-based tile indices (map_31_49.adt = row 31,
+    col 49) and the 0-based chunk-within-tile indices.
     """
     adt_size = 533.33333
     map_half = 32.0 * adt_size
@@ -861,7 +861,7 @@ async def tile_from_world_coords(x: float, y: float) -> dict[str, float]:
 async def tiles_in_bbox(
     min_x: float, max_x: float, min_y: float, max_y: float
 ) -> dict[str, object]:
-    """List the ADT tiles (1-based, Noggit naming) covering a world-coordinate bounding box."""
+    """List the ADT tiles (0-based indices, as in <mapname>_<row>_<col>.adt) covering a world-coordinate bounding box."""
     adt_size = 533.33333
     r0 = math.floor(32.0 - max_y / adt_size)
     r1 = math.floor(32.0 - min_y / adt_size)

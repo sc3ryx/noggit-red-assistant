@@ -17,6 +17,7 @@ from adt_tools import (
     _find_subchunk,
     _load_adt,
     _mcnks,
+    _recalc_mcnr,
     _require_finite,
     store_adt_bytes,
 )
@@ -154,6 +155,7 @@ async def adt_batch_terrain(
                     "would_update_vertices": changed_vertices,
                 })
                 continue
+            _recalc_mcnr(data)
             out = _batch_edited_path(target)
             store_adt_bytes(out, data)
             results.append({
@@ -171,6 +173,11 @@ async def adt_batch_terrain(
     if dry_run:
         summary["dry_run"] = True
         summary["note"] = "DRY RUN: no files were changed. Re-run with dry_run=false to apply."
+    if summary.get("files_saved") and any(WORKSPACE_DIR.rglob("*.wdl")):
+        summary["wdl_note"] = (
+            "Terrain heights changed - the low-detail horizon (WDL) is now outdated; "
+            "call wdl_sync_from_adt so the distant horizon matches."
+        )
     if cancelled:
         BATCH_CANCEL = False
         summary["cancelled"] = True
@@ -224,10 +231,19 @@ async def adt_batch_objects(
             report_stage(f"Тайл {tile_ix + 1}/{len(tiles)}: {target.name}")
         try:
             data = bytearray(_load_adt(target))
-            found, _ = _edit_objects(data, chunk_name, entry_size, unique_id, delta_pos, delta_rot, scale)
+            found, _first_x, ref_note = _edit_objects(
+                data, chunk_name, entry_size, unique_id, delta_pos, delta_rot, scale
+            )
             out = _batch_edited_path(target)
             store_adt_bytes(out, data)
-            results.append({"file": _rel(target), "saved_as": _rel(out), "placements_updated": found})
+            result_entry: dict[str, object] = {
+                "file": _rel(target),
+                "saved_as": _rel(out),
+                "placements_updated": found,
+            }
+            if ref_note:
+                result_entry["mcrf"] = ref_note
+            results.append(result_entry)
         except agents.ToolError as exc:
             results.append({"file": _rel(target), "skipped": str(exc)})
         except Exception as exc:

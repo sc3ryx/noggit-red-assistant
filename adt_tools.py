@@ -161,7 +161,16 @@ def _subchunks(data: bytes, mcnk_off: int):
         if offset + 8 + size > len(data):
             return
         yield name, offset, size
-        offset += 8 + size
+        end = offset + 8 + size
+        offset = end
+        if name == "MCNR" and size == 435 and end + 13 + 8 <= len(data):
+            nxt = data[end + 13:end + 17][::-1]
+            try:
+                nxt_name = nxt.decode("ascii")
+            except UnicodeDecodeError:
+                nxt_name = ""
+            if nxt_name in _MCNK_SUBCHUNKS:
+                offset = end + 13
 
 
 def _find_subchunk(data: bytes, mcnk_off: int, wanted: str):
@@ -169,6 +178,97 @@ def _find_subchunk(data: bytes, mcnk_off: int, wanted: str):
         if name == wanted:
             return offset, size
     return None, 0
+
+
+def _mcvt_heights(data: bytes, mcnk_off: int) -> list[float] | None:
+    cvt_off, cvt_size = _find_subchunk(data, mcnk_off, "MCVT")
+    if cvt_off is None or cvt_size < 145 * 4:
+        return None
+    if cvt_off + 8 + 145 * 4 > len(data):
+        return None
+    try:
+        heights = struct.unpack_from("<145f", data, cvt_off + 8)
+    except struct.error:
+        return None
+    if not all(math.isfinite(h) for h in heights):
+        return None
+    return list(heights)
+
+
+def _normal_component(v_prev: float | None, v_mid: float, v_next: float | None) -> float:
+    if v_prev is not None and v_next is not None:
+        return (v_next - v_prev) / 2.0
+    if v_next is not None:
+        return v_next - v_mid
+    if v_prev is not None:
+        return v_mid - v_prev
+    return 0.0
+
+
+def _normals_from_heights(heights: list[float]) -> bytes:
+    """Compute 145 MCNR normals (XYZ int8, 127 = 1.0) from 145 MCVT heights.
+    Layout mirrors _MCVT_OFFSETS: for k in 0..8 nine inner vertices (k*17+j, j=0..8;
+    row 8 -> 136+j), then for k<8 eight outer vertices (k*17+9+j)."""
+
+    def inner(k: int, j: int) -> float:
+        return heights[k * 17 + j] if k < 8 else heights[136 + j]
+
+    def inner_ok(k: int, j: int) -> bool:
+        return 0 <= k <= 8 and 0 <= j <= 8
+
+    def outer(k: int, j: int) -> float:
+        return heights[k * 17 + 9 + j]
+
+    def outer_ok(k: int, j: int) -> bool:
+        return 0 <= k <= 7 and 0 <= j <= 7
+
+    out = bytearray()
+    for i in range(145):
+        row, col = divmod(i, 17)
+        if col < 9:
+            get, ok, kj, ki = inner, inner_ok, col, row
+        else:
+            get, ok, kj, ki = outer, outer_ok, col - 9, row
+        gj = _normal_component(
+            get(ki, kj - 1) if ok(ki, kj - 1) else None,
+            get(ki, kj),
+            get(ki, kj + 1) if ok(ki, kj + 1) else None,
+        )
+        gk = _normal_component(
+            get(ki - 1, kj) if ok(ki - 1, kj) else None,
+            get(ki, kj),
+            get(ki + 1, kj) if ok(ki + 1, kj) else None,
+        )
+        nx, ny, nz = gj, gk, _MCVT_UNIT
+        length = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if length <= 0:
+            nx, ny, nz = 0.0, 0.0, 1.0
+            length = 1.0
+        packed = bytearray()
+        for comp in (nx / length, ny / length, nz / length):
+            value = int(round(comp * 127))
+            value = max(-127, min(127, value))
+            packed += struct.pack("<b", value)
+        out += packed
+    return bytes(out)
+
+
+def _recalc_mcnr(data: bytearray) -> int:
+    """Recompute MCNR normals from MCVT heights for every chunk that has both.
+    Returns the number of chunks updated."""
+    updated = 0
+    for mcnk_off in _mcnks(bytes(data)):
+        heights = _mcvt_heights(data, mcnk_off)
+        if heights is None:
+            continue
+        cnr_off, cnr_size = _find_subchunk(data, mcnk_off, "MCNR")
+        if cnr_off is None or cnr_size < 435:
+            continue
+        if cnr_off + 8 + 435 > len(data):
+            continue
+        data[cnr_off + 8:cnr_off + 8 + 435] = _normals_from_heights(heights)
+        updated += 1
+    return updated
 
 
 def _resolve(path: str) -> Path:
@@ -293,6 +393,7 @@ def _adt_check_report(target: Path) -> dict[str, object]:
     height_abs_max: float | None = None
     step_max = 0.0
     step_chunk: tuple[int, int] | None = None
+    sound_notes: list[str] = []
 
     tile_match = None
     stem = target.stem
@@ -325,6 +426,23 @@ def _adt_check_report(target: Path) -> dict[str, object]:
                     if step > step_max:
                         step_max = step
                         step_chunk = (index_x, index_y)
+                se_off, se_size = _find_subchunk(data, mcnk_off, "MCSE")
+                if se_off is not None and se_size >= 52:
+                    for si in range(se_size // 52):
+                        se_base = se_off + 8 + si * 52
+                        try:
+                            emitter_z = struct.unpack_from("<f", data, se_base + 16)[0]
+                        except struct.error:
+                            break
+                        if not math.isfinite(emitter_z):
+                            continue
+                        ground_z = pos_z + hi
+                        if emitter_z - ground_z > 50:
+                            sound_notes.append(
+                                f"chunk [{index_x},{index_y}]: sound emitter #{si} floats "
+                                f"{emitter_z - ground_z:.0f} yards above the terrain "
+                                "(inaudible / misplaced)"
+                            )
                 if flags & 0x4:
                     clq_off, clq_size = _find_subchunk(data, mcnk_off, "MCLQ")
                     if clq_off is not None and clq_size >= 16:
@@ -369,6 +487,10 @@ def _adt_check_report(target: Path) -> dict[str, object]:
                 f"...and {len(semantic) - _SEMANTIC_WARN_CAP} more terrain-geometry "
                 "warnings (water/height/slope)"
             )
+    if sound_notes:
+        warnings.extend(sound_notes[:2])
+        if len(sound_notes) > 2:
+            warnings.append(f"...and {len(sound_notes) - 2} more floating sound emitters")
     if water_chunks_mclq and "MH2O" in [n for n, _, _ in _chunks(data)]:
         warnings.append(
             "both MH2O and MCLQ water present; MCLQ flag mismatch can crash the client"
@@ -982,6 +1104,7 @@ async def adt_shape_terrain(
             f"height delta range [{dry_stats['delta_min']:.2f} .. {dry_stats['delta_max']:.2f}] yards. "
             "Re-run with dry_run=false to apply (the file will be auto-backed up)."
         )
+    _recalc_mcnr(data)
     result = _edited_path(target, out)
     store_adt_bytes(result, data)
     return (
@@ -1169,6 +1292,7 @@ async def adt_erode(
             f"{seams_before} border mismatches averaged. "
             "Re-run with dry_run=false to apply (the file will be auto-backed up)."
         )
+    _recalc_mcnr(data)
     result = _edited_path(target, out)
     store_adt_bytes(result, data)
     return (
@@ -1491,6 +1615,7 @@ async def adt_adjust_terrain(
             f"height delta range [{dry_stats['delta_min']:.2f} .. {dry_stats['delta_max']:.2f}] yards. "
             "Re-run with dry_run=false to apply (the file will be auto-backed up)."
         )
+    _recalc_mcnr(data)
     result = _edited_path(target, out)
     store_adt_bytes(result, data)
     return (
@@ -1502,6 +1627,338 @@ async def adt_adjust_terrain(
     )
 
 
+_MCNK_OFFSET_FIELDS = (0x14, 0x18, 0x1C, 0x20, 0x24, 0x2C, 0x58, 0x60, 0x74, 0x78)
+_MHDR_OFFSET_FIELDS = tuple(range(0x04, 0x30, 4))
+_MCNK_N_DOODAD_REFS = 0x10
+_MCNK_N_WMO_REFS = 0x38
+_MCNK_OFS_MCRF = 0x20
+_CHUNK_SIZE = TILE_SIZE / 16.0
+_MCRF_FALLBACK_NOTE = (
+    "MCRF update skipped (unexpected file layout) - if the object crossed a chunk border "
+    "it may not render; check with adt_check or adt_verify_edit."
+)
+
+
+def _mcnk_geometry(data: bytes) -> list[tuple[int, int, int, float, float]]:
+    out = []
+    for mcnk_off in _mcnks(data):
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        pos_x, pos_y, _pos_z = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+        out.append((mcnk_off, index_x, index_y, pos_x, pos_y))
+    return out
+
+
+def _chunks_at_point(geom, x: float, y: float):
+    exact = [g for g in geom if g[3] - _CHUNK_SIZE <= x < g[3] and g[4] - _CHUNK_SIZE <= y < g[4]]
+    if exact:
+        return exact
+    nearest = min(
+        geom,
+        key=lambda g: abs((g[3] - _CHUNK_SIZE / 2) - x) + abs((g[4] - _CHUNK_SIZE / 2) - y),
+    )
+    return [nearest]
+
+
+def _chunks_overlapping(geom, box):
+    lo_x, lo_y, hi_x, hi_y = box
+    hits = [
+        g for g in geom
+        if lo_x < g[3] and hi_x > g[3] - _CHUNK_SIZE and lo_y < g[4] and hi_y > g[4] - _CHUNK_SIZE
+    ]
+    if hits:
+        return hits
+    center_x, center_y = (lo_x + hi_x) / 2, (lo_y + hi_y) / 2
+    nearest = min(
+        geom,
+        key=lambda g: abs((g[3] - _CHUNK_SIZE / 2) - center_x)
+        + abs((g[4] - _CHUNK_SIZE / 2) - center_y),
+    )
+    return [nearest]
+
+
+def _find_mcnk_by_index(data: bytes, index_x: int, index_y: int) -> int | None:
+    for mcnk_off in _mcnks(data):
+        if struct.unpack_from("<II", data, mcnk_off + 8 + 4) == (index_x, index_y):
+            return mcnk_off
+    return None
+
+
+def _placement_index(data: bytes, chunk_name: str, entry_size: int, unique_id: int) -> int | None:
+    di = 0
+    for name, offset, size in _chunks(data):
+        if name != chunk_name:
+            continue
+        count = size // entry_size
+        for i in range(count):
+            if struct.unpack_from("<I", data, offset + 8 + i * entry_size + 4)[0] == unique_id:
+                return di + i
+        di += count
+    return None
+
+
+def _mcnk_offset_base(data: bytes, mcnk_offsets) -> int | None:
+    """Derive whether MCNK header subchunk offsets are relative to the MCNK magic (0)
+    or to the 0x80-byte header (8), verified against ofsMCVT of every chunk that has one."""
+    base = None
+    for mcnk_off in mcnk_offsets:
+        declared_cvt = struct.unpack_from("<I", data, mcnk_off + 8 + 0x14)[0]
+        if declared_cvt == 0:
+            continue
+        cvt_off, _cvt_size = _find_subchunk(data, mcnk_off, "MCVT")
+        if cvt_off is None:
+            continue
+        if mcnk_off + declared_cvt == cvt_off:
+            current = 0
+        elif mcnk_off + 8 + declared_cvt == cvt_off:
+            current = 8
+        else:
+            return None
+        if base is None:
+            base = current
+        elif base != current:
+            return None
+    return base
+
+
+def _mcnk_payload_end(data: bytes, mcnk_off: int) -> int:
+    end = mcnk_off + 8 + 0x80
+    last = None
+    for name, off, size in _subchunks(data, mcnk_off):
+        last = off + 8 + size
+        if name == "MCNR" and size == 435:
+            last += 13
+    return last if last is not None else end
+
+
+def _fix_mcin_after_insert(data: bytearray, insert_abs: int, mcnk_off: int, delta: int) -> None:
+    for name, offset, size in _chunks(data):
+        if name != "MCIN":
+            continue
+        for i in range(size // 16):
+            ptr = offset + 8 + i * 16
+            entry_off = struct.unpack_from("<I", data, ptr)[0]
+            if entry_off == mcnk_off:
+                entry_size = struct.unpack_from("<I", data, ptr + 4)[0]
+                struct.pack_into("<I", data, ptr + 4, entry_size + delta)
+            elif entry_off >= insert_abs:
+                struct.pack_into("<I", data, ptr, entry_off + delta)
+        return
+
+
+def _fix_offsets_after_insert(
+    data: bytearray,
+    mcnk_offsets,
+    mhdr_off: int | None,
+    base: int,
+    insert_abs: int,
+    delta: int,
+) -> None:
+    for mcnk_off in mcnk_offsets:
+        if mcnk_off >= insert_abs:
+            continue
+        for field in _MCNK_OFFSET_FIELDS:
+            value = struct.unpack_from("<I", data, mcnk_off + 8 + field)[0]
+            if value and mcnk_off + base + value >= insert_abs:
+                struct.pack_into("<I", data, mcnk_off + 8 + field, value + delta)
+    if mhdr_off is not None:
+        for field in _MHDR_OFFSET_FIELDS:
+            value = struct.unpack_from("<I", data, mhdr_off + 8 + field)[0]
+            if value and mhdr_off + 8 + value >= insert_abs:
+                struct.pack_into("<I", data, mhdr_off + 8 + field, value + delta)
+
+
+def _mcrf_read(data: bytes, mcnk_off: int):
+    """Return (mcrf_off, mcrf_size, n_doo, n_wmo, entries) or (None, 0, 0, 0, []) when
+    the chunk has no MCRF; None sentinel for corrupt sizes is signalled via entries=None."""
+    mcrf_off, mcrf_size = _find_subchunk(data, mcnk_off, "MCRF")
+    n_doo = struct.unpack_from("<I", data, mcnk_off + 8 + _MCNK_N_DOODAD_REFS)[0]
+    n_wmo = struct.unpack_from("<I", data, mcnk_off + 8 + _MCNK_N_WMO_REFS)[0]
+    if mcrf_off is None:
+        return None, 0, n_doo, n_wmo, []
+    if mcrf_size % 4:
+        return mcrf_off, mcrf_size, n_doo, n_wmo, None
+    entries = list(struct.unpack_from(f"<{mcrf_size // 4}I", data, mcrf_off + 8))
+    return mcrf_off, mcrf_size, n_doo, n_wmo, entries
+
+
+def _mcrf_remove_ref(data: bytearray, mcnk_off: int, di: int, is_doodad: bool) -> bool | None:
+    """Size-preserving removal: True = removed, False = not referenced here,
+    None = corrupt layout (caller falls back)."""
+    mcrf_off, mcrf_size, n_doo, n_wmo, entries = _mcrf_read(data, mcnk_off)
+    if mcrf_off is None:
+        return False
+    if entries is None or len(entries) < n_doo + n_wmo:
+        return None
+    sec_start = 0 if is_doodad else n_doo
+    sec_len = n_doo if is_doodad else n_wmo
+    section = entries[sec_start:sec_start + sec_len]
+    if di not in section:
+        return False
+    section.remove(di)
+    entries = entries[:sec_start] + section + entries[sec_start + sec_len:]
+    entries.append(di)
+    struct.pack_into(f"<{len(entries)}I", data, mcrf_off + 8, *entries)
+    if is_doodad:
+        struct.pack_into("<I", data, mcnk_off + 8 + _MCNK_N_DOODAD_REFS, n_doo - 1)
+    else:
+        struct.pack_into("<I", data, mcnk_off + 8 + _MCNK_N_WMO_REFS, n_wmo - 1)
+    return True
+
+
+def _mcrf_add_ref(
+    data: bytearray,
+    mcnk_off: int,
+    di: int,
+    is_doodad: bool,
+    base: int | None,
+    mhdr_off: int | None,
+    has_mcin: bool,
+) -> bool:
+    """Add a ref: junk-slot reuse (size-preserving) when possible, otherwise grow the
+    MCRF payload and fix all dependent offsets (MCNK subchunk offsets, MHDR, MCIN).
+    False = growth not safe (caller falls back)."""
+    mcrf_off, mcrf_size, n_doo, n_wmo, entries = _mcrf_read(data, mcnk_off)
+    if entries is None or (mcrf_off is not None and len(entries) < n_doo + n_wmo):
+        return False
+    pos = n_doo if is_doodad else n_doo + n_wmo
+    junk = len(entries) - n_doo - n_wmo
+    if di in entries[pos:pos + (n_doo if is_doodad else n_wmo)]:
+        return True
+    if junk > 0:
+        entries.insert(pos, di)
+        entries.pop()
+        if is_doodad:
+            n_doo += 1
+        else:
+            n_wmo += 1
+        struct.pack_into(f"<{len(entries)}I", data, mcrf_off + 8, *entries)
+        if is_doodad:
+            struct.pack_into("<I", data, mcnk_off + 8 + _MCNK_N_DOODAD_REFS, n_doo)
+        else:
+            struct.pack_into("<I", data, mcnk_off + 8 + _MCNK_N_WMO_REFS, n_wmo)
+        return True
+    if base is None or not has_mcin:
+        return False
+    declared = struct.unpack_from("<I", data, mcnk_off + 4)[0]
+    entries_write_off: int
+    if mcrf_off is None:
+        payload_end = _mcnk_payload_end(data, mcnk_off)
+        if declared != payload_end - mcnk_off - 8:
+            return False
+        n_doo = 0
+        n_wmo = 0
+        insert_abs = payload_end
+        delta = 12
+        data[insert_abs:insert_abs] = b"FRCM" + struct.pack("<II", 4, di)
+        struct.pack_into("<I", data, mcnk_off + 4, declared + delta)
+        struct.pack_into("<I", data, mcnk_off + 8 + _MCNK_OFS_MCRF, insert_abs - mcnk_off - base)
+        entries = [di]
+        entries_write_off = insert_abs + 8
+    else:
+        entries_write_off = mcrf_off + 8
+        insert_abs = mcrf_off + 8 + pos * 4
+        delta = 4
+        data[insert_abs:insert_abs] = struct.pack("<I", di)
+        struct.pack_into("<I", data, mcrf_off + 4, mcrf_size + delta)
+        struct.pack_into("<I", data, mcnk_off + 4, declared + delta)
+        entries = entries[:pos] + [di] + entries[pos:]
+    if is_doodad:
+        n_doo += 1
+        struct.pack_into("<I", data, mcnk_off + 8 + _MCNK_N_DOODAD_REFS, n_doo)
+    else:
+        n_wmo += 1
+        struct.pack_into("<I", data, mcnk_off + 8 + _MCNK_N_WMO_REFS, n_wmo)
+    struct.pack_into(f"<{len(entries)}I", data, entries_write_off, *entries)
+    _fix_mcin_after_insert(data, insert_abs, mcnk_off, delta)
+    mcnk_offsets = list(_mcnks(bytes(data)))
+    _fix_offsets_after_insert(data, mcnk_offsets, mhdr_off, base, insert_abs, delta)
+    return True
+
+
+def _mcnk_layout_state(data: bytes):
+    _tops, complete = _walk_chunks(data)
+    keys = []
+    for mcnk_off in _mcnks(data):
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        keys.append((index_x, index_y))
+    return len(keys), sorted(keys), complete
+
+
+def _update_object_chunk_refs(
+    data: bytearray,
+    chunk_name: str,
+    unique_id: int,
+    old_pos,
+    new_pos,
+) -> str:
+    """Update per-chunk MCRF refs after an object move. MDDF refs live in the chunk
+    containing the new position; MODF refs in every chunk intersecting the (moved)
+    bounds. Works on a copy and commits only if the file layout stays consistent."""
+    is_doodad = chunk_name == "MDDF"
+    probe = bytearray(data)
+    try:
+        geom = _mcnk_geometry(probe)
+    except agents.ToolError:
+        return _MCRF_FALLBACK_NOTE
+    if not geom:
+        return _MCRF_FALLBACK_NOTE
+    lo_x = min(g[3] for g in geom) - _CHUNK_SIZE
+    hi_x = max(g[3] for g in geom)
+    lo_y = min(g[4] for g in geom) - _CHUNK_SIZE
+    hi_y = max(g[4] for g in geom)
+    if is_doodad:
+        inside = lo_x <= new_pos[0] <= hi_x and lo_y <= new_pos[1] <= hi_y
+    else:
+        b_lo_x, b_lo_y, b_hi_x, b_hi_y = new_pos
+        inside = b_lo_x < hi_x and b_hi_x > lo_x and b_lo_y < hi_y and b_hi_y > lo_y
+    if not inside:
+        return (
+            "MCRF not updated: the object moved outside this tile - cross-tile moves are "
+            "not supported by adt_edit tools; the placement may not render."
+        )
+    if is_doodad:
+        old_targets = _chunks_at_point(geom, old_pos[0], old_pos[1])
+        new_targets = _chunks_at_point(geom, new_pos[0], new_pos[1])
+    else:
+        old_targets = _chunks_overlapping(geom, old_pos)
+        new_targets = _chunks_overlapping(geom, new_pos)
+    old_keys = {(g[1], g[2]) for g in old_targets}
+    new_keys = {(g[1], g[2]) for g in new_targets}
+    to_remove = sorted(old_keys - new_keys)
+    to_add = sorted(new_keys - old_keys)
+    if not to_remove and not to_add:
+        return ""
+    entry_size = 36 if is_doodad else 64
+    di = _placement_index(probe, chunk_name, entry_size, unique_id)
+    if di is None:
+        return _MCRF_FALLBACK_NOTE
+    state_before = _mcnk_layout_state(probe)
+    base = _mcnk_offset_base(probe, [g[0] for g in geom])
+    mhdr_off = next((off for name, off, _s in _chunks(probe) if name == "MHDR"), None)
+    has_mcin = any(name == "MCIN" for name, _o, _s in _chunks(probe))
+    changed: list[str] = []
+    for index_x, index_y in to_remove:
+        mcnk_off = _find_mcnk_by_index(probe, index_x, index_y)
+        if mcnk_off is None:
+            return _MCRF_FALLBACK_NOTE
+        removed = _mcrf_remove_ref(probe, mcnk_off, di, is_doodad)
+        if removed is None:
+            return _MCRF_FALLBACK_NOTE
+        if removed:
+            changed.append(f"removed from chunk [{index_x},{index_y}]")
+    for index_x, index_y in to_add:
+        mcnk_off = _find_mcnk_by_index(probe, index_x, index_y)
+        if mcnk_off is None:
+            return _MCRF_FALLBACK_NOTE
+        if not _mcrf_add_ref(probe, mcnk_off, di, is_doodad, base, mhdr_off, has_mcin):
+            return _MCRF_FALLBACK_NOTE
+        changed.append(f"added to chunk [{index_x},{index_y}]")
+    if _mcnk_layout_state(probe) != state_before:
+        return _MCRF_FALLBACK_NOTE
+    data[:] = probe
+    return "MCRF refs updated: " + ", ".join(changed) + "."
+
+
 def _edit_objects(
     data: bytearray,
     chunk_name: str,
@@ -1510,9 +1967,11 @@ def _edit_objects(
     delta_pos: tuple[float, float, float] | None,
     delta_rot: tuple[float, float, float] | None,
     new_scale: float | None,
-) -> tuple[int, float]:
+) -> tuple[int, float, str]:
     found = 0
     first_pos = None
+    first_base = None
+    first_old = None
     for name, offset, size in _chunks(bytes(data)):
         if name != chunk_name or len(bytes(data[offset + 8:offset + 8 + size])) % entry_size:
             continue
@@ -1526,6 +1985,14 @@ def _edit_objects(
             found += 1
             if first_pos is None:
                 first_pos = struct.unpack_from("<fff", data, base + 8)
+                first_base = base
+                if delta_pos is not None:
+                    if chunk_name == "MDDF":
+                        first_old = tuple(first_pos)
+                    else:
+                        lo_x, lo_y, _lo_z = struct.unpack_from("<fff", data, base + 0x20)
+                        hi_x, hi_y, _hi_z = struct.unpack_from("<fff", data, base + 0x2C)
+                        first_old = (lo_x, lo_y, hi_x, hi_y)
             if delta_pos is not None:
                 x, y, z = struct.unpack_from("<fff", data, base + 8)
                 struct.pack_into(
@@ -1553,7 +2020,23 @@ def _edit_objects(
             f"no {'M2 doodad' if chunk_name == 'MDDF' else 'WMO'} placement with unique_id="
             f"{unique_id}; run adt_info to list placements"
         )
-    return found, first_pos[0] if first_pos else 0.0
+    ref_note = ""
+    if first_old is not None and first_base is not None:
+        if chunk_name == "MDDF":
+            new_pos = (
+                first_old[0] + delta_pos[0],
+                first_old[1] + delta_pos[1],
+                first_old[2] + delta_pos[2],
+            )
+        else:
+            new_pos = (
+                first_old[0] + delta_pos[0],
+                first_old[1] + delta_pos[1],
+                first_old[2] + delta_pos[0],
+                first_old[3] + delta_pos[1],
+            )
+        ref_note = _update_object_chunk_refs(data, chunk_name, unique_id, first_old, new_pos)
+    return found, first_pos[0] if first_pos else 0.0, ref_note
 
 @agents.tool(model_access="direct")
 async def adt_edit_doodads(
@@ -1584,7 +2067,7 @@ async def adt_edit_doodads(
         raise agents.ToolError("scale must be a positive finite number")
     target = _resolve(path)
     data = bytearray(_load_adt(target))
-    found, _ = _edit_objects(
+    found, _first_x, ref_note = _edit_objects(
         data, "MDDF", 36, unique_id,
         (move_x, move_y, move_z) if (move_x or move_y or move_z) else None,
         (rotate_x, rotate_y, rotate_z) if (rotate_x or rotate_y or rotate_z) else None,
@@ -1599,11 +2082,9 @@ async def adt_edit_doodads(
         what.append(f"rotated by ({rotate_x}, {rotate_y}, {rotate_z}) rad")
     if scale is not None:
         what.append(f"scaled to {scale}")
-    mcrf_note = (
-        " WARNING: MCRF is not recalculated - if the object crossed a chunk/tile border it "
-        "may not render; check with adt_verify_edit or adt_check."
-        if (move_x or move_y or move_z) else ""
-    )
+    mcrf_note = ""
+    if move_x or move_y or move_z:
+        mcrf_note = f" {ref_note}" if ref_note else " MCRF references are up to date."
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}': {found} M2 doodad "
         f"placement(s) with unique_id={unique_id} " + "; ".join(what) + ". "
@@ -1631,7 +2112,7 @@ async def adt_edit_wmos(
                     rotate_x=rotate_x, rotate_y=rotate_y, rotate_z=rotate_z)
     target = _resolve(path)
     data = bytearray(_load_adt(target))
-    found, _ = _edit_objects(
+    found, _first_x, ref_note = _edit_objects(
         data, "MODF", 64, unique_id,
         (move_x, move_y, move_z) if (move_x or move_y or move_z) else None,
         (rotate_x, rotate_y, rotate_z) if (rotate_x or rotate_y or rotate_z) else None,
@@ -1644,11 +2125,9 @@ async def adt_edit_wmos(
         what.append(f"moved by ({move_x}, {move_y}, {move_z})")
     if rotate_x or rotate_y or rotate_z:
         what.append(f"rotated by ({rotate_x}, {rotate_y}, {rotate_z}) rad")
-    mcrf_note = (
-        " WARNING: MCRF is not recalculated - if the object crossed a chunk/tile border it "
-        "may not render; check with adt_verify_edit or adt_check."
-        if (move_x or move_y or move_z) else ""
-    )
+    mcrf_note = ""
+    if move_x or move_y or move_z:
+        mcrf_note = f" {ref_note}" if ref_note else " MCRF references are up to date."
     return (
         f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}': {found} WMO "
         f"placement(s) with unique_id={unique_id} " + "; ".join(what) + ". "

@@ -24,6 +24,7 @@ from adt_tools import (
     _load_adt,
     _mcnks,
     _mh2o_summary,
+    _recalc_mcnr,
     _resolve,
     adt_check,
     store_adt_bytes,
@@ -286,6 +287,7 @@ async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
 
     written = []
     for path, buf in pending.items():
+        _recalc_mcnr(buf)
         out_path = _next_edited_path(path)
         store_adt_bytes(out_path, buf)
         written.append(out_path.name)
