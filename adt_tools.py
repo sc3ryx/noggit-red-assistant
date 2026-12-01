@@ -116,7 +116,8 @@ def _resolve(path: str) -> Path:
         hint = f" Примеры существующих .adt: {', '.join(sample)}." if sample else ""
         raise agents.ToolError(
             f"Файл '{path}' не найден в рабочей папке. Возьми точный путь из list_workspace_files или adt_detect_format "
-            f"(распакованные архивы лежат в unpacked/; тайлы называются <карта>_<x>_<y>.adt, например *_17_34.adt).{hint}"
+            f"(в большой рабочей папке вызывай list_workspace_files с folder=\"<папка>\", например folder=\"unpacked/northrend/northrend\"; "
+            f"тайлы называются <карта>_<x>_<y>.adt, например *_17_34.adt).{hint}"
         )
     return target
 

@@ -84,13 +84,38 @@ class ArchiveListTest(WorkspaceTestCase):
         self.assertEqual(len(result), 5)
         self.assertFalse(any("truncated" in e for e in result))
 
-    def test_huge_archive_is_capped(self):
+    def test_huge_archive_is_capped_by_char_budget(self):
         self.write("big.zip", self._zip([f"f{i:05d}.txt" for i in range(2050)]))
         result = asyncio.run(workspace_tools.list_archive_contents.invoke(path="big.zip"))
-        self.assertEqual(len(result), 2001)
+        self.assertLess(len(result), 500)
         self.assertTrue(result[-1]["truncated"])
         self.assertEqual(result[-1]["total_entries"], 2050)
         self.assertIn("extract_archive", result[-1]["note"])
+
+    def test_workspace_files_folder_filter(self):
+        for name in ("unpacked/northrend/northrend/northrend_16_12.adt",
+                     "unpacked/northrend/northrend/northrend_16_13.adt",
+                     "notes.txt"):
+            self.write(name, b"x")
+        result = asyncio.run(
+            workspace_tools.list_workspace_files.invoke(folder="unpacked/northrend/northrend")
+        )
+        names = [f["name"] for f in result]
+        self.assertEqual(names, ["unpacked/northrend/northrend/northrend_16_12.adt",
+                                 "unpacked/northrend/northrend/northrend_16_13.adt"])
+
+    def test_workspace_files_unknown_folder_lists_top_level(self):
+        self.write("notes.txt", b"x")
+        with self.assertRaises(Exception) as ctx:
+            asyncio.run(workspace_tools.list_workspace_files.invoke(folder="nope"))
+        self.assertIn("notes.txt", str(ctx.exception))
+
+    def test_workspace_files_truncation_suggests_folder(self):
+        for i in range(700):
+            self.write(f"unpacked/map/tile_{i:04d}.adt", b"x")
+        result = asyncio.run(workspace_tools.list_workspace_files.invoke())
+        self.assertLess(len(result), 700)
+        self.assertIn("folder=", result[-1]["name"])
 
 
 if __name__ == "__main__":

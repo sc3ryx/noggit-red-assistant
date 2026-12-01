@@ -2422,9 +2422,15 @@ FOLLOWUP_SECONDS = 150
 DIAG_PATH = Path(__file__).resolve().parent / "diagnostics.log"
 
 
+_DIAG_MAX_BYTES = 1_500_000
+
+
 def _diag(event: str, detail: str = "") -> None:
     line = f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | {event}" + (f" | {detail}" if detail else "")
     try:
+        if DIAG_PATH.exists() and DIAG_PATH.stat().st_size > _DIAG_MAX_BYTES:
+            old = DIAG_PATH.read_text(encoding="utf-8", errors="replace")
+            DIAG_PATH.write_text(old[-_DIAG_MAX_BYTES // 2:], encoding="utf-8")
         with DIAG_PATH.open("a", encoding="utf-8", errors="replace") as f:
             f.write(line + "\n")
     except Exception:
@@ -3405,7 +3411,14 @@ async def chats_list(request: Request) -> JSONResponse:
 
 async def diagnostics(request: Request) -> JSONResponse:
     try:
-        lines = DIAG_PATH.read_text(encoding="utf-8", errors="replace").splitlines()
+        size = DIAG_PATH.stat().st_size
+        with DIAG_PATH.open("rb") as f:
+            if size > 400_000:
+                f.seek(-400_000, os.SEEK_END)
+            data = f.read().decode("utf-8", errors="replace")
+        lines = data.splitlines()
+        if size > 400_000:
+            lines = lines[1:]
     except OSError:
         lines = []
     return JSONResponse({"lines": lines[-300:]})

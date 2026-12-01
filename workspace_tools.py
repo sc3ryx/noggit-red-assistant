@@ -36,7 +36,6 @@ def backup_file(workspace_path: Path) -> Path | None:
 MAX_FILE_BYTES = 1 * 1024 * 1024 * 1024
 MAX_EXTRACT_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 MAX_EXTRACT_FILES = 20_000
-_ARCHIVE_LIST_CAP = 2000
 
 
 def resolve_in_workspace(relative_name: str) -> Path:
@@ -108,15 +107,36 @@ def _is_groq() -> bool:
 
 
 @agents.tool(model_access="direct")
-async def list_workspace_files() -> list[dict[str, object]]:
-    """List files in the workspace with their sizes, including files unpacked from archives (folder unpacked/). The list may be truncated - narrow it down by folder if needed."""
+async def list_workspace_files(folder: str = "") -> list[dict[str, object]]:
+    """List workspace files with sizes, including files unpacked from archives (unpacked/).
+    In a big workspace narrow it down: folder="unpacked/northrend/northrend" lists only that subtree.
+    """
     files = list_files(include_unpacked=True)
-    limit = 45 if _is_groq() else 400
-    if len(files) <= limit:
-        return files
-    extra = len(files) - limit
-    note = f"\u2026 \u0438 \u0435\u0449\u0451 {extra} \u0444\u0430\u0439\u043b\u043e\u0432 \u2014 \u0443\u0442\u043e\u0447\u043d\u0438, \u043a\u0430\u043a\u0443\u044e \u043f\u0430\u043f\u043a\u0443 \u043f\u043e\u043a\u0430\u0437\u0430\u0442\u044c"
-    return files[:limit] + [{"name": note, "size_bytes": 0}]
+    if folder:
+        clean = folder.strip().strip("/")
+        prefix = clean + "/"
+        matched = [f for f in files if f["name"] == clean or f["name"].startswith(prefix)]
+        if not matched:
+            top = sorted({n.split("/")[0] for n in (f["name"] for f in files)})
+            raise agents.ToolError(
+                f"В рабочей папке нет файлов в '{folder}'. Папки верхнего уровня: {', '.join(top[:20])}."
+            )
+        files = matched
+    budget = 12000 if not _is_groq() else 4000
+    out: list[dict[str, object]] = []
+    used = 0
+    for f in files:
+        line = len(str(f["name"])) + 25
+        if out and used + line > budget:
+            out.append({
+                "name": (f"\u2026 и ещё {len(files) - len(out)} файлов — вызови снова с folder=\"<папка>\", "
+                         "например folder=\"unpacked/northrend/northrend\""),
+                "size_bytes": 0,
+            })
+            break
+        out.append(f)
+        used += line
+    return out
 
 
 @agents.tool(model_access="direct")
@@ -391,17 +411,24 @@ async def list_archive_contents(path: str) -> list[dict[str, object]]:
             {"name": info.filename, "size_bytes": info.file_size}
             for info in archive.infolist()
         ]
-    if len(entries) > _ARCHIVE_LIST_CAP:
-        total = len(entries)
-        entries = entries[:_ARCHIVE_LIST_CAP]
-        entries.append({
-            "truncated": True,
-            "total_entries": total,
-            "note": (f"Показаны первые {_ARCHIVE_LIST_CAP} из {total} записей. "
-                     "Список обрезан, чтобы не переполнять контекст: вызови extract_archive "
-                     "и работай с распакованными файлами через list_workspace_files."),
-        })
-    return entries
+    budget = 8000
+    out: list[dict[str, object]] = []
+    used = 0
+    for e in entries:
+        line = len(str(e["name"])) + 25
+        if out and used + line > budget:
+            out.append({
+                "truncated": True,
+                "total_entries": len(entries),
+                "shown": len(out),
+                "note": (f"Показаны первые {len(out)} из {len(entries)} записей — список обрезан, "
+                         "чтобы не переполнять контекст. Не читай архив целиком: вызови extract_archive "
+                         "и работай с распакованными файлами через list_workspace_files."),
+            })
+            break
+        out.append(e)
+        used += line
+    return out
 
 
 @agents.tool(model_access="direct")

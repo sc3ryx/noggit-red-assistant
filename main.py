@@ -951,7 +951,7 @@ Workflow for map requests: extract the archive if needed, list_workspace_files, 
 
 ## Workspace files
 The user can attach files (notes, SQL, configs, scripts, archives up to 1 GB) into a shared workspace folder. Use these tools when asked to work with files:
-- list_workspace_files - see what is there (always start with this when the user mentions files).
+- list_workspace_files - see what is there (always start with this when the user mentions files); in a big workspace pass folder="<subfolder>" (e.g. folder="unpacked/northrend/northrend") to list only that subtree instead of thousands of files.
 - read_workspace_file - read a file's full text before editing it.
 - write_workspace_file - create or overwrite a file with the complete new content.
 - list_archive_contents - list members of a .zip, .rar or .7z archive.
@@ -1048,7 +1048,7 @@ _GROQ_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on WoW (3.3.5a
 - STRICT "ty" rule: address the user ONLY as "ты"/"твой"; "вы/вам/вас/ваш" in any form are FORBIDDEN. Speak TO the user ("я проверил твой файл"), never about them ("Пользователь хочет...").
 - JUST DO IT: do the request immediately, never ask permission. Only if data could be destroyed or a file is missing, say in one short sentence what is missing and act on the most likely interpretation anyway.
 - Uploads are already unpacked into unpacked/<archive name>/; extract nested archives with extract_archive (.zip/.rar/.7z). NEVER tell the user to unpack anything.
-- If a tool call fails, retry with corrected arguments (up to 3 times). Never invent tools, argument names or paths: get real names from list_workspace_files first.
+- If a tool call fails, retry with corrected arguments (up to 3 times). Never invent tools, argument names or paths: get real names from list_workspace_files first (in a big workspace use folder="<subfolder>").
 - If a pattern tool reports no files, NEVER guess a different path and NEVER call shell commands (ls, dir, find - they do not exist as tools): call list_workspace_files {} and use the exact real paths from its output.
 - NO LOOPS: never call a tool with the EXACT same arguments twice in one conversation - the result will be identical. If the same call already ran, use its result and move to the next step.
 - CHECKS ARE NOT THE DELIVERABLE: diagnostics (list_workspace_files, adt_detect_format, adt_check, adt_check_seams, describe_screenshot) is preparation only. After at most a few checks you MUST perform the actual edit the user asked for (adt_adjust_terrain / adt_batch_terrain / adt_edit_doodads / adt_edit_wmos / write_workspace_file ...). A request like "исправь/добавь/почини" must end with edits and the changed-files list - never with a report of checks alone.
