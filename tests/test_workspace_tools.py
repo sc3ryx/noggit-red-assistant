@@ -20,6 +20,38 @@ class ResolveFileFuzzyTests(WorkspaceTestCase):
         self.assertEqual(resolved.name, "Northrend_17_34.adt")
 
 
+class SearchWorkspaceFilesTests(WorkspaceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.write("unpacked/northrend/northrend/northrend_16_12.adt", build_adt())
+        self.write("unpacked/northrend/northrend/northrend_17_24.adt", build_adt())
+        self.write("unpacked/northrend/northrend/northrend.wdt", b"wdt")
+        self.write("notes.txt", b"hello")
+
+    def test_search_finds_files_in_all_subfolders(self):
+        result = run(workspace_tools.search_workspace_files("*.adt"))
+        self.assertEqual(result["matched_count"], 2)
+        names = {m["name"] for m in result["matches"]}
+        self.assertIn("unpacked/northrend/northrend/northrend_16_12.adt", names)
+
+    def test_search_matches_by_name_fragment(self):
+        result = run(workspace_tools.search_workspace_files("*17_24*"))
+        self.assertEqual(result["matched_count"], 1)
+        self.assertEqual(result["matches"][0]["name"], "unpacked/northrend/northrend/northrend_17_24.adt")
+
+    def test_search_inside_folder(self):
+        result = run(workspace_tools.search_workspace_files("*.adt", folder="unpacked/northrend/northrend"))
+        self.assertEqual(result["matched_count"], 2)
+
+    def test_search_bad_folder_errors(self):
+        with self.assertRaises(workspace_tools.agents.ToolError):
+            run(workspace_tools.search_workspace_files("*", folder="nope"))
+
+    def test_search_requires_pattern(self):
+        with self.assertRaises(workspace_tools.agents.ToolError):
+            run(workspace_tools.search_workspace_files(""))
+
+
 class AutoUnpackMergeTests(WorkspaceTestCase):
     def make_zip(self, name: str, files: dict[str, bytes]) -> None:
         with zipfile.ZipFile(self.ws / name, "w") as zf:

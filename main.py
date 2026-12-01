@@ -105,6 +105,7 @@ from workspace_tools import (
     list_workspace_files,
     read_workspace_file,
     restore_backup,
+    search_workspace_files,
     write_workspace_file,
 )
 
@@ -863,7 +864,7 @@ AGENT_INSTRUCTIONS = """You are the Noggit Red Assistant: an autonomous WoW map-
 - Never ask permission. Only if data would be destroyed or a required file is missing: one short sentence, then act on the most likely interpretation anyway.
 
 ## PATHS - NEVER GUESS
-- Never invent a path or file name. Allowed sources: list_workspace_files output, adt_detect_format, "file not found" error hints (they list real example paths).
+- Never invent a path or file name. Allowed sources: list_workspace_files output, search_workspace_files (recursive search over ALL subfolders - use it to find files by mask like '*17_24*' or '*.wdt' instead of listing everything), adt_detect_format, "file not found" error hints (they list real example paths).
 - "file not found" -> do NOT try another invented variant; take the exact path from the error hints or re-run list_workspace_files with a narrower folder.
 
 ## NO LOOPS
@@ -919,6 +920,7 @@ _ALL_TOOLS = [
         tile_from_world_coords,
         tiles_in_bbox,
         list_workspace_files,
+        search_workspace_files,
         read_workspace_file,
         write_workspace_file,
         list_archive_contents,
@@ -963,6 +965,7 @@ _ALL_TOOLS = [
 _GROQ_TOOLS = [
     tile_from_world_coords,
     list_workspace_files,
+    search_workspace_files,
     read_workspace_file,
     write_workspace_file,
     extract_archive,
@@ -1011,7 +1014,7 @@ _GROQ_INSTRUCTIONS = """You are the Noggit Red Assistant: an autonomous WoW map-
 - "исправь/сделай/добавь/почини" = do it NOW with tools; never reply with a how-to or checklist. Instructions ONLY for an explicit HOW question or the two GUI steps (Map Converter GUI, client install). Never ask permission.
 
 ## PATHS - NEVER GUESS
-- Never invent a path or file name. Allowed sources: list_workspace_files, adt_detect_format, "file not found" error hints (real example paths).
+- Never invent a path or file name. Allowed sources: list_workspace_files, search_workspace_files (recursive search over ALL subfolders - use it to find files by mask like '*17_24*' or '*.wdt' instead of listing everything), adt_detect_format, "file not found" error hints (real example paths).
 - "file not found" -> take the exact path from the hints or re-run list_workspace_files with a narrower folder; never try invented variants.
 
 ## NO LOOPS

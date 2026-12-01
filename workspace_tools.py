@@ -140,6 +140,42 @@ async def list_workspace_files(folder: str = "") -> list[dict[str, object]]:
 
 
 @agents.tool(model_access="direct")
+async def search_workspace_files(pattern: str, folder: str = "") -> dict[str, object]:
+    """Search the WHOLE workspace recursively - every subfolder, including unpacked/ - for files
+    whose name or path matches a wildcard mask. pattern examples: '*.adt', '*17_24*',
+    'northrend*.wdt', '*.wdl', '*tex*'. folder: optional subfolder to search inside
+    (e.g. 'unpacked/northrend'). Use this instead of repeated list_workspace_files calls when
+    looking for specific files. Returns matched file paths with sizes and the total count."""
+    mask = (pattern or "").strip()
+    if not mask:
+        raise agents.ToolError("Укажи маску поиска, например '*.adt' или '*17_24*'.")
+    files = list_files(include_unpacked=True)
+    if folder:
+        clean = folder.strip().strip("/")
+        prefix = clean + "/"
+        files = [f for f in files if f["name"] == clean or f["name"].startswith(prefix)]
+        if not files:
+            top = sorted({n.split("/")[0] for n in (f["name"] for f in list_files(include_unpacked=True))})
+            raise agents.ToolError(
+                f"В рабочей папке нет файлов в '{folder}'. Папки верхнего уровня: {', '.join(top[:20])}."
+            )
+    mask_l = mask.lower().strip("/")
+    matched = [
+        f for f in files
+        if fnmatch.fnmatch(f["name"].lower(), mask_l)
+        or fnmatch.fnmatch(f["name"].rsplit("/", 1)[-1].lower(), mask_l)
+    ]
+    cap = 300
+    return {
+        "pattern": mask,
+        "folder": folder or "вся рабочая папка (все подпапки)",
+        "matched_count": len(matched),
+        "truncated": len(matched) > cap,
+        "matches": matched[:cap],
+    }
+
+
+@agents.tool(model_access="direct")
 async def read_workspace_file(path: str) -> str:
     """Read a workspace file's full text content. Call list_workspace_files first to see what exists."""
     target = resolve_file_fuzzy(path)
