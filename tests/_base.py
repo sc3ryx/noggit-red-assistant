@@ -16,11 +16,13 @@ class WorkspaceTestCase(unittest.TestCase):
         self.ws.mkdir()
         unpacked = self.ws / "unpacked"
         unpacked.mkdir()
+        backups = self._tmp / "backups"
         patches = [
             mock.patch.object(adt_tools, "WORKSPACE_DIR", self.ws),
             mock.patch.object(map_batch_tools, "WORKSPACE_DIR", self.ws),
             mock.patch.object(workspace_tools, "WORKSPACE_DIR", self.ws),
             mock.patch.object(workspace_tools, "UNPACKED_DIR", unpacked),
+            mock.patch.object(workspace_tools, "BACKUPS_DIR", backups),
         ]
         for p in patches:
             p.start()

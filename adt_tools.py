@@ -39,8 +39,6 @@ def _chunks(data: bytes):
         if offset + 8 + size > len(data):
             return
         yield name, offset, size
-        if size == 0:
-            return
         offset += 8 + size
 
 
