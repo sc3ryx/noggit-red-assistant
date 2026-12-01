@@ -1354,7 +1354,7 @@ function addMsg(text, cls, ts) {
   div.className = 'msg ' + cls;
   div.dataset.raw = text || '';
   if (cls === 'bot' && text.includes('class="welcome"')) div.classList.add('welcome-msg');
-  if (cls === 'bot' && text.includes('<span')) { div.innerHTML = text; }
+  if (cls === 'bot' && text.startsWith('<div class="welcome">')) { div.innerHTML = text; }
   else { div.textContent = text; }
   if (cls === 'user' && text) {
     const e = document.createElement('button');

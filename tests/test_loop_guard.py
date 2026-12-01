@@ -41,6 +41,19 @@ class LoopGuardTest(unittest.TestCase):
         with self.assertRaises(agents.ToolError):
             self._call(tool, args={"path": "x"})
 
+    def test_blocked_calls_excluded_from_terminal_counts(self):
+        tool = _FakeTool("list_workspace_files")
+        main._guard_tool(tool)
+        self._call(tool, args={})
+        self._call(tool, args={})
+        with self.assertRaises(agents.ToolError):
+            self._call(tool, args={})
+        key = next(iter(main._loop_guard))
+        self.assertIn(key, main._loop_blocked)
+        self.assertEqual(
+            sum(c for k, c in main._loop_guard.items() if k not in main._loop_blocked), 0
+        )
+
     def test_blocks_alternating_calls_per_key(self):
         lst = _FakeTool("list_workspace_files")
         fmt = _FakeTool("adt_detect_format")

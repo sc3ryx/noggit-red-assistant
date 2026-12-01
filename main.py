@@ -37,6 +37,7 @@ _HARMONY_TOKEN_RE = re.compile(r"<\|[^>]*\|>")
 _HARMONY_FINAL_RE = re.compile(
     r"<\|channel\|>final<\|message\|>(.*?)(?=<\|return\|>|<\|end\|>|<\|start\|>|$)", re.S
 )
+_HARMONY_MARKERS_RE = re.compile(r"<\|channel\|>|<\|start\|>|^\s*to=functions\.", re.M)
 _HARMONY_TOOL_RE = re.compile(
     r"to=functions\.([A-Za-z0-9_.\-]+)(.*?)(?=<\|end\|>|<\|start\|>|<\|return\|>|$)", re.S
 )
@@ -482,7 +483,7 @@ class CloudflareCompletionProvider(_QuotaTrackingMixin, OpenAICompletionProvider
         if finish is None:
             return chunks
         raw = "".join(self._cf_content)
-        if _HARMONY_TOKEN_RE.search(raw):
+        if _HARMONY_TOKEN_RE.search(raw) and _HARMONY_MARKERS_RE.search(raw):
             calls, final_text = _parse_harmony(raw)
             if calls:
                 out = [
@@ -629,6 +630,11 @@ def _shrink_groq_payload(payload: dict[str, Any]) -> dict[str, Any]:
             break
         for i in sorted(drop_group, reverse=True):
             messages.pop(i)
+    if _payload_chars(payload) > budget:
+        raise RuntimeError(
+            f"Request payload too large even after shrinking ({_payload_chars(payload)} > {budget} chars) - "
+            "not sending to avoid a guaranteed provider error"
+        )
     return payload
 
 
@@ -1124,6 +1130,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 1. Only "ты"? 2. Performed the edit (not just diagnostics)? 3. No raw JSON/English errors? 4. Result, not how-to (unless asked HOW)? 5. Changed-files list present? 6. Every planned step is done or explicitly reported as failed - never claim success for a step whose tool errored?"""
 
 _loop_guard: dict[str, int] = {}
+_loop_blocked: set[str] = set()
 _LOOP_GUARD_LIMIT = 3
 _LOOP_LIMIT_OVERRIDE = {"describe_screenshot": 2}
 _LOOP_NAME_LIMIT = 6
@@ -1137,6 +1144,7 @@ _LOOP_KEY_ARG = {"describe_screenshot": "image"}
 
 def reset_tool_loop_guard() -> None:
     _loop_guard.clear()
+    _loop_blocked.clear()
 
 
 def _allow_extra_args(tool: Any) -> None:
@@ -1198,13 +1206,17 @@ def _guard_tool(tool: Any) -> None:
             )
         key = _key_of(hkwargs)
         _loop_guard[key] = _loop_guard.get(key, 0) + 1
-        name_calls = sum(count for k, count in _loop_guard.items() if k.startswith(tool_name + ":"))
+        name_calls = sum(
+            count for k, count in _loop_guard.items()
+            if k.startswith(tool_name + ":") and k not in _loop_blocked
+        )
         if len(_loop_guard) > 256:
             reset_tool_loop_guard()
             _loop_guard[key] = _LOOP_GUARD_LIMIT
         limit = _LOOP_LIMIT_OVERRIDE.get(tool_name, _LOOP_GUARD_LIMIT)
         if _loop_guard[key] >= limit or (tool_name in _INFO_TOOLS and name_calls > _LOOP_NAME_LIMIT):
-            if sum(_loop_guard.values()) >= 8:
+            _loop_blocked.add(key)
+            if sum(count for k, count in _loop_guard.items() if k not in _loop_blocked) >= 8:
                 raise agents.ToolError(
                     "TERMINAL: the agent is thrashing (>=8 blocked repeats this run). STOP calling "
                     "tools entirely. Write the final answer to the user now: state what you found, "

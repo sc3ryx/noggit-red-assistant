@@ -497,6 +497,8 @@ async def adt_terrain_report(
     target = _resolve(path)
     data = _load_adt(target)
     _require_finite(center_x=center_x, center_y=center_y, radius=radius)
+    if (center_x is None) != (center_y is None):
+        raise agents.ToolError("Передай center_x и center_y вместе (или не передавай ни тот, ни другой).")
     _validate_chunk_scope(chunk_ix, chunk_iy)
     if radius is not None and (center_x is None or center_y is None):
         raise agents.ToolError("radius requires center_x and center_y")
@@ -1179,6 +1181,8 @@ def _edit_mcnk_heights(
         raise agents.ToolError(
             f"MCVT subchunk is too small ({cvt_size} bytes, expected {145 * 4}) - file is corrupt"
         )
+    if cvt_off + 8 + 145 * 4 > len(data):
+        raise agents.ToolError("MCVT выходит за пределы файла - файл усечён")
     pos_x, pos_y, pos_z = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
     changed = 0
     for i in range(145):

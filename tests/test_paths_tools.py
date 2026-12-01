@@ -99,6 +99,20 @@ class PathsToolsTest(unittest.TestCase):
             noggit_files,
         )
 
+    def test_copy_map_files_rejects_protected_destination(self):
+        run(paths_tools.set_paths(client_wotlk=str(self.client), noggit_red=str(self.noggit)))
+        for dest in (str(self.noggit), str(self.noggit / "sub"), str(self.client / "World")):
+            with self.assertRaises(paths_tools.agents.ToolError):
+                run(paths_tools.copy_map_files("northrend", destination=dest))
+
+    def test_install_map_rejects_non_client_folder(self):
+        import client_tools
+
+        fake = Path(self._tmp.name) / "notclient"
+        (fake / "Data").mkdir(parents=True)
+        with self.assertRaises(client_tools.agents.ToolError):
+            run(client_tools.install_map_to_client(client_path=str(fake)))
+
     def test_copy_map_files_explicit_destination_and_kinds(self):
         run(paths_tools.set_paths(noggit_red=str(self.noggit)))
         out = Path(self._tmp.name) / "out"

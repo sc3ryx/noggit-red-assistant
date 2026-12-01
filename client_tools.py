@@ -372,6 +372,16 @@ async def install_map_to_client(
     if root is not None and not root.is_dir():
         raise agents.ToolError(f"Папка клиента не найдена: {client_path}")
     kind = _detect_client(root) if root is not None else "modern"
+    if kind == "wotlk" and root is not None:
+        data_dir = root / "Data"
+        looks_like_client = any((root / exe).is_file() for exe in ("Wow.exe", "Wow-64.exe")) or any(
+            (data_dir / mpq).is_file() for mpq in ("common.MPQ", "expansion.MPQ", "lichking.MPQ")
+        )
+        if not looks_like_client:
+            raise agents.ToolError(
+                f"В '{root}' нет Wow.exe/Wow-64.exe и в Data/ нет common/expansion/lichking.MPQ - "
+                "это не похоже на папку игрового клиента 3.3.5. Укажи корневую папку клиента."
+            )
 
     tiles, wdts, skipped = _collect_map_files(pattern)
     if not tiles:

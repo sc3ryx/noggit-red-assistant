@@ -43,7 +43,7 @@ _GROQ_TPD = {
 _GEMINI_APPROX_RPD = 250
 _GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 _CF_GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql"
-_REFRESH_INTERVAL_SECONDS = 300
+_REFRESH_INTERVAL_SECONDS = 3600
 
 _MONTHS_RU = ("января", "февраля", "марта", "апреля", "мая", "июня",
               "июля", "августа", "сентября", "октября", "ноября", "декабря")

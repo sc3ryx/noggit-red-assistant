@@ -218,6 +218,23 @@ def _summarize(root: Path, map_name: str) -> dict[str, object]:
     }
 
 
+def _guard_protected_destination(dest: Path) -> None:
+    paths = load_paths()
+    protected = [paths.get(key, "") for key in ("client_wotlk", "noggit_red", "upconverter")]
+    protected = [p for p in protected if p]
+    if not protected:
+        return
+    dest_res = dest.resolve()
+    for raw in protected:
+        base = Path(raw).resolve()
+        if dest_res == base or base in dest_res.parents or dest_res in base.parents:
+            raise agents.ToolError(
+                f"Запись в '{dest_res}' запрещена: это защищённая папка или внутри неё ('{raw}'). "
+                "Агент никогда не пишет в папку карт 3.3.5, в Noggit Red и в MapUpconverter. "
+                "Укажи отдельную папку выгрузки или опусти destination."
+            )
+
+
 def _resolve_destination(destination: str, map_name: str) -> Path:
     destination = _clean(destination)
     if destination:
@@ -226,6 +243,7 @@ def _resolve_destination(destination: str, map_name: str) -> Path:
         import workspace_tools
 
         dest = workspace_tools.UNPACKED_DIR / map_name
+    _guard_protected_destination(dest)
     dest.mkdir(parents=True, exist_ok=True)
     return dest
 

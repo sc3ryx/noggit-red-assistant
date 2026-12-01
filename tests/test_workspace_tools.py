@@ -18,6 +18,11 @@ class ResolveFileFuzzyTests(WorkspaceTestCase):
         resolved = workspace_tools.resolve_file_fuzzy("unpacked/northrend/17 34.adt")
         self.assertTrue(resolved.is_file())
         self.assertEqual(resolved.name, "Northrend_17_34.adt")
+    def test_wildcard_path_is_not_expanded(self):
+        self.write("unpacked/northrend/northrend_16_12.adt", build_adt())
+        self.write("unpacked/azjol/azjol_16_12.adt", build_adt())
+        resolved = workspace_tools.resolve_file_fuzzy("*.adt")
+        self.assertFalse(resolved.is_file())
 
 
 class ListFolderHintTests(WorkspaceTestCase):

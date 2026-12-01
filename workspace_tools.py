@@ -87,6 +87,8 @@ def resolve_file_fuzzy(path: str):
     if cand.is_file():
         return cand
     for base_variant in (base, base.replace(" ", "_"), base.replace("_", " ")):
+        if any(ch in base_variant for ch in "*?["):
+            continue
         matches = sorted(
             (p for p in WORKSPACE_DIR.rglob(base_variant) if p.is_file()),
             key=lambda p: (len(p.parts), str(p)),
@@ -104,6 +106,9 @@ def resolve_file_fuzzy(path: str):
     tile = re.fullmatch(r"(-?\d+)[ _](-?\d+)\.(\w+)", base)
     if tile:
         x, y, ext = tile.groups()
+        ext = re.sub(r"[^A-Za-z0-9]", "", ext)
+        if not ext:
+            return target
         for p in sorted(WORKSPACE_DIR.rglob(f"*_{x}_{y}.{ext}")):
             if p.is_file():
                 return p
