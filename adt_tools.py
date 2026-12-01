@@ -9,6 +9,7 @@ _tex/_obj/_lod part files hold textures/placements and are rejected with a clear
 """
 
 import math
+import random
 import struct
 from pathlib import Path
 
@@ -545,6 +546,277 @@ async def adt_terrain_qa(path: str) -> dict[str, object]:
         "cliff_edge_share_percent": cliff_share,
         "worst_cliffs": worst_cliffs,
     }
+
+
+def _hash2(xi: int, yi: int, seed: int) -> float:
+    h = (xi * 374761393 + yi * 668265263 + seed * 2246822519) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((h ^ (h >> 16)) & 0xFFFFFF) / float(0xFFFFFF)
+
+
+def _value_noise(x: float, y: float, seed: int) -> float:
+    xi, yi = math.floor(x), math.floor(y)
+    fx, fy = x - xi, y - yi
+    fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+    a, b = _hash2(xi, yi, seed), _hash2(xi + 1, yi, seed)
+    c, d = _hash2(xi, yi + 1, seed), _hash2(xi + 1, yi + 1, seed)
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy
+
+
+def _ridged_noise(x: float, y: float, seed: int) -> float:
+    n1 = 1.0 - abs(2.0 * _value_noise(x, y, seed) - 1.0)
+    n2 = 1.0 - abs(2.0 * _value_noise(x * 2.17, y * 2.17, seed + 17) - 1.0)
+    return n1 * 0.7 + n2 * 0.3
+
+
+def _smoothstep(t: float) -> float:
+    t = max(0.0, min(1.0, t))
+    return t * t * (3.0 - 2.0 * t)
+
+
+@agents.tool(model_access="direct")
+async def adt_shape_terrain(
+    path: str,
+    preset: str,
+    center_x: float,
+    center_y: float,
+    radius: float,
+    height: float,
+    noise: float = 0.3,
+    terrace: int = 0,
+    seed: int = 1,
+    out: str | None = None,
+) -> str:
+    """Generate natural terrain shapes on a WotLK 3.3.5 or split-root ADT, in place
+    (auto-backed up, restorable via restore_backup). The shape is ADDED to the current
+    heights, so 'height' means how much to RAISE (peak/hill/plateau) or DEEPEN (canyon)
+    relative to the existing terrain, in yards.
+    preset: "peak" (mountain with sharp ridged crests), "hill" (smooth rounded hill),
+    "plateau" (flat top, steep stylized sides), "canyon" (deepening with stepped walls).
+    center_x/center_y/radius: area in world yards (same convention as adt_adjust_terrain).
+    noise: 0..1 amount of natural unevenness (0 = perfectly smooth). terrace: 0 or 2..10 -
+    quantize the shape into N stylized steps (Warcraft plateaus/canyons). seed: any int,
+    different seeds give different natural variations.
+    Typical workflow: adt_terrain_report first, shape here, then adt_terrain_qa,
+    adt_erode for weathering, adt_check; run wdl_sync_from_adt after big height changes."""
+    target = _resolve(path)
+    data = bytearray(_load_adt(target))
+    _require_finite(center_x=center_x, center_y=center_y, radius=radius, height=height, noise=noise)
+    if radius <= 0:
+        raise agents.ToolError("radius must be > 0")
+    if not 0 <= noise <= 1:
+        raise agents.ToolError("noise must be within 0..1")
+    preset = preset.strip().lower()
+    if preset not in ("peak", "hill", "plateau", "canyon"):
+        raise agents.ToolError(f"unknown preset '{preset}'; use peak, hill, plateau or canyon")
+    if terrace and not 2 <= terrace <= 10:
+        raise agents.ToolError("terrace must be 0 (off) or within 2..10")
+
+    def profile(dist: float) -> float:
+        falloff = max(0.0, 1.0 - dist / radius)
+        if falloff <= 0:
+            return 0.0
+        nx, ny = center_x / 50.0 + seed * 0.13, center_y / 50.0 - seed * 0.31
+        if preset == "peak":
+            ridge = _ridged_noise(nx + dist * 0.05, ny + dist * 0.05, seed)
+            value = height * pow(falloff, 1.4) * (1.0 - noise * (1.0 - ridge))
+        elif preset == "hill":
+            wobble = 1.0 + noise * (2.0 * _value_noise(nx + dist * 0.08, ny, seed) - 1.0)
+            value = height * falloff * falloff * wobble
+        elif preset == "plateau":
+            value = height * _smoothstep(falloff * 2.2)
+        else:
+            value = -height * _smoothstep(falloff * 1.6)
+        if terrace:
+            step = height / terrace
+            value = round(value / step) * step
+        return value
+
+    def transform(value: float, pos_x: float, pos_y: float) -> float:
+        dist = math.dist((pos_x, pos_y), (center_x, center_y))
+        if dist >= radius:
+            return value
+        w = _smoothstep(max(0.0, 1.0 - dist / radius)) ** 0.5
+        return value + profile(dist) * w
+
+    changed_chunks = 0
+    changed_vertices = 0
+    for mcnk_off in _mcnks(data):
+        changed = _edit_mcnk_heights(data, mcnk_off, transform)
+        if changed:
+            changed_chunks += 1
+            changed_vertices += changed
+    if changed_vertices == 0:
+        raise agents.ToolError(
+            "nothing changed: the shape area has no vertices (check center_x/center_y/radius)"
+        )
+    result = _edited_path(target, out)
+    result.write_bytes(bytes(data))
+    return (
+        f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
+        f"(preset={preset}, height={height}, noise={noise}, terrace={terrace}; "
+        f"{changed_chunks} chunks, {changed_vertices} vertices updated). "
+        "The previous version was automatically backed up. Now run adt_terrain_qa, "
+        "optionally adt_erode for weathering, then adt_check."
+    )
+
+
+def _global_height_grid(data: bytes) -> tuple[list[list[float | None]], int]:
+    size = 129
+    acc = [[0.0] * size for _ in range(size)]
+    counts = [[0] * size for _ in range(size)]
+    seams = 0
+    for mcnk_off in _mcnks(data):
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        grid = _mcvt_outer_grid(data, mcnk_off)
+        if grid is None:
+            continue
+        for k in range(9):
+            for j in range(9):
+                gy, gx = index_y * 8 + k, index_x * 8 + j
+                if not (0 <= gy < size and 0 <= gx < size):
+                    continue
+                if counts[gy][gx] and abs(acc[gy][gx] / counts[gy][gx] - grid[k][j]) > 0.5:
+                    seams += 1
+                acc[gy][gx] += grid[k][j]
+                counts[gy][gx] += 1
+    grid_out: list[list[float | None]] = [
+        [acc[y][x] / counts[y][x] if counts[y][x] else None for x in range(size)]
+        for y in range(size)
+    ]
+    return grid_out, seams
+
+
+@agents.tool(model_access="direct")
+async def adt_erode(
+    path: str,
+    passes: int = 12,
+    talus: float = 1.2,
+    droplets: int = 250,
+    seed: int = 7,
+    out: str | None = None,
+) -> str:
+    """Weather the terrain of a WotLK 3.3.5 or split-root ADT: thermal erosion (talus
+    slippage smoothens overly steep slopes) plus simple hydraulic droplets (carve small
+    gullies and deposit sediment downhill), in place (auto-backed up). Also averages the
+    duplicated border vertices between neighbouring chunks, which removes small height
+    seams. passes: 5..40 thermal passes. talus: min height difference (yards) that starts
+    slipping - bigger = only the steepest walls erode. droplets: 0..2000 hydraulic
+    droplets (0 = thermal only). Run adt_terrain_qa + adt_check afterwards and
+    wdl_sync_from_adt after big height changes."""
+    target = _resolve(path)
+    data = bytearray(_load_adt(target))
+    passes = int(passes)
+    droplets = int(droplets)
+    if not 1 <= passes <= 40:
+        raise agents.ToolError("passes must be within 1..40")
+    if not 0 <= droplets <= 2000:
+        raise agents.ToolError("droplets must be within 0..2000")
+    if talus <= 0:
+        raise agents.ToolError("talus must be > 0")
+
+    grid, seams_before = _global_height_grid(data)
+    size = len(grid)
+
+    def at(gy: int, gx: int):
+        if 0 <= gy < size and 0 <= gx < size:
+            return grid[gy][gx]
+        return None
+
+    for _ in range(passes):
+        for gy in range(size):
+            for gx in range(size):
+                h = grid[gy][gx]
+                if h is None:
+                    continue
+                neighbors = [
+                    (n, ny, nx)
+                    for ny, nx in ((gy - 1, gx), (gy + 1, gx), (gy, gx - 1), (gy, gx + 1))
+                    if (n := at(ny, nx)) is not None
+                ]
+                if not neighbors:
+                    continue
+                lowest, ly, lx = min(neighbors, key=lambda item: item[0])
+                drop = h - lowest
+                if drop > talus:
+                    move = (drop - talus) * 0.25
+                    grid[gy][gx] = h - move
+                    grid[ly][lx] = lowest + move
+
+    rng = random.Random(seed)
+    for _ in range(droplets):
+        gy = rng.randrange(1, size - 1)
+        gx = rng.randrange(1, size - 1)
+        carry = 0.0
+        for _step in range(24):
+            h = grid[gy][gx]
+            if h is None:
+                break
+            neighbors = [
+                (n, ny, nx)
+                for ny, nx in ((gy - 1, gx), (gy + 1, gx), (gy, gx - 1), (gy, gx + 1))
+                if (n := at(ny, nx)) is not None
+            ]
+            if not neighbors:
+                break
+            lowest, ly, lx = min(neighbors, key=lambda item: item[0])
+            drop = h - lowest
+            if drop <= 0.001:
+                break
+            erode = min(0.15, drop * 0.3)
+            grid[gy][gx] = h - erode
+            carry += erode
+            if drop < 0.05 and carry > 0:
+                grid[gy][gx] = grid[gy][gx] + carry * 0.6
+                carry *= 0.4
+            gy, gx = ly, lx
+        h = grid[gy][gx]
+        if h is not None and carry:
+            grid[gy][gx] = h + carry
+
+    changed_vertices = 0
+    for mcnk_off in _mcnks(data):
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        cvt_off, cvt_size = _find_subchunk(data, mcnk_off, "MCVT")
+        if cvt_off is None or cvt_size < 145 * 4:
+            continue
+        for i in range(145):
+            if i < 81:
+                k, j = divmod(i, 9)
+                value = at(index_y * 8 + k, index_x * 8 + j)
+            else:
+                k, j = divmod(i - 81, 8)
+                fy, fx = index_y * 8 + k + 0.5, index_x * 8 + j + 0.5
+                corners = [at(math.floor(fy), math.floor(fx)), at(math.floor(fy), math.ceil(fx)),
+                           at(math.ceil(fy), math.floor(fx)), at(math.ceil(fy), math.ceil(fx))]
+                if any(c is None for c in corners):
+                    continue
+                ty, tx = fy - math.floor(fy), fx - math.floor(fx)
+                value = (
+                    corners[0] * (1 - ty) * (1 - tx) + corners[1] * (1 - ty) * tx
+                    + corners[2] * ty * (1 - tx) + corners[3] * ty * tx
+                )
+            if value is None:
+                continue
+            value_off = cvt_off + 8 + i * 4
+            (old,) = struct.unpack_from("<f", data, value_off)
+            new = round(float(value), 4)
+            if abs(new - old) > 1e-4:
+                struct.pack_into("<f", data, value_off, new)
+                changed_vertices += 1
+
+    if changed_vertices == 0:
+        raise agents.ToolError(
+            "nothing to erode: terrain is already smooth (no slope above the talus)"
+        )
+    result = _edited_path(target, out)
+    result.write_bytes(bytes(data))
+    return (
+        f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}' "
+        f"({changed_vertices} vertices weathered, {seams_before} border mismatches averaged). "
+        "The previous version was automatically backed up. Now run adt_terrain_qa and "
+        "adt_check; if heights changed a lot, run wdl_sync_from_adt."
+    )
 
 
 @agents.tool(model_access="direct")

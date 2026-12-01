@@ -414,3 +414,58 @@ class TerrainAnalysisTests(WorkspaceTestCase):
         self.write("plain.adt", build_adt())
         with self.assertRaises(adt_tools.agents.ToolError):
             run(adt_tools.adt_terrain_report("plain.adt", radius=10.0))
+
+
+class TerrainGenerationTests(WorkspaceTestCase):
+    def _all_heights(self, name: str) -> list[float]:
+        data = (self.ws / name).read_bytes()
+        return [
+            v
+            for off in mcnk_offsets_by_index(data).values()
+            for v in mcvt_values(data, off)
+        ]
+
+    def test_shape_peak_adds_height_with_falloff(self):
+        self.write("plain.adt", build_adt(height=50.0))
+        result = run(adt_tools.adt_shape_terrain(
+            "plain.adt", preset="peak", center_x=0.0, center_y=0.0,
+            radius=60.0, height=40.0, noise=0.0,
+        ))
+        self.assertIn("Saved", result)
+        heights = self._all_heights("plain.adt")
+        self.assertGreater(max(heights), 75.0)
+        self.assertGreaterEqual(min(heights), 50.0)
+        self.assertLess(min(heights), 52.0)
+
+    def test_shape_terrain_validates_args(self):
+        self.write("plain.adt", build_adt())
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_shape_terrain(
+                "plain.adt", preset="volcano", center_x=0.0, center_y=0.0,
+                radius=50.0, height=30.0,
+            ))
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_shape_terrain(
+                "plain.adt", preset="peak", center_x=0.0, center_y=0.0,
+                radius=50.0, height=30.0, terrace=25,
+            ))
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_shape_terrain(
+                "plain.adt", preset="peak", center_x=0.0, center_y=0.0,
+                radius=0.0, height=30.0,
+            ))
+
+    def test_erode_reduces_spike_and_rejects_flat(self):
+        def heights(ix, iy):
+            values = [50.0] * 145
+            if (ix, iy) == (3, 4):
+                values[4 * 9 + 4] = 90.0
+            return values
+
+        self.write("plain.adt", build_adt(chunk_heights=heights))
+        run(adt_tools.adt_erode("plain.adt", passes=10, droplets=100))
+        heights_after = self._all_heights("plain.adt")
+        self.assertLess(max(heights_after), 88.0)
+        self.write("flat.adt", build_adt(height=50.0))
+        with self.assertRaises(adt_tools.agents.ToolError):
+            run(adt_tools.adt_erode("flat.adt"))
