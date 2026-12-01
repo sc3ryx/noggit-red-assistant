@@ -1063,13 +1063,12 @@ _GROQ_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on WoW (3.3.5a
 - Vision (screenshots), web search and crash-log analysis work only in the local Ollama mode - say so briefly if asked.
 """
 
-_loop_guard = {"key": None, "count": 0}
+_loop_guard: dict[str, int] = {}
 _LOOP_GUARD_LIMIT = 3
 
 
 def reset_tool_loop_guard() -> None:
-    _loop_guard["key"] = None
-    _loop_guard["count"] = 0
+    _loop_guard.clear()
 
 
 def _guard_tool(tool: Any) -> None:
@@ -1094,12 +1093,11 @@ def _guard_tool(tool: Any) -> None:
 
     def _check(hkwargs: dict[str, Any]) -> None:
         key = _key_of(hkwargs)
-        if key == _loop_guard["key"]:
-            _loop_guard["count"] += 1
-        else:
-            _loop_guard["key"] = key
-            _loop_guard["count"] = 1
-        if _loop_guard["count"] >= _LOOP_GUARD_LIMIT:
+        _loop_guard[key] = _loop_guard.get(key, 0) + 1
+        if len(_loop_guard) > 256:
+            reset_tool_loop_guard()
+            _loop_guard[key] = _LOOP_GUARD_LIMIT
+        if _loop_guard[key] >= _LOOP_GUARD_LIMIT:
             raise agents.ToolError(
                 f"LOOP GUARD: '{tool_name}' was already called with these exact arguments and "
                 "returned the same result. Calling it again is FORBIDDEN. Use the result you "

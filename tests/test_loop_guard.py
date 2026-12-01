@@ -1,0 +1,75 @@
+import unittest
+
+from mistralai import agents
+
+import main
+
+
+class _ToolDef:
+    def __init__(self, name):
+        self.name = name
+
+
+class _FakeTool:
+    def __init__(self, name):
+        self.tool_definition = _ToolDef(name)
+        self.calls = 0
+        self.handler = self._run
+
+    def _run(self, **kwargs):
+        self.calls += 1
+        return "ok"
+
+
+class LoopGuardTest(unittest.TestCase):
+    def setUp(self):
+        main.reset_tool_loop_guard()
+
+    def tearDown(self):
+        main.reset_tool_loop_guard()
+
+    def _call(self, tool, **kwargs):
+        guarded = tool.__dict__["handler"]
+        guarded(**kwargs)
+
+    def test_blocks_third_identical_call(self):
+        tool = _FakeTool("list_workspace_files")
+        main._guard_tool(tool)
+        self._call(tool, args={"path": "x"})
+        self._call(tool, args={"path": "x"})
+        with self.assertRaises(agents.ToolError):
+            self._call(tool, args={"path": "x"})
+
+    def test_blocks_alternating_calls_per_key(self):
+        lst = _FakeTool("list_workspace_files")
+        fmt = _FakeTool("adt_detect_format")
+        main._guard_tool(lst)
+        main._guard_tool(fmt)
+        for _ in range(2):
+            self._call(lst, args={})
+            self._call(fmt, args={"pattern": "*.adt"})
+        with self.assertRaises(agents.ToolError):
+            self._call(lst, args={})
+
+    def test_different_args_counted_separately(self):
+        tool = _FakeTool("read_workspace_file")
+        main._guard_tool(tool)
+        self._call(tool, args={"path": "a.txt"})
+        self._call(tool, args={"path": "b.txt"})
+        self._call(tool, args={"path": "a.txt"})
+        self.assertEqual(tool.calls, 3)
+        with self.assertRaises(agents.ToolError):
+            self._call(tool, args={"path": "a.txt"})
+
+    def test_reset_clears_counts(self):
+        tool = _FakeTool("list_workspace_files")
+        main._guard_tool(tool)
+        for _ in range(2):
+            self._call(tool, args={})
+        main.reset_tool_loop_guard()
+        self._call(tool, args={})
+        self.assertEqual(tool.calls, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
