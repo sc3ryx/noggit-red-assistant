@@ -36,6 +36,7 @@ def backup_file(workspace_path: Path) -> Path | None:
 MAX_FILE_BYTES = 1 * 1024 * 1024 * 1024
 MAX_EXTRACT_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 MAX_EXTRACT_FILES = 20_000
+_ARCHIVE_LIST_CAP = 2000
 
 
 def resolve_in_workspace(relative_name: str) -> Path:
@@ -386,10 +387,21 @@ async def list_archive_contents(path: str) -> list[dict[str, object]]:
     if not target.is_file():
         raise agents.ToolError(f"Архив '{path}' не найден в рабочей папке.")
     with _open_archive(target) as archive:
-        return [
+        entries = [
             {"name": info.filename, "size_bytes": info.file_size}
             for info in archive.infolist()
         ]
+    if len(entries) > _ARCHIVE_LIST_CAP:
+        total = len(entries)
+        entries = entries[:_ARCHIVE_LIST_CAP]
+        entries.append({
+            "truncated": True,
+            "total_entries": total,
+            "note": (f"Показаны первые {_ARCHIVE_LIST_CAP} из {total} записей. "
+                     "Список обрезан, чтобы не переполнять контекст: вызови extract_archive "
+                     "и работай с распакованными файлами через list_workspace_files."),
+        })
+    return entries
 
 
 @agents.tool(model_access="direct")

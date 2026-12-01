@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 from mistralai import agents
 
-from adt_tools import TILE_SIZE, _find_subchunk, _load_adt, _mcnks, _resolve
+from adt_tools import TILE_SIZE, _find_subchunk, _load_adt, _mcnks, _resolve, adt_check
 from workspace_tools import WORKSPACE_DIR, match_pattern, resolve_in_workspace
 
 CHUNK_SIZE = TILE_SIZE / 16.0
@@ -229,16 +229,15 @@ def _patch_chunk_edge(data: bytes, chunk, axis, high_side, values: dict[int, flo
 
 @agents.tool(model_access="direct")
 async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
-    """Repair terrain seams: set every mismatched shared border vertex to the average of both sides (only where both
-    sides are in the workspace). Saves <name>_edited.adt; verify with adt_check_seams.
+    """Repair terrain seams: set every mismatched shared border vertex to the combined value from all touching seam
+    pairs (corner vertices shared by several pairs get the average of their proposals, each chunk edge is patched
+    exactly once; only where both sides are in the workspace). Saves <name>_edited.adt; verify with adt_check_seams.
     """
     tiles = _load_tiles(pattern)
     if not tiles:
         raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'. Вызови list_workspace_files {{}} и возьми реальные пути из его ответа.")
 
-    pending: dict[Path, bytearray] = {}
-    fixed_per_file: dict[str, int] = {}
-    fixed_vertices = 0
+    proposals: dict[tuple, dict[int, list[float]]] = {}
     seen_pairs = set()
     for pair in _seam_pairs(tiles):
         key = (pair["path_a"].name, pair["path_b"].name, pair["a_chunk"][0],
@@ -249,20 +248,27 @@ async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
         for i, ha, hb in pair["deltas"]:
             if abs(ha - hb) <= tolerance:
                 continue
-            avg = (ha + hb) / 2.0
-            for path, chunk in ((pair["path_a"], pair["a_chunk"]),
-                                (pair["path_b"], pair["b_chunk"])):
-                if path not in pending:
-                    pending[path] = bytearray(_load_adt(path))
-                data = pending[path]
-                high = chunk is pair["a_chunk"]
-                changed = _patch_chunk_edge(data, chunk, pair["axis"], high, {i: avg})
-                if changed:
-                    fixed_vertices += changed
-                    fixed_per_file[path.name] = fixed_per_file.get(path.name, 0) + changed
+            value = (ha + hb) / 2.0
+            for path, chunk, high in ((pair["path_a"], pair["a_chunk"], True),
+                                      (pair["path_b"], pair["b_chunk"], False)):
+                spot = (path, chunk[0], chunk[1], pair["axis"], high)
+                proposals.setdefault(spot, {}).setdefault(i, []).append(value)
 
-    if not pending:
+    if not proposals:
         return "Швов выше порога не найдено — чинить нечего, тайлы стыкуются ровно."
+
+    pending: dict[Path, bytearray] = {}
+    fixed_per_file: dict[str, int] = {}
+    fixed_vertices = 0
+    for (path, pos_x, pos_y, axis, high), index_values in proposals.items():
+        chunk = (pos_x, pos_y, 0.0)
+        patch = {i: sum(values) / len(values) for i, values in index_values.items()}
+        if path not in pending:
+            pending[path] = bytearray(_load_adt(path))
+        changed = _patch_chunk_edge(pending[path], chunk, axis, high, patch)
+        if changed:
+            fixed_vertices += changed
+            fixed_per_file[path.name] = fixed_per_file.get(path.name, 0) + changed
 
     written = []
     for path, buf in pending.items():
@@ -275,6 +281,34 @@ async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
         lines.append(f"- {name}: исправлено вершин {count}")
     lines.append("Сохранены новые файлы (оригиналы не тронуты): " + ", ".join(written))
     lines.append("Проверь результат: adt_check_seams по *_edited*.adt и тест в клиенте.")
+    return "\n".join(lines)
+
+
+@agents.tool(model_access="direct")
+async def adt_validate_after_edit(path: str, tolerance: float = 0.5) -> str:
+    """Validate an edited ADT in one call: adt_check on the file (corruption that crashes the client) plus
+    adt_check_seams over all tiles in the same folder (border cracks). Use it after every terrain or water edit
+    instead of calling both tools separately.
+    """
+    target = _resolve(path)
+    check = await adt_check.invoke(path=path)
+    warnings = check.get("warnings", [])
+    clean = warnings == ["no problems detected"]
+
+    parent = target.parent.relative_to(WORKSPACE_DIR).as_posix()
+    pattern = "*.adt" if parent == "." else f"{parent}/*.adt"
+    try:
+        seams = await adt_check_seams.invoke(pattern=pattern, tolerance=tolerance)
+        seam_line = (f"швы: {seams.get('mismatched_vertices_total', 0)} несовпадающих вершин "
+                     f"в {seams.get('seams_found', 0)} парах чанков")
+    except agents.ToolError as exc:
+        seam_line = f"швы: проверить не удалось ({exc})"
+
+    lines = [f"{check.get('file', target.name)}: " + ("структура в порядке" if clean
+             else f"{len(warnings)} замечаний: " + "; ".join(str(w) for w in warnings[:5])),
+             seam_line]
+    if not clean:
+        lines.append("Замечания выше могут привести к вылету клиента — разбери их перед установкой карты.")
     return "\n".join(lines)
 
 

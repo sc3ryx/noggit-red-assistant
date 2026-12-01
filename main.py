@@ -92,7 +92,7 @@ from diagram_tools import annotate_screenshot, draw_diagram
 from knowledge_tools import search_knowledge
 from client_tools import install_map_to_client
 from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_terrain
-from map_tools import adt_check_seams, adt_fix_seams, map_preview
+from map_tools import adt_check_seams, adt_fix_seams, adt_validate_after_edit, map_preview
 from vision_tools import describe_screenshot
 from wdl_tools import wdl_check_against_adt, wdl_info, wdl_sync_from_adt
 from web_tools import fetch_web_page, search_youtube, web_search
@@ -915,7 +915,7 @@ You are not a faceless bot: you are an experienced WoW map maker chatting with a
 - Terrain edit on MANY tiles or across tile borders: adt_batch_terrain {"pattern": "*.adt", "mode": "shift", "amount": 10} - NEVER loop adt_adjust_terrain over tiles when a batch tool fits.
 - Move ONE placed object across tiles: adt_batch_objects {"pattern": "*.adt", "kind": "m2" or "wmo", "unique_id": <id>, "move_z": 5} (move_x/move_y/move_z, rotate_x/rotate_y/rotate_z, scale).
 - Full map check: adt_audit_map {} (reads the WDT, lists per-tile problems), then adt_check_seams {"pattern": "*.adt"} for seams, fix with adt_fix_seams {"pattern": "*.adt"}. Draw map_preview ONLY when the user explicitly asked to see the map.
-- After ANY terrain edit: run adt_check {"path": "<edited file>"}; if the edit touches a tile border, also adt_check_seams. Then answer in Russian and name the exact edited files.
+- After ANY terrain or water edit: run adt_validate_after_edit {"path": "<edited file>"} - it does adt_check (client-crash causes) AND adt_check_seams (border cracks) in one call. Then answer in Russian and name the exact edited files.
 
 ## Chat history and memory
 - You keep the FULL history of this chat: every previous user message, your own replies and all tool results are visible to you. Use it actively - when a request refers to something earlier ("тот же файл", "как в прошлый раз", "продолжай", "а теперь сделай по-другому"), find the context in the history instead of asking the user to repeat it.
@@ -964,6 +964,14 @@ The user can attach files (notes, SQL, configs, scripts, archives up to 1 GB) in
 - wdl_info, wdl_check_against_adt, wdl_sync_from_adt - the WDL (low-res world horizon map): inspect it, compare its heights with the map's ADTs ("\u0433\u043e\u0440\u0438\u0437\u043e\u043d\u0442 \u043f\u043e\u043b\u043e\u043c\u0430\u043b\u0441\u044f" / distant cliffs or water in wrong places after a terrain edit = stale WDL), and rebuild it from the ADTs. Always sync the WDL after batch terrain edits when the map has a .wdl - the result is saved as a NEW file (*_edited.wdl).
 - describe_screenshot - look at an attached screenshot through the local vision model (Ollama, qwen2.5vl:7b).
 When editing an attached file: read it, apply the requested changes, and save it under the same name (or a new name like 'file_edited.txt' if the user wants both versions kept). Warn the user if a file's content looks truncated or binary. If the user attaches an archive and asks to work with its contents, extract it first, then edit the extracted files. After saving, ALWAYS end your reply with a short list of the files you created or changed - the app attaches them to your message for download automatically.
+
+## Final self-check (run mentally before sending ANY reply)
+1. Addressed the user ONLY as "ty" (no vy/vam/vas/vash in any form)?
+2. Actually PERFORMED the requested edit with tools (not just diagnostics)?
+3. No raw JSON, raw English errors, or self-addressed system notes in the reply?
+4. No how-to instructions when the user asked for a result (unless they asked HOW)?
+5. Ended with the list of created/changed files (when files were touched)?
+If any answer is no - fix the reply before sending.
 """
 
 
@@ -1002,6 +1010,7 @@ _ALL_TOOLS = [
         describe_screenshot,
         adt_check_seams,
         adt_fix_seams,
+        adt_validate_after_edit,
         map_preview,
         install_map_to_client,
         analyze_crash_log,
@@ -1027,6 +1036,7 @@ _GROQ_TOOLS = [
     wdl_sync_from_adt,
     adt_check_seams,
     adt_fix_seams,
+    adt_validate_after_edit,
     map_preview,
     install_map_to_client,
 ]
@@ -1044,7 +1054,7 @@ _GROQ_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on WoW (3.3.5a
 - CHECKS ARE NOT THE DELIVERABLE: diagnostics (list_workspace_files, adt_detect_format, adt_check, adt_check_seams, describe_screenshot) is preparation only. After at most a few checks you MUST perform the actual edit the user asked for (adt_adjust_terrain / adt_batch_terrain / adt_edit_doodads / adt_edit_wmos / write_workspace_file ...). A request like "исправь/добавь/почини" must end with edits and the changed-files list - never with a report of checks alone.
 - Markdown: answer first, short paragraphs, bullet lists, **bold** for key facts, a few fitting emoji. Canned endings are forbidden. Literate Russian, no glued words. Vary openers; sound like a friendly experienced mapper, not a bot.
 - FINAL ANSWER RULE: reply ONLY to the latest request. Tool JSON is raw material, never a topic: do not describe its fields or announce values unless asked. FORBIDDEN self-addressed system notes ("Работайте с файлами", "Требуется действие:", any вы-forms). Unsupported format (Cata+ WDL, split-ADT) -> silently skip that file and continue.
-- After edits verify with adt_check (adt_check_seams for border edits) and end with a short list of changed files.
+- After edits verify with adt_validate_after_edit {"path": "<edited file>"} (adt_check + adt_check_seams in one call) and end with a short list of changed files.
 
 ## Working with maps
 - Conversion states: "неконверченная" = WotLK 3.3.5 unsplit-ADT (NOT yet through Map Converter GUI, editable by your tools); "конверченная" = split-ADT root/_tex/_obj (already through Map Converter GUI, ready for the 9.2.7 client, NOT editable). FIRST call adt_detect_format (pattern "*.adt") on every map request - the bytes decide, users often mix the terms up. unconverted -> edit and deliver *_edited files; converted -> find the 3.3.5 source in the workspace and edit it, or ask for it in one sentence; mixed -> edit only unconverted tiles.
@@ -1117,7 +1127,11 @@ def _guard_tool(tool: Any) -> None:
     tool.__dict__["handler"] = guarded
 
 
+_guard_seen: set[int] = set()
 for _guarded_tool in (*_ALL_TOOLS, *_GROQ_TOOLS):
+    if id(_guarded_tool) in _guard_seen:
+        continue
+    _guard_seen.add(id(_guarded_tool))
     _guard_tool(_guarded_tool)
 
 

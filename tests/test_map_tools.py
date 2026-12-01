@@ -1,0 +1,97 @@
+import asyncio
+import io
+import unittest
+import zipfile
+from unittest import mock
+
+import map_tools
+import workspace_tools
+
+import _synth
+from _base import WorkspaceTestCase
+
+TILE_SIZE = _synth.TILE_SIZE
+CHUNK_SIZE = TILE_SIZE / 16
+
+
+def _chunk_pos(tx, ty):
+    base_x, base_y = (32 - tx) * TILE_SIZE, (32 - ty) * TILE_SIZE
+    return lambda ix, iy: (base_x - ix * CHUNK_SIZE, base_y - iy * CHUNK_SIZE, 100.0)
+
+
+class MapToolsTest(WorkspaceTestCase):
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(map_tools, "WORKSPACE_DIR", self.ws)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_fix_seams_makes_borders_match(self):
+        self.write("map_10_10.adt", _synth.build_adt(height=50.0, chunk_pos=_chunk_pos(10, 10)))
+
+        def heights_b(ix, iy):
+            values = [50.0] * 145
+            if iy == 0:
+                for c in range(9):
+                    values[c] = 60.0
+            return values
+
+        self.write("map_10_11.adt", _synth.build_adt(height=50.0, chunk_pos=_chunk_pos(10, 11),
+                                                     chunk_heights=heights_b))
+
+        before = asyncio.run(map_tools.adt_check_seams.invoke(pattern="map_1*.adt"))
+        self.assertGreater(before["mismatched_vertices_total"], 0)
+
+        report = asyncio.run(map_tools.adt_fix_seams.invoke(pattern="map_1*.adt"))
+        self.assertIn("map_10_10_edited.adt", report)
+        self.assertIn("map_10_11_edited.adt", report)
+        self.assertTrue((self.ws / "map_10_10_edited.adt").exists())
+        self.assertTrue((self.ws / "map_10_11_edited.adt").exists())
+
+        after = asyncio.run(map_tools.adt_check_seams.invoke(pattern="*_edited.adt"))
+        self.assertEqual(after["mismatched_vertices_total"], 0)
+
+    def test_fix_seams_no_seams_returns_message(self):
+        self.write("map_10_10.adt", _synth.build_adt(height=50.0, chunk_pos=_chunk_pos(10, 10)))
+        report = asyncio.run(map_tools.adt_fix_seams.invoke(pattern="map_10_*.adt"))
+        self.assertIn("чинить нечего", report)
+
+    def test_validate_after_edit_reports_check_and_seams(self):
+        self.write("map_20_20.adt", _synth.build_adt(height=50.0, chunk_pos=_chunk_pos(20, 20)))
+        report = asyncio.run(map_tools.adt_validate_after_edit.invoke(path="map_20_20.adt"))
+        self.assertIn("структура в порядке", report)
+        self.assertIn("швы:", report)
+
+    def test_validate_after_edit_flags_corrupt_file(self):
+        data = bytearray(_synth.build_adt(height=50.0, chunk_pos=_chunk_pos(20, 21)))
+        data[len(data) - 4:] = b"\xff\xff\xff\xff"
+        self.write("map_20_21.adt", bytes(data))
+        report = asyncio.run(map_tools.adt_validate_after_edit.invoke(path="map_20_21.adt"))
+        self.assertIn("замечаний", report)
+
+
+class ArchiveListTest(WorkspaceTestCase):
+    def _zip(self, entries):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for name in entries:
+                z.writestr(name, "x")
+        return buf.getvalue()
+
+    def test_small_archive_full_list(self):
+        self.write("small.zip", self._zip([f"f{i}.txt" for i in range(5)]))
+        result = asyncio.run(workspace_tools.list_archive_contents.invoke(path="small.zip"))
+        self.assertEqual(len(result), 5)
+        self.assertFalse(any("truncated" in e for e in result))
+
+    def test_huge_archive_is_capped(self):
+        self.write("big.zip", self._zip([f"f{i:05d}.txt" for i in range(2050)]))
+        result = asyncio.run(workspace_tools.list_archive_contents.invoke(path="big.zip"))
+        self.assertEqual(len(result), 2001)
+        self.assertTrue(result[-1]["truncated"])
+        self.assertEqual(result[-1]["total_entries"], 2050)
+        self.assertIn("extract_archive", result[-1]["note"])
+
+
+if __name__ == "__main__":
+    unittest.main()

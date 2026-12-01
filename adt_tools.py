@@ -48,7 +48,7 @@ def _load_adt(path: Path) -> bytes:
         )
     if "MCIN" not in names or "MCNK" not in names:
         raise agents.ToolError(
-            f"'{path.name}' — современный split-ADT (root/_tex/_obj); инструменты рельефа "
+            f"'{path.name}' — современный split-ADT (root/_tex/_obj); инструменты редактирования карт "
             "работают только с WotLK 3.3.5 unsplit-ADT (какие сохраняет Noggit Red)."
         )
     for name, offset, size in _chunks(data):
