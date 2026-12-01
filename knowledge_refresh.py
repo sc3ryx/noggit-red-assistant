@@ -12,6 +12,7 @@ import datetime
 import re
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import web_tools
 
@@ -30,6 +31,17 @@ FETCH_PER_QUERY = 2
 MAX_CHARS = 1500
 MSK = datetime.timezone(datetime.timedelta(hours=3))
 DAY_SECONDS = 86400.0
+ALLOWED_DOMAINS = (
+    "github.com",
+    "github.io",
+    "gitlab.com",
+    "bitbucket.org",
+    "wowdev.wiki",
+    "wowpedia.fandom.com",
+    "wowgaming.altervista.org",
+)
+AUTO_MAX_BYTES = 512 * 1024
+ERROR_LOG_MAX_BYTES = 100_000
 
 
 def last_refresh_time() -> float:
@@ -47,6 +59,35 @@ def _known_urls() -> set[str]:
     return set(re.findall(r"https?://\S+", text))
 
 
+def _allowed_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return bool(host) and any(
+        host == d or host.endswith("." + d) for d in ALLOWED_DOMAINS
+    )
+
+
+def _rotate_auto_file() -> None:
+    try:
+        if AUTO_FILE.exists() and AUTO_FILE.stat().st_size > AUTO_MAX_BYTES:
+            text = AUTO_FILE.read_text(encoding="utf-8", errors="replace")
+            cut = text.rfind("\n## ", 0, len(text) // 2)
+            if cut > 0:
+                AUTO_FILE.write_text(text[cut:], encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _log_error(message: str) -> None:
+    try:
+        path = KB_DIR / "_refresh_errors.log"
+        if path.exists() and path.stat().st_size > ERROR_LOG_MAX_BYTES:
+            path.write_text("", encoding="utf-8")
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(f"{datetime.datetime.now(MSK).isoformat()} {message}\n")
+    except OSError:
+        pass
+
+
 async def refresh_once() -> str:
     """Run one refresh pass: search, fetch new pages, append to _auto_updates.md."""
     KB_DIR.mkdir(exist_ok=True)
@@ -60,7 +101,7 @@ async def refresh_once() -> str:
             continue
         for item in (result.get("results") or [])[:FETCH_PER_QUERY]:
             url = (item.get("url") or "").strip()
-            if not url or url in known:
+            if not url or url in known or not _allowed_url(url):
                 continue
             title = item.get("title") or url
             try:
@@ -79,6 +120,7 @@ async def refresh_once() -> str:
         return "No new sources found."
     stamp = datetime.datetime.now(MSK).strftime("%Y-%m-%d %H:%M")
     block = f"\n## Автообновление {stamp} MSK\n\n" + "\n".join(parts)
+    _rotate_auto_file()
     with AUTO_FILE.open("a", encoding="utf-8") as fh:
         fh.write(block)
     return f"Added {len(added)} new source(s) to the knowledge base."
@@ -100,5 +142,5 @@ async def kb_scheduler() -> None:
         await asyncio.sleep(seconds_until_next_msk_midnight())
         try:
             await refresh_once()
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_error(f"refresh failed: {exc!r}")

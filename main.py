@@ -942,7 +942,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - A tile named <map>_X_Y.adt is "плитка X×Y карты <map> — столбец X, ряд Y сетки 64×64". Always explain which place it is (e.g. "плитка 17×24 Нордскола — это участок восточнее центра континента").
 - If a manual action by the user is REALLY needed, attach map_preview of that tile and explain in plain words what and where it is, before asking.
 - Screenshot workflow: if the user sends a screenshot with a map hint ("скриншот с Нордскола") -> describe_screenshot, convert the Russian map name to the file name (Нордскол=northrend, Калимдор=kalimdor, Восточные королевства=azeroth, Пандария=pandaria, Дренор=draenor, Расколотые острова=brokenisles, Зулдазар=zandalar, Кул-Тирас=kultiras), then locate_map_files for THAT map only, then map_preview to confirm the place, then edit. NEVER scan every folder or every tile.
-- Vision limits: describe_screenshot will NOT give exact world coordinates. Localize the place at most TWICE (landmarks, map_preview). If the tile is still unknown, STOP and ask the user one short question: which tile (e.g. "17×24") or approximate world coordinates. NEVER invent coordinates like -5000,-5000.
+- Vision limits: describe_screenshot will NOT give exact world coordinates. Localize the place at most TWICE (landmarks, map_preview). If the tile is still unknown, STOP and ask the user one short question: which tile (e.g. "17×24") or approximate world coordinates. NEVER invent coordinates like -5000,-5000. NEVER call describe_screenshot twice for the same image (reworded questions included - the loop guard blocks it): use map_preview or ask the user instead.
 - Deliverables: edits are saved in place (file keeps its original name; previous version auto-backed up); every round's changed files are packed into edited_<time>.rar and attached to the reply; export_edited_files copies that archive into the delivery folder. NEVER write into the Noggit Red folder, the maps source folder or any game client yourself.
 - Honesty about testing: you cannot launch the game. Say: "сам я в клиенте не проверю — проверю программно" and run adt_check / adt_check_seams / wdl_check_against_adt / map_preview instead.
 
@@ -1132,6 +1132,7 @@ _INFO_TOOLS = {
     "adt_detect_format", "search_chat_history", "list_archive_contents",
     "list_backups", "get_hotkey", "backend_info",
 }
+_LOOP_KEY_ARG = {"describe_screenshot": "image"}
 
 
 def reset_tool_loop_guard() -> None:
@@ -1162,7 +1163,18 @@ def _guard_tool(tool: Any) -> None:
 
     def _key_of(hkwargs: dict[str, Any]) -> str:
         call_args = hkwargs.get("args")
-        if call_args is not None and hasattr(call_args, "model_dump"):
+        key_arg = _LOOP_KEY_ARG.get(tool_name)
+        if key_arg is not None and call_args is not None:
+            if hasattr(call_args, "model_dump"):
+                try:
+                    payload = {key_arg: str(call_args.model_dump(mode="json").get(key_arg))[:200]}
+                except Exception:
+                    payload = {"raw": str(call_args)[:400]}
+            elif isinstance(call_args, dict):
+                payload = {key_arg: str(call_args.get(key_arg))[:200]}
+            else:
+                payload = {"raw": str(call_args)[:400]}
+        elif call_args is not None and hasattr(call_args, "model_dump"):
             try:
                 payload = call_args.model_dump(mode="json")
             except Exception:

@@ -150,4 +150,14 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
             f"Модель зрения '{model}' вернула пустой ответ — "
             "попробуй переформулировать вопрос."
         )
-    return {"image": target.name, "model": model, "description": description}
+    return {
+        "image": target.name,
+        "model": model,
+        "description": description,
+        "note": (
+            "Скриншот НЕ даёт точных мировых координат - определяй по нему только локацию/ориентиры. "
+            "Повторный вызов describe_screenshot по этой же картинке заблокирован. "
+            "Нужны точные координаты - запроси у пользователя (/loc в игре), затем проверь тайл "
+            "через search_workspace_files."
+        ),
+    }

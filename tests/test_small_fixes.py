@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+import zipfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -147,3 +148,90 @@ class DetectFormatSmartErrorTest(WorkspaceTestCase):
             )
         message = str(ctx.exception)
         self.assertIn("locate_map_files", message)
+
+
+class ReadTextLimitTest(WorkspaceTestCase):
+    def test_file_over_10mb_rejected_with_truthful_message(self):
+        self.write("big.txt", b"x" * (10 * 1024 * 1024 + 1))
+        import asyncio as _a
+        with self.assertRaises(workspace_tools.agents.ToolError) as ctx:
+            _a.run(workspace_tools.read_workspace_file("big.txt"))
+        self.assertIn("10 \u041c\u0411", str(ctx.exception))
+
+
+class AutoUnpackHardeningTest(WorkspaceTestCase):
+    def _zip_with_traversal(self):
+        import io as _io
+        buf = _io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("ok/inner.txt", b"fine")
+            zf.writestr("../evil.txt", b"bad")
+        return buf.getvalue()
+
+    def test_traversal_member_skipped_and_good_member_extracted(self):
+        self.write("trap.zip", self._zip_with_traversal())
+        folder, count = workspace_tools.auto_unpack(self.ws / "trap.zip")
+        self.assertEqual(folder, "unpacked/trap")
+        self.assertTrue((self.ws / "unpacked/trap/ok/inner.txt").is_file())
+        self.assertFalse((self._tmp / "evil.txt").exists())
+
+    def test_7z_unpacked_per_member(self):
+        with py7zr.SevenZipFile(self.ws / "pack.7z", "w") as zf:
+            zf.writestr(b"alpha", "a.txt")
+            zf.writestr(b"beta", "sub/b.txt")
+        folder, count = workspace_tools.auto_unpack(self.ws / "pack.7z")
+        self.assertEqual(folder, "unpacked/pack")
+        self.assertEqual((self.ws / "unpacked/pack/a.txt").read_bytes(), b"alpha")
+        self.assertEqual((self.ws / "unpacked/pack/sub/b.txt").read_bytes(), b"beta")
+        self.assertEqual(count, 2)
+
+
+class KnowledgeRefreshGuardTest(unittest.TestCase):
+    def setUp(self):
+        import knowledge_refresh
+        self.kr = knowledge_refresh
+        self._tmp = Path(__import__("tempfile").mkdtemp(prefix="noggit_kr_tests_"))
+        self.kb = self._tmp / "knowledge"
+        self.kb.mkdir()
+        for name in ("KB_DIR", "AUTO_FILE"):
+            pass
+        p1 = mock.patch.object(self.kr, "KB_DIR", self.kb)
+        p2 = mock.patch.object(self.kr, "AUTO_FILE", self.kb / "_auto_updates.md")
+        p1.start(); p2.start()
+        self.addCleanup(p1.stop); self.addCleanup(p2.stop)
+        self.addCleanup(lambda: shutil.rmtree(self._tmp, ignore_errors=True))
+
+    def test_disallowed_domain_skipped(self):
+        import asyncio as _a
+        with mock.patch.object(
+            self.kr.web_tools, "_ddg_search",
+            return_value=[{"url": "http://evil-forum.example.com/noggit", "title": "t"}],
+        ):
+            result = _a.run(self.kr.refresh_once())
+        self.assertEqual(result, "No new sources found.")
+        self.assertFalse((self.kb / "_auto_updates.md").exists())
+
+    def test_allowed_domain_appended(self):
+        import asyncio as _a
+        with (
+            mock.patch.object(
+                self.kr.web_tools, "_ddg_search",
+                return_value=[{"url": "https://github.com/foo/bar/issues/1", "title": "gh"}],
+            ),
+            mock.patch.object(
+                self.kr.web_tools, "_fetch",
+                return_value="useful notes " * 3,
+            ),
+        ):
+            result = _a.run(self.kr.refresh_once())
+        self.assertIn("1 new source", result)
+        text = (self.kb / "_auto_updates.md").read_text(encoding="utf-8")
+        self.assertIn("https://github.com/foo/bar/issues/1", text)
+
+    def test_rotation_trims_old_half(self):
+        block = "## " + "y" * 200 + "\n\ncontent\n"
+        self.kr.AUTO_FILE.write_text(block * 3000, encoding="utf-8")
+        self.kr._rotate_auto_file()
+        size = self.kr.AUTO_FILE.stat().st_size
+        self.assertLess(size, self.kr.AUTO_MAX_BYTES)
+        self.assertGreater(size, 0)

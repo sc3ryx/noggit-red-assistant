@@ -40,3 +40,4 @@ upconverter_dir.txt
 knowledge/_index.db
 knowledge/_index.tmp
 knowledge/_auto_updates.md
+knowledge/_refresh_errors.log

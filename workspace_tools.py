@@ -33,7 +33,7 @@ def backup_file(workspace_path: Path) -> Path | None:
     shutil.copy2(workspace_path, backup_path)
     return backup_path
 
-MAX_FILE_BYTES = 1 * 1024 * 1024 * 1024
+MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024
 MAX_EXTRACT_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 MAX_EXTRACT_FILES = 20_000
 
@@ -245,7 +245,7 @@ async def read_workspace_file(path: str) -> str:
         available = ", ".join(f["name"] for f in list_files(include_unpacked=True)) or "(empty)"
         raise agents.ToolError(f"Файл '{path}' не найден. Файлы рабочей папки: {available}")
     path = target.relative_to(WORKSPACE_DIR).as_posix()
-    if target.stat().st_size > MAX_FILE_BYTES:
+    if target.stat().st_size > MAX_TEXT_FILE_BYTES:
         raise agents.ToolError(f"Файл '{path}' слишком большой для чтения как текст (максимум 10 МБ).")
     text = target.read_text(encoding="utf-8", errors="replace")
     cap = 4000 if _is_groq() else 60000
@@ -318,7 +318,10 @@ class _SevenZipInfo:
     def __init__(self, filename: str, size: int, is_dir: bool) -> None:
         self.filename = filename
         self.file_size = size
-        self.is_dir = is_dir
+        self._dir = is_dir
+
+    def is_dir(self) -> bool:
+        return self._dir
 
 
 class _SevenZipArchive:
@@ -347,6 +350,10 @@ class _SevenZipArchive:
 
     def extract_to(self, dest: Path) -> None:
         self._archive.extractall(dest)
+
+    def extract_member(self, info: _SevenZipInfo, dest: Path) -> None:
+        self._archive.reset()
+        self._archive.extract(targets=[info.filename], path=str(dest))
 
 
 _RAR_TOOL: list[tuple[str, str]] = []
@@ -435,6 +442,11 @@ class _RarToolArchive:
     def extract_to(self, dest: Path) -> None:
         self._run(["x", "-y", "-o" + str(dest), str(self.path)])
 
+    def extract_member(self, info: _RarEntry, dest: Path) -> None:
+        target = dest / info.filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(self.open(info).read())
+
 
 def _open_archive(target: Path):
     suffix = target.suffix.lower()
@@ -479,22 +491,39 @@ def auto_unpack(target: Path, folder: str = "") -> tuple[str, int]:
             total += info.file_size
             if total > MAX_EXTRACT_TOTAL_BYTES:
                 raise agents.ToolError("Архив распаковывается больше чем в 2 ГБ — распакуй выборочно.")
-        if hasattr(archive, "extract_to"):
-            archive.extract_to(dest)
-            extracted = sum(1 for p in dest.rglob("*") if p.is_file())
-        else:
-            extracted = 0
-            for info in members:
-                member_target = (dest / info.filename).resolve()
-                if dest.resolve() not in member_target.parents and member_target != dest.resolve():
-                    continue
-                if info.is_dir() or info.filename.endswith("/"):
-                    member_target.mkdir(parents=True, exist_ok=True)
-                    continue
-                member_target.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(info) as src, open(member_target, "wb") as out:
-                    shutil.copyfileobj(src, out)
-                extracted += 1
+        extracted = 0
+        written_total = 0
+        for info in members:
+            member_target = (dest / info.filename).resolve()
+            if dest.resolve() not in member_target.parents and member_target != dest.resolve():
+                continue
+            if info.is_dir() or info.filename.endswith("/"):
+                member_target.mkdir(parents=True, exist_ok=True)
+                continue
+            member_target.parent.mkdir(parents=True, exist_ok=True)
+            if hasattr(archive, "extract_member"):
+                archive.extract_member(info, dest)
+                written_total += member_target.stat().st_size
+            else:
+                try:
+                    with archive.open(info) as src, open(member_target, "wb") as out:
+                        while chunk := src.read(1024 * 1024):
+                            written_total += len(chunk)
+                            if written_total > MAX_EXTRACT_TOTAL_BYTES:
+                                raise agents.ToolError(
+                                    "Распаковка остановлена: извлечено больше 2 ГБ реальных данных — "
+                                    "архив повреждён или это zip-бомба. Распакуй выборочно."
+                                )
+                            out.write(chunk)
+                except agents.ToolError:
+                    member_target.unlink(missing_ok=True)
+                    raise
+            if written_total > MAX_EXTRACT_TOTAL_BYTES:
+                raise agents.ToolError(
+                    "Распаковка остановлена: извлечено больше 2 ГБ реальных данных — "
+                    "архив повреждён или это zip-бомба. Распакуй выборочно."
+                )
+            extracted += 1
     return dest.relative_to(WORKSPACE_DIR).as_posix(), extracted
 
 
