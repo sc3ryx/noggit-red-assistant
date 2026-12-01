@@ -20,7 +20,7 @@ class DescribeScreenshotTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_generate_uses_keep_alive_zero(self):
+    def test_generate_keeps_vision_model_loaded(self):
         captured = {}
 
         def fake_urlopen(request, timeout=None):
@@ -31,9 +31,51 @@ class DescribeScreenshotTest(unittest.TestCase):
             result = asyncio.run(
                 vision_tools.describe_screenshot(image="shot.png", question="что тут?")
             )
-        self.assertEqual(captured["payload"]["keep_alive"], 0)
+        self.assertEqual(captured["payload"]["keep_alive"], "30m")
         self.assertEqual(captured["payload"]["model"], "qwen2.5vl:7b")
         self.assertEqual(result["description"], "Снежная гора")
+
+    def test_content_omitted_arg_falls_back_to_newest_image(self):
+        (self.ws / "paste_abc123.png").write_bytes(b"\x89PNG fake")
+        (self.ws / "paste_abc123.png").touch()
+
+        def fake_urlopen(request, timeout=None):
+            captured["payload"] = json.loads(request.data.decode("utf-8"))
+            return io.BytesIO(json.dumps({"response": "Нордскол"}).encode("utf-8"))
+
+        captured = {}
+        with mock.patch.object(vision_tools.urllib.request, "urlopen", fake_urlopen):
+            result = asyncio.run(
+                vision_tools.describe_screenshot(
+                    image="paste_7ec4[CONTENT OMITTED FOR SIZE: 58 MORE CHARACTERS]t?",
+                    question="What is the location [CONTENT OMITTED FOR SIZE: 3 MORE CHARACTERS]?",
+                )
+            )
+        self.assertEqual(captured["payload"]["prompt"], "What is the location ?")
+        self.assertEqual(result["image"], "paste_abc123.png")
+        self.assertIn("повреждено сжатием", result["note"])
+
+    def test_missing_file_falls_back_to_newest_image(self):
+        (self.ws / "paste_latest.png").write_bytes(b"\x89PNG fake")
+
+        def fake_urlopen(request, timeout=None):
+            return io.BytesIO(json.dumps({"response": "ок"}).encode("utf-8"))
+
+        with mock.patch.object(vision_tools.urllib.request, "urlopen", fake_urlopen):
+            result = asyncio.run(
+                vision_tools.describe_screenshot(
+                    image="paste_missing_630998754380093.png", question="что тут?"
+                )
+            )
+        self.assertEqual(result["image"], "paste_latest.png")
+
+    def test_no_images_anywhere_raises_hint(self):
+        (self.ws / "shot.png").unlink()
+        with self.assertRaises(Exception) as ctx:
+            asyncio.run(
+                vision_tools.describe_screenshot(image="shot.png", question="что тут?")
+            )
+        self.assertIn("прикрепить скриншот", str(ctx.exception))
 
     def test_serializes_concurrent_vision_calls(self):
         order = []

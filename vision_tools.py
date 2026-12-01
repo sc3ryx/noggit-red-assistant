@@ -8,6 +8,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -15,6 +16,7 @@ from pathlib import Path
 
 from mistralai import agents
 
+import workspace_tools
 from workspace_tools import resolve_file_fuzzy
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
@@ -30,6 +32,31 @@ def _vdiag(kind: str, msg: str) -> None:
         pass
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 _VISION_LOCK = asyncio.Lock()
+
+# The harness compresses old tool-call arguments in history into
+# "[CONTENT OMITTED FOR SIZE: N MORE CHARACTERS]" placeholders; a weak local
+# model may copy one back as a real argument. Never treat it as a file name.
+_CONTENT_OMITTED_RE = re.compile(r"\[CONTENT OMITTED[^\]]*\]", re.IGNORECASE)
+
+
+def _newest_workspace_image() -> Path | None:
+    """Newest attached image in the workspace (attachments land in its root)."""
+    try:
+        candidates = [
+            p
+            for p in workspace_tools.WORKSPACE_DIR.rglob("*")
+            if p.is_file()
+            and p.suffix.lower() in IMAGE_SUFFIXES
+            and "unpacked" not in p.parts
+        ]
+    except Exception:
+        return None
+    if not candidates:
+        return None
+    try:
+        return max(candidates, key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return None
 
 
 def _pull_vision_model(host: str, model: str) -> bool:
@@ -77,9 +104,30 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
     Pass `image` - the file name in the workspace, and `question` - what to find or explain on it.
     Returns {'description': ...}. Requires a local Ollama vision model
     (see the error hint if it is not installed)."""
-    target = resolve_file_fuzzy(image)
-    if not target.is_file():
-        raise agents.ToolError(f"Файл '{image}' не найден в рабочей папке. Вызови list_workspace_files и возьми точный путь.")
+    image_arg = _CONTENT_OMITTED_RE.sub("", image).strip()
+    question_arg = re.sub(r"\s+", " ", _CONTENT_OMITTED_RE.sub("", question)).strip().strip("'\"")
+    fallback_note = ""
+    target: Path | None = None
+    if image_arg:
+        try:
+            candidate = resolve_file_fuzzy(image_arg)
+            target = candidate if candidate.is_file() else None
+        except Exception:
+            target = None
+    if target is None:
+        newest = _newest_workspace_image()
+        if newest is None:
+            raise agents.ToolError(
+                f"Файл '{image_arg or image}' не найден в рабочей папке, и прикреплённых "
+                "изображений там нет. Попроси пользователя прикрепить скриншот ещё раз."
+            )
+        target = newest
+        fallback_note = (
+            f"имя файла '{image_arg or image}' из истории было повреждено сжатием "
+            f"контекста, использован последний прикреплённый скриншот '{newest.name}'"
+        )
+    if not question_arg:
+        question_arg = "What is visible on the screenshot? What is the location and what needs to be improved?"
     if target.suffix.lower() not in IMAGE_SUFFIXES:
         raise agents.ToolError(
             f"'{target.name}' — не изображение (поддерживаются: png, jpg, webp, bmp, gif)."
@@ -92,10 +140,12 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
     model = os.environ.get("NOGGIT_VISION_MODEL", "qwen2.5vl:7b")
     payload = json.dumps({
         "model": model,
-        "prompt": question,
+        "prompt": question_arg,
         "images": [b64],
         "stream": False,
-        "keep_alive": 0,
+        # Keep the vision model loaded between calls: reloading a 7B model per
+        # call cost 40-60 s on top of every describe_screenshot.
+        "keep_alive": "30m",
     }).encode("utf-8")
 
     def _generate() -> dict:
@@ -150,14 +200,17 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
             f"Модель зрения '{model}' вернула пустой ответ — "
             "попробуй переформулировать вопрос."
         )
+    note = (
+        "Скриншот НЕ даёт точных мировых координат - определяй по нему только локацию/ориентиры. "
+        "Повторный вызов describe_screenshot по этой же картинке заблокирован. "
+        "Нужны точные координаты - запроси у пользователя (/loc в игре), затем проверь тайл "
+        "через search_workspace_files."
+    )
+    if fallback_note:
+        note = f"{note} ({fallback_note})"
     return {
         "image": target.name,
         "model": model,
         "description": description,
-        "note": (
-            "Скриншот НЕ даёт точных мировых координат - определяй по нему только локацию/ориентиры. "
-            "Повторный вызов describe_screenshot по этой же картинке заблокирован. "
-            "Нужны точные координаты - запроси у пользователя (/loc в игре), затем проверь тайл "
-            "через search_workspace_files."
-        ),
+        "note": note,
     }
