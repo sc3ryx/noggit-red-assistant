@@ -12,6 +12,14 @@ def run(coro):
     return asyncio.run(coro)
 
 
+class ResolveFileFuzzyTests(WorkspaceTestCase):
+    def test_tile_path_with_space_resolves_to_underscore_name(self):
+        self.write("unpacked/northrend/Northrend_17_34.adt", build_adt())
+        resolved = workspace_tools.resolve_file_fuzzy("unpacked/northrend/17 34.adt")
+        self.assertTrue(resolved.is_file())
+        self.assertEqual(resolved.name, "Northrend_17_34.adt")
+
+
 class AutoUnpackMergeTests(WorkspaceTestCase):
     def make_zip(self, name: str, files: dict[str, bytes]) -> None:
         with zipfile.ZipFile(self.ws / name, "w") as zf:

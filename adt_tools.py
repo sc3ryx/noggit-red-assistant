@@ -108,8 +108,15 @@ def _find_subchunk(data: bytes, mcnk_off: int, wanted: str):
 def _resolve(path: str) -> Path:
     target = resolve_file_fuzzy(path)
     if not target.is_file():
+        sample = sorted(
+            p.relative_to(WORKSPACE_DIR).as_posix()
+            for p in WORKSPACE_DIR.rglob("*.adt")
+            if p.is_file()
+        )[:8]
+        hint = f" Примеры существующих .adt: {', '.join(sample)}." if sample else ""
         raise agents.ToolError(
-            f"Файл '{path}' не найден в рабочей папке. Вызови list_workspace_files и возьми точный путь (распакованные архивы лежат в unpacked/)."
+            f"Файл '{path}' не найден в рабочей папке. Возьми точный путь из list_workspace_files или adt_detect_format "
+            f"(распакованные архивы лежат в unpacked/; тайлы называются <карта>_<x>_<y>.adt, например *_17_34.adt).{hint}"
         )
     return target
 
@@ -721,6 +728,7 @@ async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
     if len(files_all) > _FORMAT_FILES_DETAIL_CAP:
         result["files_truncated_note"] = (
             f"Listed only the first {_FORMAT_FILES_DETAIL_CAP} of {len(files_all)} files; "
-            "counts above cover ALL files."
+            "counts above cover ALL files. DO NOT invent paths for tiles not shown here - "
+            "re-run with a narrower pattern naming the exact tile, e.g. '*_17_34.adt'."
         )
     return result

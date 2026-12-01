@@ -1680,6 +1680,7 @@ async function doSend(opts) {
           if (!line) continue;
           let data;
           try { data = JSON.parse(line); } catch (err) { continue; }
+          if (data.reset_text) { reply = ''; }
           if (data.stage) {
             const stageLabel = data.detail ? data.stage + ' — ' + data.detail : data.stage;
             stageLog.push({ t: ((performance.now() - t0) / 1000).toFixed(1) + ' \u0441', s: stageLabel });
@@ -2916,6 +2917,8 @@ async def chat(request: Request) -> StreamingResponse:
                         turn_counter[0] += 1
                         if turn_counter[0] > MAX_AGENT_TURNS or time.monotonic() - started_at > MAX_AGENT_SECONDS:
                             raise asyncio.CancelledError
+                        partial_text[0] = ""
+                        queue.put_nowait({"reset_text": True})
                         queue.put_nowait({
                             "stage": f"Шаг {turn_counter[0]}: анализирую запрос и составляю план",
                             "detail": "",

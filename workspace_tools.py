@@ -3,6 +3,7 @@
 import fnmatch
 import io
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -85,11 +86,20 @@ def resolve_file_fuzzy(path: str):
         cand = resolve_in_workspace("unpacked/" + "/".join(parts))
     if cand.is_file():
         return cand
-    matches = sorted(
-        (p for p in WORKSPACE_DIR.rglob(base) if p.is_file()),
-        key=lambda p: (len(p.parts), str(p)),
-    )
-    return matches[0] if matches else target
+    for base_variant in (base, base.replace(" ", "_"), base.replace("_", " ")):
+        matches = sorted(
+            (p for p in WORKSPACE_DIR.rglob(base_variant) if p.is_file()),
+            key=lambda p: (len(p.parts), str(p)),
+        )
+        if matches:
+            return matches[0]
+    tile = re.fullmatch(r"(-?\d+)[ _](-?\d+)\.(\w+)", base)
+    if tile:
+        x, y, ext = tile.groups()
+        for p in sorted(WORKSPACE_DIR.rglob(f"*_{x}_{y}.{ext}")):
+            if p.is_file():
+                return p
+    return target
 
 
 def _is_groq() -> bool:
