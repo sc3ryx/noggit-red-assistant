@@ -303,3 +303,48 @@ class SplitRootTests(WorkspaceTestCase):
             run(adt_tools.adt_fix_water_flags("map/northrend_16_12.adt"))
         self.assertIn("MH2O", str(ctx.exception))
         self.assertFalse((self.ws / "map/northrend_16_12_edited.adt").exists())
+
+
+class Mh2oReportTests(WorkspaceTestCase):
+    def _chunk_pos(self, tx, ty):
+        base_x, base_y = (32 - ty) * TILE_SIZE, (32 - tx) * TILE_SIZE
+        return lambda ix, iy: (base_x - ix * CHUNK_SIZE, base_y - iy * CHUNK_SIZE, 100.0)
+
+    def test_water_report_parses_mh2o(self):
+        from _synth import build_mh2o
+
+        adt = build_split_root(chunk_pos=self._chunk_pos(16, 12)) + build_mh2o({
+            (3, 3): [{"liquid_type": 13, "min": 88.0, "max": 88.5}],
+            (4, 4): [
+                {"liquid_type": 2, "min": 70.0, "max": 71.0, "x": 1, "y": 2, "w": 4, "h": 3,
+                 "exists": 0x00FF},
+                {"liquid_type": 13, "min": 80.0, "max": 80.0},
+            ],
+        })
+        self.write("map/northrend_16_12.adt", adt)
+        report = run(adt_tools.adt_water_report("map/northrend_16_12.adt"))
+        self.assertTrue(report["mh2o_present"])
+        mh2o = report["mh2o"]
+        self.assertEqual(mh2o["layers_total"], 3)
+        self.assertEqual(mh2o["water_cells_total"], 64 + 8 + 64)
+        by_chunk = {tuple(e["chunk"]): e for e in mh2o["layers"]}
+        self.assertEqual(by_chunk[(3, 3)]["liquid_type"], 13)
+        self.assertEqual(by_chunk[(3, 3)]["level_min"], 88.0)
+        layers_44 = [e for e in mh2o["layers"] if tuple(e["chunk"]) == (4, 4)]
+        self.assertEqual(len(layers_44), 2)
+        self.assertEqual(layers_44[0]["water_cells"], 8)
+        self.assertIn("NOT editable", report["water_note"])
+
+    def test_fix_water_flags_mh2o_terminal_error(self):
+        from _synth import build_mh2o
+
+        adt = build_split_root(chunk_pos=self._chunk_pos(16, 12)) + build_mh2o({
+            (3, 3): [{"liquid_type": 13, "min": 88.0, "max": 88.5}],
+        })
+        self.write("map/northrend_16_12.adt", adt)
+        with self.assertRaises(adt_tools.agents.ToolError) as ctx:
+            run(adt_tools.adt_fix_water_flags("map/northrend_16_12.adt"))
+        message = str(ctx.exception)
+        self.assertIn("MH2O", message)
+        self.assertIn("Do NOT run more", message)
+        self.assertFalse((self.ws / "map/northrend_16_12_edited.adt").exists())

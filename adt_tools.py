@@ -304,8 +304,9 @@ async def adt_check(path: str) -> dict[str, object]:
 @agents.tool(model_access="direct")
 async def adt_water_report(path: str) -> dict[str, object]:
     """Report water data of an ADT (3.3.5 unsplit or split root) per chunk: MCNK water flag,
-    legacy MCLQ levels, MH2O usage, and flag/data mismatches that hide water in the client or
-    crash it. Read-only diagnosis - run it before any water fix (this tool does not write)."""
+    legacy MCLQ levels, MH2O instances (layers, liquid type, level min/max, water cells), and
+    flag/data mismatches that hide water in the client or crash it.
+    Read-only diagnosis - run it before any water fix (this tool does not write)."""
     target = _resolve(path)
     data = _load_adt(target)
     has_mh2o = "MH2O" in [n for n, _, _ in _chunks(data)]
@@ -341,8 +342,9 @@ async def adt_water_report(path: str) -> dict[str, object]:
             )
         chunks.append(entry)
 
+    mh2o = _mh2o_summary(data) if has_mh2o else None
     problems = [str(c["problem"]) for c in chunks if "problem" in c]
-    return {
+    result = {
         "file": target.relative_to(WORKSPACE_DIR).as_posix(),
         "mh2o_present": has_mh2o,
         "water_chunks": len(chunks),
@@ -352,6 +354,61 @@ async def adt_water_report(path: str) -> dict[str, object]:
         "chunks": chunks[:64],
         "problems": problems if problems else ["no water flag conflicts detected"],
     }
+    if mh2o is not None:
+        result["mh2o"] = mh2o
+        result["water_note"] = (
+            "MH2O water found (see mh2o). MH2O levels/shape are NOT editable by any tool - "
+            "change water in Noggit Red (Water tool). Do not probe other tiles."
+        )
+    return result
+
+
+def _mh2o_summary(data: bytes) -> dict[str, object] | None:
+    """Read-only parse of MH2O (wowdev ADT/v18): 256 directory entries of 12 bytes
+    (ofs_instance, instance_count, ofs_attributes, offsets relative to MH2O data start),
+    then 24-byte instances (u16 liquid_type, u16 liquid_object_or_lvf, f32 min/max level,
+    u8 x/y/width/height, u32 ofs_exists_bitmap, u32 ofs_vertex_data)."""
+    for name, offset, size in _chunks(data):
+        if name != "MH2O":
+            continue
+        base = offset + 8
+        if size < 256 * 12 or base + 256 * 12 > len(data):
+            return {"error": f"MH2O too small ({size} bytes) - skipped"}
+        entries: list[dict[str, object]] = []
+        total_layers = 0
+        total_cells = 0
+        for i in range(256):
+            ofs_inst, count, _ofs_attr = struct.unpack_from("<III", data, base + i * 12)
+            if ofs_inst == 0 or count == 0 or count > 32:
+                continue
+            for layer in range(count):
+                inst_base = base + ofs_inst + layer * 24
+                if inst_base + 24 > len(data) or not 0 < ofs_inst < size:
+                    break
+                liquid_type, _lvf, hmin, hmax, xo, yo, w, h, ofs_exists, _ofs_vertex = struct.unpack_from(
+                    "<HHff4BII", data, inst_base
+                )
+                cells = 0
+                if ofs_exists and 0 < ofs_exists < size and base + ofs_exists + 8 <= len(data):
+                    bitmap = struct.unpack_from("<Q", data, base + ofs_exists)[0]
+                    cells = bin(bitmap).count("1")
+                entries.append({
+                    "chunk": [i % 16, i // 16],
+                    "liquid_type": liquid_type,
+                    "level_min": round(hmin, 2),
+                    "level_max": round(hmax, 2),
+                    "rect": [xo, yo, w, h],
+                    "water_cells": cells,
+                })
+                total_layers += 1
+                total_cells += cells
+        return {
+            "layers_total": total_layers,
+            "water_cells_total": total_cells,
+            "layers": entries[:64],
+            "truncated": len(entries) > 64,
+        }
+    return None
 
 
 _WATER_TYPE_MASK = 0x4 | 0x8 | 0x10 | 0x20
@@ -362,11 +419,13 @@ async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
     """Fix MCNK water flag / MCLQ data mismatches in an ADT (3.3.5 unsplit or split root) -
     the usual cause of water visible in Noggit but missing in the client (and vice versa).
     If a chunk has MCLQ data but no water flag, sets the River flag (0x4).
-    If a chunk claims water but has no MCLQ data, clears its water-type bits (River/Ocean/Magma/Slime).
+    If a chunk claims water but has no MCLQ data, clears its water-type bits (River/Ocean/Magma/Slime) -
+    EXCEPT in files with MH2O water, where MCLQ absence is normal and clearing could hide real water.
     Does not touch MH2O, ofsMCLQ or sizeLiquid. Saves to a NEW <name>_edited.adt (never overwrites the original).
     Run adt_water_report first; verify with adt_check afterwards."""
     target = _resolve(path)
     data = bytearray(_load_adt(target))
+    has_mh2o = any(name == "MH2O" for name, _, _ in _chunks(bytes(data)))
 
     flag_added = 0
     flag_cleared = 0
@@ -380,20 +439,20 @@ async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
             struct.pack_into("<I", data, mcnk_off + 8, flags | 0x4)
             flag_added += 1
             touched_chunks.append([index_x, index_y])
-        elif mclq_off is None and claimed:
+        elif mclq_off is None and claimed and not has_mh2o:
             struct.pack_into("<I", data, mcnk_off + 8, flags & ~_WATER_TYPE_MASK)
             flag_cleared += 1
             touched_chunks.append([index_x, index_y])
 
     if flag_added == 0 and flag_cleared == 0:
-        has_mh2o = any(name == "MH2O" for name, _, _ in _chunks(bytes(data)))
-        note = (
-            " Вода в этом файле лежит в MH2O (modern) - правка MH2O-уровней не реализована, "
-            "уровень/форму воды меняй в Noggit Red." if has_mh2o else ""
-        )
+        if has_mh2o:
+            raise agents.ToolError(
+                "MH2O water file: nothing to fix. MH2O levels/shape CANNOT be edited by any "
+                "tool - change water in Noggit Red (Water tool) on tile '" + target.name + "'. "
+                "Do NOT run more water diagnostics on other tiles - write the final answer now."
+            )
         raise agents.ToolError(
-            "nothing to fix: no flag/data mismatches found (run adt_water_report for details)."
-            + note
+            "nothing to fix: no flag/data mismatches found (run adt_water_report for details)"
         )
     result = _edited_path(target, out)
     result.write_bytes(bytes(data))

@@ -95,3 +95,33 @@ def mcvt_values(data: bytes, mcnk_off: int) -> list[float]:
 
 def mcnk_flags(data: bytes, mcnk_off: int) -> int:
     return struct.unpack_from("<I", data, mcnk_off + 8)[0]
+
+
+def build_mh2o(chunk_layers: dict[tuple[int, int], list[dict]]) -> bytes:
+    """Build an MH2O chunk (wowdev ADT/v18): 256 directory entries (u32 ofs_instance,
+    u32 layer_count, u32 ofs_attributes) + 24-byte instances + exists bitmaps.
+    Offsets are relative to the MH2O data start. Pass to e.g. build_split_root(...) + build_mh2o(...)."""
+    dir_size = 256 * 12
+    directory = bytearray(dir_size)
+    instances = bytearray()
+    for (ix, iy), layers in chunk_layers.items():
+        idx = ix + iy * 16
+        struct.pack_into("<III", directory, idx * 12, dir_size + len(instances), len(layers), 0)
+        for spec in layers:
+            instances += struct.pack(
+                "<HHffBBBBII",
+                spec.get("liquid_type", 13), spec.get("lvf", 0),
+                spec.get("min", 90.0), spec.get("max", 90.0),
+                spec.get("x", 0), spec.get("y", 0), spec.get("w", 8), spec.get("h", 8),
+                0, 0,
+            )
+    bitmap_area = dir_size + len(instances)
+    bitmaps = bytearray()
+    for (ix, iy), layers in chunk_layers.items():
+        idx = ix + iy * 16
+        ofs_inst, count, _ = struct.unpack_from("<III", directory, idx * 12)
+        for n, spec in enumerate(layers):
+            ofs_exists = bitmap_area + len(bitmaps)
+            bitmaps += struct.pack("<Q", spec.get("exists", 0xFFFFFFFFFFFFFFFF))
+            struct.pack_into("<I", instances, (ofs_inst - dir_size) + n * 24 + 16, ofs_exists)
+    return chunk("MH2O", bytes(directory) + bytes(instances) + bytes(bitmaps))
