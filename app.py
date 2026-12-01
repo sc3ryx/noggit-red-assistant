@@ -711,6 +711,7 @@ PAGE = r"""<!DOCTYPE html>
     animation: fadeUp .25s ease both;
   }
   #confirm-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  #modal-copy[hidden] { display: none; }
   #modal[hidden],
   #export[hidden],
   #bkmodal[hidden],
@@ -1140,6 +1141,7 @@ PAGE = r"""<!DOCTYPE html>
   <div id="modal-card">
     <div id="modal-head">
       <span id="modal-title"></span>
+      <a id="modal-copy" class="att" hidden>Копировать</a>
       <a id="modal-dl" class="att" download>Скачать</a>
       <button id="modal-close">✕</button>
     </div>
@@ -1460,6 +1462,19 @@ const modal = document.getElementById('modal');
 const modalTitle = document.getElementById('modal-title');
 const modalBody = document.getElementById('modal-body');
 const modalDl = document.getElementById('modal-dl');
+const modalCopy = document.getElementById('modal-copy');
+modalCopy.onclick = async () => {
+  try {
+    const src = modalDl.href;
+    const blob = await (await fetch(src)).blob();
+    await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+    modalCopy.textContent = 'Скопировано';
+    setTimeout(() => { modalCopy.textContent = 'Копировать'; }, 1500);
+  } catch (e) {
+    modalCopy.textContent = 'Не удалось скопировать';
+    setTimeout(() => { modalCopy.textContent = 'Копировать'; }, 1500);
+  }
+};
 document.getElementById('modal-close').onclick = () => { modal.hidden = true; };
 modal.onclick = e => { if (e.target === modal) modal.hidden = true; };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') modal.hidden = true; });
@@ -1477,12 +1492,14 @@ async function openPreview(name) {
   modalDl.download = name;
   modalBody.innerHTML = '<span class="empty">Загрузка...</span>';
   modal.classList.remove('imgmode');
+  modalCopy.hidden = true;
   modal.hidden = false;
   try {
     const r = await fetch('/api/preview/' + encodeURIComponent(name));
     const data = await r.json();
     if (data.kind === 'image') {
       modal.classList.add('imgmode');
+      modalCopy.hidden = false;
       const img = document.createElement('img');
       img.src = '/api/download/' + encodeURIComponent(name);
       modalBody.innerHTML = '';
