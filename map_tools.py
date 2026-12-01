@@ -41,7 +41,7 @@ CHUNK_SIZE = TILE_SIZE / 16.0
 UNIT = CHUNK_SIZE / 8.0
 POS_TOL = 0.01
 
-_TILE_RE = re.compile(r"^(?P<map>.+)_(?P<tx>\d{1,2})_(?P<ty>\d{1,2})(?:_edited\d*)?$", re.IGNORECASE)
+_TILE_RE = re.compile(r"^(?P<map>.+)_(?P<tx>\d{1,2})_(?P<ty>\d{1,2})$", re.IGNORECASE)
 
 
 def _tile_coords(path: Path):

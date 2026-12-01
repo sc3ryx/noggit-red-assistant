@@ -30,7 +30,7 @@ from workspace_tools import WORKSPACE_DIR, match_pattern
 
 _CLIENT_FILE = Path(__file__).resolve().parent / "client.txt"
 _UPCONVERTER_FILE = Path(__file__).resolve().parent / "upconverter_dir.txt"
-_TILE_RE_STEM = re.compile(r"^(?P<map>.+)_(?P<tx>\d{1,2})_(?P<ty>\d{1,2})(?:_edited\d*)?$", re.IGNORECASE)
+_TILE_RE_STEM = re.compile(r"^(?P<map>.+)_(?P<tx>\d{1,2})_(?P<ty>\d{1,2})$", re.IGNORECASE)
 _PATCH_NUMBERS = range(4, 10)
 
 _MPQ_FILE_EXISTS = 0x80000000
@@ -146,13 +146,13 @@ def _blp_bytes(img: Image.Image) -> bytes:
     offsets = [0] * 16
     sizes = [0] * 16
     pixels = img.tobytes("raw", "BGRA")
-    offsets[0] = 148 + 1024
+    offsets[0] = 148
     sizes[0] = len(pixels)
     header = struct.pack(
         "<4sIBBBBII16I16I",
         b"BLP2", 1, 3, 8, 8, 1, width, height, *offsets, *sizes,
     )
-    return header + b"\x00" * 1024 + pixels
+    return header + pixels
 
 
 _HEIGHT_STOPS = [
@@ -200,7 +200,7 @@ def _render_tile(data: bytes) -> Image.Image:
         if clq_off is None or clq_size < 8 + 81 * 8 + 64:
             continue
         base = clq_off + 8
-        levels = [struct.unpack_from("<f", data, base + 8 + k * 8 + 4)[0] for k in range(81)]
+        levels = [struct.unpack_from("<f", data, base + 8 + k * 8)[0] for k in range(81)]
         for r in range(8):
             for c in range(8):
                 flag = data[base + 8 + 648 + r * 8 + c]
