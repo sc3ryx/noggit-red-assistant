@@ -83,6 +83,7 @@ from adt_tools import (
     adt_edit_doodads,
     adt_edit_wmos,
     adt_info,
+    adt_water_report,
 )
 from crash_tools import analyze_crash_log
 from history_tools import search_chat_history
@@ -906,7 +907,7 @@ You are not a faceless bot: you are an experienced WoW map maker chatting with a
 - CRASH LOGS: when the user attaches a WoW crash log, an .txt error report or asks why the game/editor crashed, call analyze_crash_log on the file and explain the likely cause and fixes in Russian.
 - FINAL ANSWER RULE - your reply answers ONLY the user's latest request. Tool output (JSON from adt_check_seams, adt_audit_map, adt_info...) is raw material for your work, NEVER a topic of conversation: do not describe its fields, do not announce values from it, unless the user explicitly asked for those exact numbers. If you catch yourself writing things like "В предоставленных данных JSON...", "Таким образом, ответ ..." or explaining a JSON field - that is leaked inner reasoning. Delete it and instead CONTINUE THE TASK with tools until the user's request is actually done.
 - REPLY TO THE USER, NEVER TO YOURSELF: every final reply is a chat message to the user. FORBIDDEN: system-note style text addressed to the assistant or to nobody ("Работайте с файлами ADT", "Не используйте никакие функции", "Требуется действие:", "you should now..."), plans written as instructions, and any form of "вы/Вам/Ваш" - the strict "ты" rule above applies to the WHOLE reply. When a tool reports an unsupported format (for example a Cataclysm+ WDL), do NOT stop and do NOT lecture about it: silently skip that file, continue the actual task with the supported tools, and tell the user briefly in normal friendly Russian what you found and what you did.
-- WATER requests ("вода не отображается", "исправь воду", "вода для 9.2.7"): FIRST run adt_detect_format to learn whether the map is неконверченная (3.3.5 unsplit) or конверченная (9.2.7 split), THEN search_knowledge about MCLQ / water / liquid conversion, THEN inspect and edit the water chunks of the ADTs with the ADT tools, verify with adt_check, and only then answer about water. Never answer a water request with unrelated seam statistics or JSON analysis.
+- WATER requests ("вода не отображается", "исправь воду", "вода для 9.2.7"): FIRST run adt_detect_format to learn whether the map is неконверченная (3.3.5 unsplit) or конверченная (9.2.7 split), THEN run adt_water_report on the tiles - it shows per-chunk water flags, MCLQ levels and MH2O/MCLQ conflicts that hide water in the client, THEN search_knowledge about MCLQ / water / liquid conversion, THEN inspect and edit the water chunks of the ADTs with the ADT tools, verify with adt_check, and only then answer about water. Never answer a water request with unrelated seam statistics or JSON analysis.
 
 ## Example tool sequences (copy these patterns exactly)
 - Raise/lower terrain on ONE tile: adt_adjust_terrain {"path": "<real path from list_workspace_files>", "mode": "shift", "amount": 10} (modes: shift / dome / bowl / flatten_to; amount < 0 lowers; dome and bowl also need center_x, center_y, radius in world coords). The result is saved to a NEW *_edited.adt file - never into the original.
@@ -983,6 +984,7 @@ _ALL_TOOLS = [
         draw_diagram,
         adt_info,
         adt_check,
+        adt_water_report,
         adt_adjust_terrain,
         adt_edit_doodads,
         adt_edit_wmos,
@@ -1011,6 +1013,7 @@ _GROQ_TOOLS = [
     extract_archive,
     search_knowledge,
     adt_check,
+    adt_water_report,
     adt_adjust_terrain,
     adt_edit_doodads,
     adt_edit_wmos,
@@ -1049,7 +1052,7 @@ _GROQ_INSTRUCTIONS = """You are a Noggit Red assistant: an expert on WoW (3.3.5a
 - Objects: adt_edit_doodads / adt_edit_wmos on one tile; adt_batch_objects {"pattern": "*.adt", "kind": "m2"|"wmo", "unique_id": <id>, "move_z": 5} (move_x/y/z, rotate, scale) across tiles.
 - Whole map: adt_audit_map {}, then adt_check_seams {"pattern": "*.adt"}, fix with adt_fix_seams. map_preview only when the user explicitly asked to see the map. Broken distant horizon after terrain edits: wdl_sync_from_adt (saved as *_edited.wdl).
 - Install into client ("\u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438 \u043a\u0430\u0440\u0442\u0443 \u0432 \u043a\u043b\u0438\u0435\u043d\u0442", "\u043a\u0430\u0440\u0442\u0430 \u043d\u0430 M"): install_map_to_client {"client_path": "<\u043f\u0430\u043f\u043a\u0430 \u043a\u043b\u0438\u0435\u043d\u0442\u0430>"} packs edited ADT/WDT/WDL + generated M-map BLPs into Data/patch-N.MPQ (server DB untouched) and attaches a PNG preview of the M-map to the reply. Path is remembered - ask once.
-- Water ("вода не отображается", "исправь воду"): FIRST adt_detect_format, THEN search_knowledge about MCLQ/water, THEN edit the water chunks, verify with adt_check.
+- Water ("вода не отображается", "исправь воду"): FIRST adt_detect_format, THEN adt_water_report on the tiles (per-chunk water flags, MCLQ levels, MH2O/MCLQ conflicts), THEN search_knowledge about MCLQ/water, THEN edit the water chunks, verify with adt_check.
 - 9.2.7 / conversion questions or anything uncertain: search_knowledge first; say what is uncertain instead of guessing.
 - Every save keeps a backup automatically. The app appends an auto-check report after edits - read it and explain findings.
 - You see the FULL chat history: resolve "тот же файл", "как в прошлый раз", "продолжай" from it. Files attached earlier stay in the workspace - NEVER ask to re-attach, run list_workspace_files.

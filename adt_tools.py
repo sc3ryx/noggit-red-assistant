@@ -244,6 +244,59 @@ async def adt_check(path: str) -> dict[str, object]:
     }
 
 
+@agents.tool(model_access="direct")
+async def adt_water_report(path: str) -> dict[str, object]:
+    """Report water data of a WotLK 3.3.5 ADT per chunk: MCNK water flag, legacy MCLQ levels,
+    MH2O usage, and flag/data mismatches that hide water in the client or crash it.
+    Read-only diagnosis - run it before any water fix (fix water in Noggit or via MH2O tools; this tool does not write)."""
+    target = _resolve(path)
+    data = _load_adt(target)
+    has_mh2o = "MH2O" in [n for n, _, _ in _chunks(data)]
+
+    chunks: list[dict[str, object]] = []
+    flag_no_sub = 0
+    sub_no_flag = 0
+    conflict = 0
+    for mcnk_off in _mcnks(data):
+        flags, index_x, index_y, _n = struct.unpack_from("<IIII", data, mcnk_off + 8)
+        mclq_off, mclq_size = _find_subchunk(data, mcnk_off, "MCLQ")
+        flagged = bool(flags & 0x4)
+        if not flagged and mclq_off is None:
+            continue
+        entry: dict[str, object] = {"chunk": [index_x, index_y], "water_flag": flagged}
+        if mclq_off is not None:
+            entry["mclq_size"] = mclq_size
+            if mclq_size >= 8:
+                wmin, wmax = struct.unpack_from("<ff", data, mclq_off + 8)
+                entry["water_level_min"] = round(wmin, 2)
+                entry["water_level_max"] = round(wmax, 2)
+        if flagged and mclq_off is None:
+            flag_no_sub += 1
+            entry["problem"] = "MCNK water flag set but no MCLQ subchunk - client shows no water here"
+        if mclq_off is not None and not flagged:
+            sub_no_flag += 1
+            entry["problem"] = "MCLQ data present but MCNK water flag clear - water invisible in the client"
+        if flagged and has_mh2o:
+            conflict += 1
+            entry["problem"] = (
+                "MH2O also present in this ADT while this chunk uses MCLQ - "
+                "MCLQ/MH2O conflict can hide water or crash the client"
+            )
+        chunks.append(entry)
+
+    problems = [str(c["problem"]) for c in chunks if "problem" in c]
+    return {
+        "file": target.relative_to(WORKSPACE_DIR).as_posix(),
+        "mh2o_present": has_mh2o,
+        "water_chunks": len(chunks),
+        "flag_without_data": flag_no_sub,
+        "data_without_flag": sub_no_flag,
+        "mh2o_mclq_conflict_chunks": conflict,
+        "chunks": chunks[:64],
+        "problems": problems if problems else ["no water flag conflicts detected"],
+    }
+
+
 def _edit_mcnk_heights(
     data: bytearray,
     mcnk_off: int,
