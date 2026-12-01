@@ -613,6 +613,21 @@ async def copy_map_files(map_name: str, destination: str = "", kinds: str = "roo
     # the name list and lead with the destination and counts.
     copied_shown = copied_names[:12]
     more = len(copied_names) - len(copied_shown)
+    tile_re = re.compile(r"_(\d+)_(\d+)\.adt$", re.I)
+    coords = [
+        (int(m.group(1)), int(m.group(2)))
+        for n in copied_names
+        if (m := tile_re.search(n))
+    ]
+    tiles_note = ""
+    if coords:
+        cols = [c for c, _r in coords]
+        rows = [r for _c, r in coords]
+        tiles_note = (
+            f"Тайлы, реально присутствующие у этой карты: колонки {min(cols)}-{max(cols)}, "
+            f"ряды {min(rows)}-{max(rows)} — выбирай тайл только из этого диапазона, "
+            "например через map_preview. "
+        )
     return {
         "destination": str(dest),
         "copied_count": len(selected) - skipped,
@@ -622,7 +637,8 @@ async def copy_map_files(map_name: str, destination: str = "", kinds: str = "roo
         "copied_total": len(copied_names),
         "note": (
             f"Файлы лежат в {dest} — используй ЭТИ пути (unpacked/{map_name}/...), "
-            "не имя зоны. " + (f"Показаны первые {len(copied_shown)} из {len(copied_names)}; " if more > 0 else "")
+            "не имя зоны. " + tiles_note
+            + (f"Показаны первые {len(copied_shown)} из {len(copied_names)}; " if more > 0 else "")
             + "точный список — search_workspace_files."
         ),
     }
