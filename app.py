@@ -515,6 +515,10 @@ PAGE = r"""<!DOCTYPE html>
     font-family: inherit;
   }
   #newchat,
+  #exportchat,
+  #testmapbtn,
+  #faqbtn,
+  #tourbtn,
   #backupsbtn,
   #diagbtn,
   #pathsbtn,
@@ -533,7 +537,7 @@ PAGE = r"""<!DOCTYPE html>
     font-size: 14px;
     box-shadow: none;
   }
-  #newchat:hover, #backupsbtn:hover, #diagbtn:hover, #pathsbtn:hover, #kbbtn:hover { background: var(--bg-panel-2); color: var(--text); transform: none; box-shadow: none; }
+  #newchat:hover, #exportchat:hover, #testmapbtn:hover, #faqbtn:hover, #tourbtn:hover, #backupsbtn:hover, #diagbtn:hover, #pathsbtn:hover, #kbbtn:hover { background: var(--bg-panel-2); color: var(--text); transform: none; box-shadow: none; }
   #chatitems { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 3px 8px; }
   .chat-item {
     padding: 9px 11px;
@@ -1068,11 +1072,11 @@ PAGE = r"""<!DOCTYPE html>
       <div class="logo">N</div>
       <div class="brand-name">Noggit <span class="red-word">Red</span> Ассистент</div>
     </div>
+    <button id="newchat" title="Начать новый чат">+ Новый чат</button>
     <button id="exportchat" title="Скачать текущую переписку в Markdown-файле">⬇ Экспорт чата</button>
     <button id="testmapbtn" title="Создать в workspace маленькую тестовую карту — попробуй правки рельефа без риска для своей карты">🧪 Тестовая карта</button>
     <button id="faqbtn" title="Ответы на частые вопросы: бэкапы, откат правок, почему карта не грузится">❓ Помощь</button>
     <button id="tourbtn" title="Короткий тур по интерфейсу (4 шага)">🧭 Тур</button>
-    <button id="newchat" title="Начать новый чат">+ Новый чат</button>
     <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
     <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🔧 Журнал диагностики</button>
     <button id="pathsbtn" title="Папки: клиент 3.3.5, Noggit Red, MapUpconverter и куда падает результат конвертации">📁 Пути к папкам</button>
