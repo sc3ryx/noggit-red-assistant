@@ -31,6 +31,7 @@ from starlette.routing import Route
 import chat_store
 import knowledge_refresh
 import main
+import paths_tools
 import quota
 from workspace_tools import WORKSPACE_DIR, auto_unpack, list_backups, list_files, restore_backup
 
@@ -431,9 +432,33 @@ PAGE = r"""<!DOCTYPE html>
   #tobottom svg { display: block; margin: 0 auto; }
   #tobottom:hover { background: var(--bg-hover); transform: translateX(-50%) translateY(-2px); }
   #tobottom[hidden] { display: none; }
+  #paths-card {
+    background: var(--bg-panel);
+    border-radius: 18px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
+    display: flex; flex-direction: column;
+    animation: fadeUp .25s ease both;
+  }
+  #paths-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px; font-weight: 600; font-size: 15px;
+    border-bottom: 1px solid var(--bg-panel-2);
+  }
+  #paths-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+  .paths-row { display: flex; flex-direction: column; gap: 4px; }
+  .paths-row label { font-size: 12.5px; color: var(--text-dim); }
+  .paths-row input {
+    background: var(--bg-panel-2); border: 1px solid transparent; border-radius: 10px;
+    color: var(--text); padding: 9px 11px; font-size: 13.5px; outline: none; width: 100%;
+    box-sizing: border-box;
+  }
+  .paths-row input:focus { border-color: var(--accent-soft); }
+  #paths-foot { display: flex; align-items: center; gap: 10px; padding: 0 18px 16px; }
+  #paths-status { color: var(--text-faint); font-size: 12.5px; flex: 1; }
   #newchat,
   #backupsbtn,
-  #diagbtn {
+  #diagbtn,
+  #pathsbtn {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -448,7 +473,7 @@ PAGE = r"""<!DOCTYPE html>
     font-size: 14px;
     box-shadow: none;
   }
-  #newchat:hover, #backupsbtn:hover, #diagbtn:hover { background: var(--bg-panel-2); color: var(--text); transform: none; box-shadow: none; }
+  #newchat:hover, #backupsbtn:hover, #diagbtn:hover, #pathsbtn:hover { background: var(--bg-panel-2); color: var(--text); transform: none; box-shadow: none; }
   #chatitems { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 3px 8px; }
   .chat-item {
     padding: 9px 11px;
@@ -599,7 +624,8 @@ PAGE = r"""<!DOCTYPE html>
   #modal,
   #export,
   #bkmodal,
-  #diagmodal {
+  #diagmodal,
+  #pathsmodal {
     position: fixed; inset: 0;
     background: rgba(10, 10, 12, .65);
     backdrop-filter: blur(3px);
@@ -631,11 +657,13 @@ PAGE = r"""<!DOCTYPE html>
   #modal[hidden],
   #export[hidden],
   #bkmodal[hidden],
-  #diagmodal[hidden] { display: none; }
+  #diagmodal[hidden],
+  #pathsmodal[hidden] { display: none; }
   #modal-card,
   #export-card,
   #bk-card,
-  #diag-card {
+  #diag-card,
+  #paths-card {
     width: min(720px, 92vw);
     max-height: 82vh;
     background: var(--bg-panel);
@@ -941,6 +969,7 @@ PAGE = r"""<!DOCTYPE html>
     <button id="newchat" title="Начать новый чат">+ Новый чат</button>
     <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
     <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🔧 Журнал диагностики</button>
+    <button id="pathsbtn" title="Папки: клиент 3.3.5, Noggit Red, MapUpconverter и куда падает результат конвертации">📁 Пути к папкам</button>
     <div id="modelbox">
       <button id="model-btn" title="Модель агента">
         <span id="model-cur">Модель…</span>
@@ -1090,6 +1119,37 @@ PAGE = r"""<!DOCTYPE html>
       </span>
     </div>
     <div id="diag-body"><pre id="diag-pre">Загрузка...</pre></div>
+  </div>
+</div>
+
+<div id="pathsmodal" hidden>
+  <div id="paths-card">
+    <div id="paths-head">
+      <span>📁 Пути к папкам</span>
+      <button id="paths-close" title="Закрыть">✕</button>
+    </div>
+    <div id="paths-body">
+      <div class="paths-row">
+        <label>Игровой клиент 3.3.5 — сюда агент кладёт отредактированные карты (World/Maps)</label>
+        <input id="path-client" placeholder="Например D:\Games\WoW 3.3.5">
+      </div>
+      <div class="paths-row">
+        <label>Папка Noggit Red</label>
+        <input id="path-noggit" placeholder="Например D:\Noggit Red">
+      </div>
+      <div class="paths-row">
+        <label>Папка MapUpconverter (inputDir)</label>
+        <input id="path-upc" placeholder="Например D:\MapUpconverter\input">
+      </div>
+      <div class="paths-row">
+        <label>Куда сохраняется результат конвертации 9.2.7</label>
+        <input id="path-upc-out" placeholder="Например D:\MapUpconverter\output">
+      </div>
+    </div>
+    <div id="paths-foot">
+      <span id="paths-status"></span>
+      <button id="paths-save" class="exp-btn primary">💾 Сохранить</button>
+    </div>
   </div>
 </div>
 
@@ -2207,6 +2267,47 @@ document.getElementById('export-go').onclick = async () => {
 const bkModal = document.getElementById('bkmodal');
 document.getElementById('bk-close').onclick = () => { bkModal.hidden = true; };
 bkModal.onclick = e => { if (e.target === bkModal) bkModal.hidden = true; };
+
+const pathsModal = document.getElementById('pathsmodal');
+document.getElementById('paths-close').onclick = () => { pathsModal.hidden = true; };
+pathsModal.onclick = e => { if (e.target === pathsModal) pathsModal.hidden = true; };
+document.getElementById('pathsbtn').onclick = openPaths;
+
+async function openPaths() {
+  const st = document.getElementById('paths-status');
+  st.textContent = '';
+  pathsModal.hidden = false;
+  try {
+    const r = await fetch('/api/paths');
+    const d = await r.json();
+    document.getElementById('path-client').value = d.client_wotlk || '';
+    document.getElementById('path-noggit').value = d.noggit_red || '';
+    document.getElementById('path-upc').value = d.upconverter || '';
+    document.getElementById('path-upc-out').value = d.upconverter_output || '';
+  } catch (e) { st.textContent = 'Не удалось загрузить пути.'; }
+}
+
+document.getElementById('paths-save').onclick = async () => {
+  const st = document.getElementById('paths-status');
+  const btn = document.getElementById('paths-save');
+  st.textContent = 'Сохраняю...';
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/paths', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_wotlk: document.getElementById('path-client').value,
+        noggit_red: document.getElementById('path-noggit').value,
+        upconverter: document.getElementById('path-upc').value,
+        upconverter_output: document.getElementById('path-upc-out').value,
+      }),
+    });
+    const d = await r.json();
+    if (d.error) { st.textContent = d.error; }
+    else { st.textContent = 'Сохранено. Агент будет использовать эти папки автоматически.'; }
+  } catch (e) { st.textContent = 'Ошибка сохранения.'; }
+  btn.disabled = false;
+};
 document.getElementById('backupsbtn').onclick = () => { if (busy) { showBusyWarn('⚠️ Дождись ответа агента — потом открой бэкапы.'); return; } openBackups(); };
 
 function bkDate(ts) {
@@ -3991,6 +4092,25 @@ async def quota_info(request: Request) -> JSONResponse:
     return JSONResponse(quota.status())
 
 
+async def get_paths(request: Request) -> JSONResponse:
+    return JSONResponse(paths_tools.load_paths())
+
+
+async def set_paths_api(request: Request) -> JSONResponse:
+    body = await request.json()
+    current = paths_tools.load_paths()
+    for key in paths_tools.PATH_KEYS:
+        value = (body.get(key) or "").strip().strip('"')
+        if not value:
+            continue
+        if not Path(value).is_dir():
+            return JSONResponse({"error": f"Папка не найдена: {value}"}, status_code=400)
+        current[key] = value
+    paths_tools.save_paths(current)
+    _diag("PATHS", "обновлены пути к папкам: " + ", ".join(f"{k}={v}" for k, v in current.items() if v))
+    return JSONResponse({"status": "ok", **current})
+
+
 def _start_background() -> None:
     asyncio.ensure_future(_warmup_async())
     asyncio.ensure_future(quota.refresh_loop())
@@ -4018,6 +4138,8 @@ app = Starlette(
         Route("/api/backend", backend_info),
         Route("/api/backend", set_backend, methods=["POST"]),
         Route("/api/model", set_model, methods=["POST"]),
+        Route("/api/paths", get_paths),
+        Route("/api/paths", set_paths_api, methods=["POST"]),
         Route("/api/files", files),
         Route("/api/chats", chats_list),
         Route("/api/chats/{cid}", chat_by_id, methods=["GET", "DELETE"]),

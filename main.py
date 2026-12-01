@@ -94,6 +94,7 @@ from knowledge_tools import search_knowledge
 from client_tools import install_map_to_client
 from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_terrain
 from map_tools import adt_check_seams, adt_fix_seams, adt_validate_after_edit, map_preview
+from paths_tools import copy_map_files, locate_map_files, set_paths, show_paths
 from vision_tools import describe_screenshot
 from wdl_tools import wdl_check_against_adt, wdl_info, wdl_sync_from_adt
 from web_tools import fetch_web_page, search_youtube, web_search
@@ -882,6 +883,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - water -> adt_water_report, then adt_fix_water_flags. Flag/data fixes are the ONLY water write available. Water geometry (MH2O levels, lakes, waterfalls) is NOT implemented - never promise it; say honestly it needs the Noggit Red Water tool and name the exact tiles.
 - If adt_fix_water_flags errors mentioning MH2O: that request is DONE - write the final answer immediately (which tiles have water, levels from adt_water_report mh2o section, and that levels/shape are changed in Noggit Red). Do NOT probe other tiles and do NOT call water tools again.
 - install into client -> install_map_to_client {"client_path": "<folder>"} (3.3.5; for 9.2.7 it returns MapUpconverter steps - relay them briefly). Path is remembered - ask once.
+- user's saved folders (client 3.3.5, Noggit Red, MapUpconverter, converter output) -> show_paths; user names a folder -> set_paths (permanent). Find a map's files (root/_tex/_obj/wdt/wdl) across those folders -> locate_map_files. Deliver map files into the 3.3.5 client -> copy_map_files (default target <client_wotlk>/World/Maps/<map>). Never tell the user to move files by hand if copy_map_files can do it.
 - broken distant horizon after terrain edits -> wdl_sync_from_adt
 - in-game coordinates to tiles -> tile_from_world_coords, tiles_in_bbox
 - preview -> map_preview ONLY when the user explicitly asks to see the map ("покажи превью"). NEVER automatically after edits.
@@ -941,6 +943,10 @@ _ALL_TOOLS = [
         adt_validate_after_edit,
         map_preview,
         install_map_to_client,
+        set_paths,
+        show_paths,
+        locate_map_files,
+        copy_map_files,
         analyze_crash_log,
     ]
 
@@ -967,6 +973,10 @@ _GROQ_TOOLS = [
     adt_validate_after_edit,
     map_preview,
     install_map_to_client,
+    set_paths,
+    show_paths,
+    locate_map_files,
+    copy_map_files,
 ]
 
 _GROQ_INSTRUCTIONS = """You are the Noggit Red Assistant: an autonomous WoW map-editing agent (Noggit Red editor, WotLK 3.3.5a + 9.2.7 conversion). You EDIT MAP FILES YOURSELF with tools. You are not a consultant.
@@ -1009,6 +1019,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - whole map: adt_audit_map; seams -> adt_check_seams; fix -> adt_fix_seams
 - water -> adt_water_report, then adt_fix_water_flags. Flag/data fixes are the ONLY water write; water geometry is NOT implemented - never promise it, name the tiles that need the Noggit Red Water tool. An MH2O error from fix_water_flags = request done, write the final answer immediately.
 - install into client -> install_map_to_client {"client_path": "<folder>"} (3.3.5; 9.2.7 -> relay MapUpconverter steps briefly).
+- folders -> show_paths / set_paths; find map files across them -> locate_map_files; deliver to client -> copy_map_files.
 - broken distant horizon -> wdl_sync_from_adt
 - coordinates -> tile_from_world_coords
 - preview -> map_preview ONLY when the user explicitly asks.
