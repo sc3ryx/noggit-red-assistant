@@ -55,15 +55,24 @@ class PathsToolsTest(unittest.TestCase):
         with self.assertRaises(paths_tools.agents.ToolError):
             run(paths_tools.locate_map_files("northrend"))
 
-    def test_copy_map_files_to_client(self):
-        run(paths_tools.set_paths(client_wotlk=str(self.client), noggit_red=str(self.noggit)))
+    def test_copy_map_files_to_delivery(self):
+        out = Path(self._tmp.name) / "delivery"
+        out.mkdir()
+        run(paths_tools.set_paths(client_wotlk=str(self.client), noggit_red=str(self.noggit), upconverter_output=str(out)))
         result = run(paths_tools.copy_map_files("northrend"))
-        self.assertEqual(result["destination"], str(self.client / "World" / "Maps" / "northrend"))
-        self.assertEqual(result["copied_count"], 1)
-        self.assertEqual(result["already_in_place"], 3)
+        self.assertEqual(result["destination"], str(out / "northrend"))
+        self.assertEqual(result["copied_count"], 4)
+        self.assertEqual(result["already_in_place"], 0)
         self.assertIn("northrend_16_12.adt", result["copied"])
+        self.assertIn("northrend_16_13.adt", result["copied"])
         self.assertIn("northrend.wdt", result["copied"])
         self.assertNotIn("northrend_16_12_tex.adt", result["copied"])
+        self.assertFalse((self.client / "World" / "Maps" / "northrend" / "northrend_16_13.adt").exists())
+
+    def test_copy_map_files_requires_delivery_folder(self):
+        run(paths_tools.set_paths(client_wotlk=str(self.client), noggit_red=str(self.noggit)))
+        with self.assertRaises(paths_tools.agents.ToolError):
+            run(paths_tools.copy_map_files("northrend"))
 
     def test_copy_map_files_explicit_destination_and_kinds(self):
         run(paths_tools.set_paths(noggit_red=str(self.noggit)))
@@ -88,6 +97,46 @@ class PathsToolsTest(unittest.TestCase):
         self.assertEqual(kind("northrend", ".wdl", "northrend"), "wdl")
         self.assertIsNone(kind("othermap_16_12", ".adt", "northrend"))
         self.assertIsNone(kind("northrend_16_12", ".adt_", "northrend"))
+
+
+class ExportEditedFilesTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name)
+        patcher = mock.patch.object(paths_tools, "_PATHS_FILE", base / "paths.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        import workspace_tools
+
+        self.ws = base / "ws"
+        (self.ws / "unpacked" / "northrend").mkdir(parents=True)
+        (self.ws / "unpacked" / "northrend" / "northrend_16_12_edited.adt").write_bytes(b"z")
+        (self.ws / "unpacked" / "northrend" / "northrend_16_12.adt").write_bytes(b"z")
+        (self.ws / "report.txt").write_text("x", encoding="utf-8")
+        self.out = base / "delivery"
+        self.out.mkdir()
+        self._ws_patcher = mock.patch.object(workspace_tools, "WORKSPACE_DIR", self.ws)
+        self._ws_patcher.start()
+        self.addCleanup(self._ws_patcher.stop)
+
+    def test_export_requires_delivery_folder(self):
+        with self.assertRaises(paths_tools.agents.ToolError):
+            run(paths_tools.export_edited_files())
+
+    def test_export_copies_edited_files_keeping_structure(self):
+        run(paths_tools.set_paths(upconverter_output=str(self.out)))
+        result = run(paths_tools.export_edited_files())
+        self.assertEqual(result["destination"], str(self.out))
+        self.assertEqual(result["copied"], ["unpacked/northrend/northrend_16_12_edited.adt"])
+        self.assertTrue((self.out / "unpacked" / "northrend" / "northrend_16_12_edited.adt").is_file())
+        self.assertFalse((self.out / "unpacked" / "northrend" / "northrend_16_12.adt").exists())
+
+    def test_export_nothing_matches(self):
+        run(paths_tools.set_paths(upconverter_output=str(self.out)))
+        with self.assertRaises(paths_tools.agents.ToolError):
+            run(paths_tools.export_edited_files(pattern="*.wdl"))
 
 
 if __name__ == "__main__":

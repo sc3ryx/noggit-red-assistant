@@ -1,10 +1,12 @@
 """Saved folder paths (paths.json) + tools to manage them and move map files around.
 
 Four user-configured locations:
-- client_wotlk: 3.3.5 game client - destination for edited maps (World/Maps).
-- noggit_red: Noggit Red editor folder.
+- client_wotlk: folder with the 3.3.5 maps the user edits in Noggit (its World/Maps) - a
+  SOURCE for reading only.
+- noggit_red: the Noggit Red program folder itself (no maps there).
 - upconverter: MapUpconverter inputDir (9.2.7 conversion input).
-- upconverter_output: folder where MapUpconverter writes converted maps.
+- upconverter_output: delivery folder - where MapUpconverter writes converted maps AND where
+  the assistant copies edited files. The assistant never writes anywhere else.
 """
 
 import json
@@ -104,27 +106,32 @@ def _resolve_destination(destination: str, map_name: str) -> Path:
     if destination:
         dest = Path(destination)
     else:
-        client_path = load_paths()["client_wotlk"]
-        client = Path(client_path) if client_path else None
-        if client is None:
+        delivery = load_paths()["upconverter_output"]
+        if not delivery:
             raise agents.ToolError(
-                "Не указана папка клиента 3.3.5. Запроси путь у пользователя и сохрани через "
-                "set_paths (client_wotlk), либо передай destination явно."
+                "Не указана папка выгрузки готовых файлов. Попроси пользователя назначить её "
+                "через set_paths (upconverter_output), либо передай destination явно."
             )
-        dest = client / "World" / "Maps" / map_name
+        dest = Path(delivery) / map_name
     dest.mkdir(parents=True, exist_ok=True)
     return dest
 
 
 @agents.tool(model_access="direct")
 async def set_paths(
-    client_wotlk: str = "", noggit_red: str = "", upconverter: str = "", upconverter_output: str = ""
+    client_wotlk: str = "",
+    noggit_red: str = "",
+    upconverter: str = "",
+    upconverter_output: str = "",
 ) -> dict[str, object]:
     """Save the user's folder paths for map work (pass any subset; empty = keep the saved value).
-    client_wotlk: 3.3.5 game client folder - destination for edited 3.3.5 maps (World/Maps).
-    noggit_red: Noggit Red editor folder (its World/Maps holds maps being edited).
+    client_wotlk: folder with the 3.3.5 maps the user works on in Noggit (its World/Maps) -
+    read-only source, NEVER a write target.
+    noggit_red: the Noggit Red program folder itself (no maps inside).
     upconverter: MapUpconverter folder (inputDir for 9.2.7 conversion).
-    upconverter_output: folder where MapUpconverter writes converted maps.
+    upconverter_output: delivery folder where MapUpconverter writes converted maps and where
+    the assistant copies every edited file. The assistant never writes into the Noggit Red
+    folder or into client_wotlk.
     Returns all saved paths with exists flags. Paths are remembered permanently."""
     paths = load_paths()
     for key in PATH_KEYS:
@@ -149,26 +156,28 @@ async def set_paths(
 
 @agents.tool(model_access="direct")
 async def show_paths() -> dict[str, object]:
-    """Show all saved folder paths (client 3.3.5, Noggit Red, MapUpconverter, converter output)
-    with exists flags. Call it before locate_map_files when paths may not be set yet."""
+    """Show all saved folder paths (3.3.5 maps source, Noggit Red program, MapUpconverter,
+    delivery folder) with exists flags. Call it before locate_map_files when paths may not be
+    set yet."""
     return show_paths_sync(load_paths())
 
 
 def show_paths_sync(paths: dict[str, str]) -> dict[str, object]:
     return {
-        "client_wotlk": {"path": paths["client_wotlk"], "exists": bool(paths["client_wotlk"]) and Path(paths["client_wotlk"]).is_dir()},
-        "noggit_red": {"path": paths["noggit_red"], "exists": bool(paths["noggit_red"]) and Path(paths["noggit_red"]).is_dir()},
-        "upconverter": {"path": paths["upconverter"], "exists": bool(paths["upconverter"]) and Path(paths["upconverter"]).is_dir()},
-        "upconverter_output": {"path": paths["upconverter_output"], "exists": bool(paths["upconverter_output"]) and Path(paths["upconverter_output"]).is_dir()},
+        key: {
+            "path": paths[key],
+            "exists": bool(paths[key]) and Path(paths[key]).is_dir(),
+        }
+        for key in PATH_KEYS
     }
 
 
 @agents.tool(model_access="direct")
 async def locate_map_files(map_name: str) -> dict[str, object]:
     """Find all files of one map across the saved folders: <map>_X_Y.adt tiles (root) plus
-    _tex/_obj/_lod parts, <map>.wdt and <map>.wdl. Searches client_wotlk, noggit_red, upconverter,
-    upconverter_output (World/Maps/<map> first, then the whole folder). Use this instead of asking
-    the user where map files are. map_name without extension, e.g. 'northrend'."""
+    _tex/_obj/_lod parts, <map>.wdt and <map>.wdl. Searches the 3.3.5 maps source (client_wotlk),
+    upconverter, upconverter_output (World/Maps/<map> first, then the whole folder). Use this
+    instead of asking the user where map files are. map_name without extension, e.g. 'northrend'."""
     map_name = _clean(map_name)
     if not map_name:
         raise agents.ToolError("Укажи имя карты, например 'northrend'.")
@@ -208,9 +217,9 @@ async def locate_map_files(map_name: str) -> dict[str, object]:
 
 @agents.tool(model_access="direct")
 async def copy_map_files(map_name: str, destination: str = "", kinds: str = "root,wdt,wdl") -> dict[str, object]:
-    """Copy a map's files from the saved folders into a destination folder - normally into the
-    3.3.5 client so the user does not move files by hand: default destination is
-    <client_wotlk>/World/Maps/<map> (created as needed). kinds: comma list from
+    """Copy a map's source files (from the saved read-only locations) into a delivery folder -
+    default destination is <upconverter_output>/<map> (created as needed); the assistant never
+    writes into client_wotlk or the Noggit Red folder. kinds: comma list from
     root,tex,obj,lod,wdt,wdl (default root,wdt,wdl). Existing files at the destination are
     overwritten with the source copy. Returns copied file names and the destination path."""
     map_name = _clean(map_name)
@@ -250,3 +259,40 @@ async def copy_map_files(map_name: str, destination: str = "", kinds: str = "roo
         "copied_count": len(selected) - skipped,
         "already_in_place": skipped,
     }
+
+
+@agents.tool(model_access="direct")
+async def export_edited_files(pattern: str = "*_edited*") -> dict[str, object]:
+    """Copy edited files from the assistant's workspace (e.g. northrend_17_24_edited.adt,
+    *_edited.wdl) into the user's delivery folder (upconverter_output, set once via set_paths),
+    keeping the folder structure. pattern: fnmatch mask on file names, default '*_edited*'.
+    Existing files at the destination are overwritten. The workspace originals stay untouched.
+    Never copy anything into the Noggit Red folder or the 3.3.5 maps source - the user installs
+    or converts the delivered files himself."""
+    from fnmatch import fnmatch
+
+    from workspace_tools import WORKSPACE_DIR
+
+    mask = _clean(pattern) or "*_edited*"
+    out_path = load_paths()["upconverter_output"]
+    if not out_path or not Path(out_path).is_dir():
+        raise agents.ToolError(
+            "Не указана папка выгрузки изменённых файлов. Попроси пользователя назначить её "
+            "через set_paths (upconverter_output) или кнопкой «Пути к папкам»."
+        )
+    dest = Path(out_path)
+    copied: list[str] = []
+    for path in sorted(WORKSPACE_DIR.rglob("*")):
+        if not path.is_file() or not fnmatch(path.name.lower(), mask.lower()):
+            continue
+        rel = path.relative_to(WORKSPACE_DIR)
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+        copied.append(rel.as_posix())
+    if not copied:
+        raise agents.ToolError(
+            f"В рабочей папке нет файлов под маску '{mask}'. Сначала отредактируй карту - "
+            "изменённые файлы *_edited.adt появятся в рабочей папке."
+        )
+    return {"destination": str(dest), "copied": copied, "copied_count": len(copied)}

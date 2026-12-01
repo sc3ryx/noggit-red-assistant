@@ -1130,11 +1130,11 @@ PAGE = r"""<!DOCTYPE html>
     </div>
     <div id="paths-body">
       <div class="paths-row">
-        <label>Игровой клиент 3.3.5 — сюда агент кладёт отредактированные карты (World/Maps)</label>
+        <label>Папка с картами 3.3.5, с которыми я работаю в Noggit (World/Maps) — агент только читает её</label>
         <input id="path-client" placeholder="Например D:\Games\WoW 3.3.5">
       </div>
       <div class="paths-row">
-        <label>Папка Noggit Red</label>
+        <label>Папка с программой Noggit Red</label>
         <input id="path-noggit" placeholder="Например D:\Noggit Red">
       </div>
       <div class="paths-row">
@@ -1142,8 +1142,8 @@ PAGE = r"""<!DOCTYPE html>
         <input id="path-upc" placeholder="Например D:\MapUpconverter\input">
       </div>
       <div class="paths-row">
-        <label>Куда сохраняется результат конвертации 9.2.7</label>
-        <input id="path-upc-out" placeholder="Например D:\MapUpconverter\output">
+        <label>Куда выгружать готовые файлы: результат конвертации 9.2.7 и все правки агента</label>
+        <input id="path-upc-out" placeholder="Например D:\Maps\ready">
       </div>
     </div>
     <div id="paths-foot">

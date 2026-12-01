@@ -53,8 +53,8 @@ def _load_adt(path: Path) -> bytes:
     part = _split_part_suffix(path)
     if part:
         raise agents.ToolError(
-            f"'{path.name}' — часть split-ADT (суффикс '{part}'): там лежат текстуры или объекты, "
-            "а рельеф и вода — в root-файле тайла без суффикса. Редактируй root-файл."
+            f"'{path.name}' — это файл текстур или объектов конверченной карты (9.2.7), рельефа и воды "
+            "в нём нет. Правь root-файл этого тайла — файл с тем же именем, но без суффикса."
         )
     data = path.read_bytes()
     names = [name for name, _, _ in _chunks(data)]
@@ -64,7 +64,7 @@ def _load_adt(path: Path) -> bytes:
         )
     if "MCIN" not in names and "MCNK" not in names:
         raise agents.ToolError(
-            f"'{path.name}' — ADT без рельефа (нет ни MCIN, ни MCNK): root-файл split-ADT без "
+            f"'{path.name}' — файл конверченной карты (9.2.7) без данных рельефа: это root-файл без "
             "террейна либо повреждённый файл."
         )
     for name, offset, size in _chunks(data):
@@ -231,8 +231,8 @@ async def adt_info(path: str) -> dict[str, object]:
         "file": target.relative_to(WORKSPACE_DIR).as_posix(),
         "size_bytes": len(data),
         "format": (
-            "WotLK 3.3.5 unsplit ADT" if has_mcin
-            else "Modern split root ADT (Noggit Red native, terrain editable)"
+            "неконверченная карта (WotLK 3.3.5)" if has_mcin
+            else "конверченная карта (9.2.7), формат Noggit Red - рельеф редактируется"
         ),
         "chunks_mcnk": mcnk_count,
         "chunks_without_height_data": no_height_chunks,
@@ -357,8 +357,8 @@ async def adt_water_report(path: str) -> dict[str, object]:
     if mh2o is not None:
         result["mh2o"] = mh2o
         result["water_note"] = (
-            "MH2O water found (see mh2o). MH2O levels/shape are NOT editable by any tool - "
-            "change water in Noggit Red (Water tool). Do not probe other tiles."
+            "Вода хранится в новом формате (MH2O, см. mh2o). Её уровни и форму моими инструментами "
+            "править нельзя - меняй их в Noggit Red (Water tool). Другие плитки не проверяй."
         )
     return result
 
@@ -447,8 +447,9 @@ async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
     if flag_added == 0 and flag_cleared == 0:
         if has_mh2o:
             raise agents.ToolError(
-                "MH2O water file: nothing to fix. MH2O levels/shape CANNOT be edited by any "
-                "tool - change water in Noggit Red (Water tool) on tile '" + target.name + "'. "
+                "Вода в этом файле хранится в новом формате (MH2O): ничего чинить не нужно. Уровни и "
+                "форму воды моими инструментами править нельзя - меняй их в Noggit Red (Water tool) "
+                "на плитке '" + target.name + "'. "
                 "Do NOT run more water diagnostics on other tiles - write the final answer now."
             )
         raise agents.ToolError(
@@ -795,28 +796,29 @@ async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
 
     if editable and parts:
         verdict = (
-            f"СМЕШАННЫЙ набор: {editable} тайлов редактируется инструментами (3.3.5 unsplit и/или "
-            "root split-ADT - родное сохранение Noggit Red), "
-            f"{parts} файлов - части _tex/_obj (текстуры/объекты), их НЕ редактируй и не проверяй."
+            f"СМЕШАННЫЙ набор: {editable} плиток редактируется (неконверченные 3.3.5 и/или "
+            "root-файлы конверченной карты - родное сохранение Noggit Red), "
+            f"{parts} файлов - текстуры/объекты (_tex/_obj), их НЕ редактируй и не проверяй."
         )
         state = "mixed"
     elif editable and counts["split_root"] and not counts["unsplit_335"]:
         verdict = (
-            "Карта в РОДНОМ формате Noggit Red: split-ADT, root-файлы с рельефом и водой. "
+            "КОНВЕРЧЕННАЯ карта (9.2.7) в родном формате Noggit Red: root-файлы содержат рельеф и воду. "
             "Рельеф, швы и флаги воды редактируются инструментами как обычно; правь root-файлы "
             "(без суффиксов _tex/_obj)."
         )
         state = "noggit_native"
     elif editable:
         verdict = (
-            "НЕКОНВЕРЧЕННАЯ карта: WotLK 3.3.5 unsplit-ADT. Можно свободно редактировать "
+            "НЕКОНВЕРЧЕННАЯ карта (WotLK 3.3.5). Можно свободно редактировать "
             "инструментами (adt_adjust_terrain, adt_edit_doodads/wmos, batch-инструменты)."
         )
         state = "unconverted"
     elif parts:
         verdict = (
-            "Найдены только части split-ADT (_tex/_obj) без root-файлов: рельеф в них отсутствует, "
-            "редактировать нельзя. Запроси у пользователя root-файлы тайлов (без суффикса)."
+            "Найдены только файлы текстур/объектов конверченной карты (9.2.7) без root-файлов: "
+            "рельефа в них нет, редактировать нельзя. Запроси у пользователя root-файлы плиток "
+            "(файлы без суффикса)."
         )
         state = "parts_only"
     else:

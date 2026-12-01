@@ -196,7 +196,7 @@ class FormatDetectionTests(WorkspaceTestCase):
         self.write("map/northrend_16_12.adt", build_split_root())
         result = run(adt_tools.adt_detect_format("map/*.adt"))
         self.assertEqual(result["state"], "noggit_native")
-        self.assertIn("РОДНОМ формате Noggit Red", result["verdict"])
+        self.assertIn("КОНВЕРЧЕННАЯ карта (9.2.7)", result["verdict"])
 
     def test_detect_parts_only(self):
         self.write("map/my_tile_tex.adt", build_split_root())
@@ -256,7 +256,7 @@ class SplitRootTests(WorkspaceTestCase):
         self.assertEqual(info["chunks_mcnk"], 256)
         self.assertEqual(info["chunks_without_height_data"], 0)
         self.assertEqual(info["terrain_height_range"], [50.0, 50.0])
-        self.assertIn("split root", info["format"])
+        self.assertIn("конверченная карта (9.2.7)", info["format"])
         report = run(adt_tools.adt_check("map/northrend_16_12.adt"))
         self.assertEqual(report["warnings"], ["no problems detected"])
 
@@ -333,7 +333,7 @@ class Mh2oReportTests(WorkspaceTestCase):
         layers_44 = [e for e in mh2o["layers"] if tuple(e["chunk"]) == (4, 4)]
         self.assertEqual(len(layers_44), 2)
         self.assertEqual(layers_44[0]["water_cells"], 8)
-        self.assertIn("NOT editable", report["water_note"])
+        self.assertIn("править нельзя", report["water_note"])
 
     def test_fix_water_flags_mh2o_terminal_error(self):
         from _synth import build_mh2o
