@@ -446,6 +446,22 @@ PAGE = r"""<!DOCTYPE html>
   }
   #paths-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
   .paths-row { display: flex; flex-direction: column; gap: 4px; }
+  .welcome { max-width: 560px; }
+  .welcome-title { font-size: 19px; font-weight: 700; margin: 0 0 6px; }
+  .welcome-sub { color: var(--text-dim); font-size: 14px; line-height: 1.5; margin: 0 0 14px; }
+  .welcome-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 14px; }
+  @media (max-width: 640px) { .welcome-grid { grid-template-columns: 1fr; } }
+  .welcome-item {
+    background: var(--bg-panel-2); border: 1px solid var(--border); border-radius: 12px;
+    padding: 9px 12px; font-size: 13.5px; line-height: 1.4;
+  }
+  .welcome-item b { display: block; margin-bottom: 2px; }
+  .welcome-item span { color: var(--text-dim); }
+  .welcome-hint {
+    border-left: 3px solid var(--accent); padding: 6px 12px;
+    color: var(--text-dim); font-size: 13.5px; line-height: 1.5;
+    background: var(--bg-panel-2); border-radius: 0 12px 12px 0;
+  }
   .paths-row label { font-size: 12.5px; color: var(--text-dim); }
   .paths-row input {
     background: var(--bg-panel-2); border: 1px solid transparent; border-radius: 10px;
@@ -1793,7 +1809,17 @@ async function doSend(opts) {
   }
 }
 
-const WELCOME = 'Привет! Я ассистент по редактору карт Noggit Red. Прикрепите файлы кнопкой "+ Файлы" (zip/rar до 1 ГБ), а затем попросите их распаковать, прочитать или изменить — я могу менять рельеф и объекты в файлах карт (ADT). Изменённые файлы вернутся кнопками прямо в чате.';
+const WELCOME = `<div class="welcome"><span class="welcome-title">🗺️ Привет! Я твой ассистент по Noggit Red</span>
+<p class="welcome-sub">Я не консультирую — я сам правлю файлы карт. Скажи, что сделать, и получишь готовые файлы кнопками прямо в чате.</p>
+<div class="welcome-grid">
+<div class="welcome-item"><b>🏔️ Рельеф</b><span>поднять, опустить, плато, чаша — по плитке или сразу по всей карте</span></div>
+<div class="welcome-item"><b>🌲 Объекты</b><span>деревья и постройки: перенести, повернуть, отмасштабировать</span></div>
+<div class="welcome-item"><b>💧 Вода</b><span>найду, где она есть и почему не видна; чиню флаги воды</span></div>
+<div class="welcome-item"><b>🧵 Швы и горизонт</b><span>уберу разрывы между плитками и починю дальний план (WDL)</span></div>
+<div class="welcome-item"><b>🗺️ Превью и поиск</b><span>покажу карту картинкой, найду место по координатам или скриншоту</span></div>
+<div class="welcome-item"><b>📦 Архивы</b><span>rar/zip до 1 ГБ распакую сам, ничего вручную распаковывать не надо</span></div>
+</div>
+<div class="welcome-hint">Прикрепи архив кнопкой <b>+ Файлы</b> (или просто кинь файл в окно чата) и скажи, что сделать — например «подними рельеф на 15 вокруг озера на тайле 17_24». Изменённые файлы придут кнопками в ответе, ничего в Noggit и клиенте я не трогаю.</div></div>`;
 
 function chatDate(ts) {
   const d = new Date(ts * 1000);
