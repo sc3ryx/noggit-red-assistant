@@ -84,10 +84,12 @@ async def adt_batch_terrain(
     center_x: float | None = None,
     center_y: float | None = None,
     radius: float | None = None,
+    dry_run: bool = False,
 ) -> dict[str, object]:
     """Apply one terrain edit to MANY ADT tiles at once. pattern: filename wildcard ("*.adt", "my_map_*.adt").
     mode: "shift" (amount<0 lowers), "dome", "bowl" (need center_x/center_y/radius; world coords work across tile borders),
     "flatten_to" (Z=amount). Edits files in place (same names; previous versions auto-backed up).
+    dry_run: true = report what would change per tile and change NOTHING - use it for wide patterns before applying.
     """
     _require_finite(amount=amount, center_x=center_x, center_y=center_y, radius=radius)
     if mode not in ("shift", "dome", "bowl", "flatten_to"):
@@ -115,12 +117,19 @@ async def adt_batch_terrain(
             changed_vertices = 0
             for mcnk_off in _mcnks(data):
                 pos_x, pos_y, _ = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
-                changed = _edit_mcnk_heights(data, mcnk_off, transform)
+                changed = _edit_mcnk_heights(data, mcnk_off, transform, mutate=not dry_run)
                 if changed:
                     changed_chunks += 1
                     changed_vertices += changed
             if changed_vertices == 0:
                 results.append({"file": _rel(target), "skipped": "nothing in scope"})
+                continue
+            if dry_run:
+                results.append({
+                    "file": _rel(target),
+                    "would_update_chunks": changed_chunks,
+                    "would_update_vertices": changed_vertices,
+                })
                 continue
             out = _batch_edited_path(target)
             out.write_bytes(bytes(data))
@@ -135,7 +144,11 @@ async def adt_batch_terrain(
         except Exception as exc:
             results.append({"file": _rel(target), "error": f"unreadable: {exc}"})
 
-    return _batch_summary(len(tiles), results)
+    summary = _batch_summary(len(tiles), results)
+    if dry_run:
+        summary["dry_run"] = True
+        summary["note"] = "DRY RUN: no files were changed. Re-run with dry_run=false to apply."
+    return summary
 
 
 @agents.tool(model_access="direct")

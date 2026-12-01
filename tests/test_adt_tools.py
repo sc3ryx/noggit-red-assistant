@@ -131,6 +131,15 @@ class TerrainEditTests(WorkspaceTestCase):
             for value in mcvt_values(edited, off):
                 self.assertAlmostEqual(value, -25.0 - pos_z, places=3)
 
+    def test_dry_run_reports_change_without_touching_file(self):
+        self.write("plain.adt", build_adt(height=10.0))
+        before = (self.ws / "plain.adt").read_bytes()
+        result = run(adt_tools.adt_adjust_terrain("plain.adt", "shift", 3.5, dry_run=True))
+        self.assertIn("DRY RUN", result)
+        self.assertIn("3.50", result)
+        self.assertIn("Re-run with dry_run=false", result)
+        self.assertEqual((self.ws / "plain.adt").read_bytes(), before)
+
     def test_chunk_scope_edits_only_selected_chunk(self):
         self.write("plain.adt", build_adt(height=10.0))
         run(adt_tools.adt_adjust_terrain("plain.adt", "shift", 5.0, chunk_ix=3, chunk_iy=7))
@@ -497,6 +506,17 @@ class TerrainGenerationTests(WorkspaceTestCase):
         self.assertGreaterEqual(min(heights), 50.0)
         self.assertLess(min(heights), 52.0)
 
+    def test_shape_dry_run_reports_change_without_touching_file(self):
+        self.write("plain.adt", build_adt(height=50.0))
+        before = (self.ws / "plain.adt").read_bytes()
+        result = run(adt_tools.adt_shape_terrain(
+            "plain.adt", preset="peak", center_x=0.0, center_y=0.0,
+            radius=60.0, height=40.0, noise=0.0, dry_run=True,
+        ))
+        self.assertIn("DRY RUN", result)
+        self.assertIn("Re-run with dry_run=false", result)
+        self.assertEqual((self.ws / "plain.adt").read_bytes(), before)
+
     def test_shape_terrain_validates_args(self):
         self.write("plain.adt", build_adt())
         with self.assertRaises(adt_tools.agents.ToolError):
@@ -529,6 +549,20 @@ class TerrainGenerationTests(WorkspaceTestCase):
         self.write("flat.adt", build_adt(height=50.0))
         with self.assertRaises(adt_tools.agents.ToolError):
             run(adt_tools.adt_erode("flat.adt"))
+
+    def test_erode_dry_run_reports_change_without_touching_file(self):
+        def heights(ix, iy):
+            values = [50.0] * 145
+            if (ix, iy) == (3, 4):
+                values[4 * 9 + 4] = 90.0
+            return values
+
+        self.write("plain.adt", build_adt(chunk_heights=heights))
+        before = (self.ws / "plain.adt").read_bytes()
+        result = run(adt_tools.adt_erode("plain.adt", passes=10, droplets=100, dry_run=True))
+        self.assertIn("DRY RUN", result)
+        self.assertIn("Re-run with dry_run=false", result)
+        self.assertEqual((self.ws / "plain.adt").read_bytes(), before)
 
     def test_erode_profile_overrides_params_and_rejects_unknown(self):
         def heights(ix, iy):

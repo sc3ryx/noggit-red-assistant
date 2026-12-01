@@ -747,11 +747,13 @@ async def adt_shape_terrain(
     terrace: int = 0,
     seed: int = 1,
     out: str | None = None,
+    dry_run: bool = False,
 ) -> str:
     """Generate natural terrain shapes on a WotLK 3.3.5 or split-root ADT, in place
     (auto-backed up, restorable via restore_backup). The shape is ADDED to the current
     heights, so 'height' means how much to RAISE (peak/hill/plateau) or DEEPEN (canyon)
-    relative to the existing terrain, in yards.
+    relative to the existing terrain, in yards. dry_run: true = predict the change and
+    change NOTHING - use it before big shapes.
     preset: "peak" (mountain with sharp ridged crests), "hill" (smooth rounded hill),
     "plateau" (flat top, steep stylized sides), "canyon" (deepening with stepped walls).
     center_x/center_y/radius: area in world yards (same convention as adt_adjust_terrain):
@@ -803,14 +805,24 @@ async def adt_shape_terrain(
 
     changed_chunks = 0
     changed_vertices = 0
+    dry_stats: dict = {"delta_min": None, "delta_max": None}
     for mcnk_off in _mcnks(data):
-        changed = _edit_mcnk_heights(data, mcnk_off, transform)
+        changed = _edit_mcnk_heights(
+            data, mcnk_off, transform, mutate=not dry_run, dry_stats=dry_stats
+        )
         if changed:
             changed_chunks += 1
             changed_vertices += changed
     if changed_vertices == 0:
         raise agents.ToolError(
             "nothing changed: the shape area has no vertices (check center_x/center_y/radius)"
+        )
+    if dry_run:
+        return (
+            f"DRY RUN (no files changed): '{target.relative_to(WORKSPACE_DIR).as_posix()}' "
+            f"would be updated: {changed_chunks} chunks, {changed_vertices} vertices, "
+            f"height delta range [{dry_stats['delta_min']:.2f} .. {dry_stats['delta_max']:.2f}] yards. "
+            "Re-run with dry_run=false to apply (the file will be auto-backed up)."
         )
     result = _edited_path(target, out)
     result.write_bytes(bytes(data))
@@ -866,6 +878,7 @@ async def adt_erode(
     droplets: int = 250,
     seed: int = 7,
     out: str | None = None,
+    dry_run: bool = False,
 ) -> str:
     """Weather the terrain of a WotLK 3.3.5 or split-root ADT: thermal erosion (talus
     slippage smoothens overly steep slopes) plus simple hydraulic droplets (carve small
@@ -876,8 +889,9 @@ async def adt_erode(
     (passes=5, talus=0.6, droplets=200 - light touch). When profile is set it OVERRIDES
     passes/talus/droplets. Manual tuning: passes: 5..40 thermal passes. talus: min height
     difference (yards) that starts slipping - bigger = only the steepest walls erode.
-    droplets: 0..2000 hydraulic droplets (0 = thermal only). Run adt_terrain_qa +
-    adt_check afterwards and wdl_sync_from_adt after big height changes."""
+    droplets: 0..2000 hydraulic droplets (0 = thermal only). dry_run: true = predict the
+    change and change NOTHING. Run adt_terrain_qa + adt_check afterwards and
+    wdl_sync_from_adt after big height changes."""
     if profile:
         if profile not in _ERODE_PROFILES:
             raise agents.ToolError(
@@ -982,12 +996,20 @@ async def adt_erode(
             (old,) = struct.unpack_from("<f", data, value_off)
             new = round(float(value), 4)
             if abs(new - old) > 1e-4:
-                struct.pack_into("<f", data, value_off, new)
+                if not dry_run:
+                    struct.pack_into("<f", data, value_off, new)
                 changed_vertices += 1
 
     if changed_vertices == 0:
         raise agents.ToolError(
             "nothing to erode: terrain is already smooth (no slope above the talus)"
+        )
+    if dry_run:
+        return (
+            f"DRY RUN (no files changed): '{target.relative_to(WORKSPACE_DIR).as_posix()}' "
+            f"would be weathered: {changed_vertices} vertices updated, "
+            f"{seams_before} border mismatches averaged. "
+            "Re-run with dry_run=false to apply (the file will be auto-backed up)."
         )
     result = _edited_path(target, out)
     result.write_bytes(bytes(data))
@@ -1194,6 +1216,8 @@ def _edit_mcnk_heights(
     data: bytearray,
     mcnk_off: int,
     transform,
+    mutate: bool = True,
+    dry_stats: dict | None = None,
 ) -> int:
     cvt_off, cvt_size = _find_subchunk(data, mcnk_off, "MCVT")
     if cvt_off is None:
@@ -1212,8 +1236,19 @@ def _edit_mcnk_heights(
         off_a, off_b = _MCVT_OFFSETS[i]
         new_value = transform(value, pos_x + off_a, pos_y + off_b, pos_z)
         if new_value != value:
-            struct.pack_into("<f", data, value_off, new_value)
+            if mutate:
+                struct.pack_into("<f", data, value_off, new_value)
             changed += 1
+            if dry_stats is not None:
+                delta = new_value - value
+                if dry_stats.get("delta_min") is None:
+                    dry_stats["delta_min"] = delta
+                else:
+                    dry_stats["delta_min"] = min(dry_stats["delta_min"], delta)
+                if dry_stats.get("delta_max") is None:
+                    dry_stats["delta_max"] = delta
+                else:
+                    dry_stats["delta_max"] = max(dry_stats["delta_max"], delta)
     return changed
 
 
@@ -1228,10 +1263,12 @@ async def adt_adjust_terrain(
     chunk_ix: int | None = None,
     chunk_iy: int | None = None,
     out: str | None = None,
+    dry_run: bool = False,
 ) -> str:
     """Edit terrain heights of a WotLK 3.3.5 ADT; edits the file in place (same name; the previous version is auto-backed up and restorable via restore_backup) unless 'out' is given.
     mode: "shift" (amount<0 lowers), "dome" (raise toward center fading to 0 at radius), "bowl" (lower), "flatten_to" (set absolute Z=amount).
     Scope: center_x/center_y + radius (world coords), or chunk_ix/chunk_iy (0-15), or neither = whole tile.
+    dry_run: true = predict the change (chunks, vertices, height delta range) and change NOTHING; use it for big edits before applying.
     Verify with adt_check afterwards.
     """
     target = _resolve(path)
@@ -1263,19 +1300,29 @@ async def adt_adjust_terrain(
 
     changed_chunks = 0
     changed_vertices = 0
+    dry_stats: dict = {"delta_min": None, "delta_max": None}
     for mcnk_off in _mcnks(data):
         if chunk_ix is not None and chunk_iy is not None:
             chunk_index_x, chunk_index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
             if chunk_index_x != chunk_ix or chunk_index_y != chunk_iy:
                 continue
         pos_x, pos_y, _ = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
-        changed = _edit_mcnk_heights(data, mcnk_off, transform)
+        changed = _edit_mcnk_heights(
+            data, mcnk_off, transform, mutate=not dry_run, dry_stats=dry_stats
+        )
         if changed:
             changed_chunks += 1
             changed_vertices += changed
 
     if changed_vertices == 0:
         raise agents.ToolError("nothing changed: no matching chunks with height data in scope")
+    if dry_run:
+        return (
+            f"DRY RUN (no files changed): '{target.relative_to(WORKSPACE_DIR).as_posix()}' "
+            f"would be updated: {changed_chunks} chunks, {changed_vertices} vertices, "
+            f"height delta range [{dry_stats['delta_min']:.2f} .. {dry_stats['delta_max']:.2f}] yards. "
+            "Re-run with dry_run=false to apply (the file will be auto-backed up)."
+        )
     result = _edited_path(target, out)
     result.write_bytes(bytes(data))
     return (

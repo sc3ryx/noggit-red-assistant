@@ -30,6 +30,20 @@ class BatchTerrainTests(WorkspaceTestCase):
         self.assertTrue(result["complete"])
         self.assertNotIn("results_truncated_note", result)
 
+    def test_dry_run_reports_plan_without_touching_files(self):
+        self.make_tiles(2)
+        before = {i: (self.ws / f"map/tile_{i:02d}.adt").read_bytes() for i in range(2)}
+        result = run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", 2.0, dry_run=True))
+        self.assertTrue(result["dry_run"])
+        self.assertIn("DRY RUN", result["note"])
+        self.assertEqual(result["files_saved"], 0)
+        self.assertEqual(result["processed"], 2)
+        for entry in result["results"]:
+            self.assertEqual(entry["would_update_chunks"], 256)
+            self.assertGreater(entry["would_update_vertices"], 0)
+        for i in range(2):
+            self.assertEqual((self.ws / f"map/tile_{i:02d}.adt").read_bytes(), before[i])
+
     def test_batch_shift_values_are_exact(self):
         self.make_tiles(2)
         run(map_batch_tools.adt_batch_terrain("map/*.adt", "shift", -4.0))

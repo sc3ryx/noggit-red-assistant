@@ -17,8 +17,23 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 from mistralai import agents
 
-from adt_tools import TILE_SIZE, _find_subchunk, _load_adt, _mcnks, _mh2o_summary, _resolve, adt_check
-from workspace_tools import WORKSPACE_DIR, backup_file, match_pattern, resolve_in_workspace
+from adt_tools import (
+    TILE_SIZE,
+    _find_subchunk,
+    _global_height_grid,
+    _load_adt,
+    _mcnks,
+    _mh2o_summary,
+    _resolve,
+    adt_check,
+)
+from workspace_tools import (
+    BACKUPS_DIR,
+    WORKSPACE_DIR,
+    backup_file,
+    match_pattern,
+    resolve_in_workspace,
+)
 
 CHUNK_SIZE = TILE_SIZE / 16.0
 UNIT = CHUNK_SIZE / 8.0
@@ -594,3 +609,65 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
     if skipped:
         lines.append(f"\u041f\u0440\u043e\u043f\u0443\u0449\u0435\u043d\u043e \u043d\u0435\u043f\u043e\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u043c\u044b\u0445 \u0444\u0430\u0439\u043b\u043e\u0432: {len(skipped)} (\u043d\u0430\u043f\u0440\u0438\u043c\u0435\u0440, {skipped[0]}).")
     return "\n".join(lines)
+
+
+@agents.tool(model_access="direct")
+async def adt_diff_preview(path: str, backup: str = "") -> str:
+    """Render a PNG showing height differences between an edited ADT tile and its pre-edit
+    backup: red = raised, blue = lowered, gray = unchanged. Attach the file to the reply
+    after terrain edits so the user sees what changed. backup: optional file name from
+    list_backups (default: the newest backup of this tile)."""
+    target = _resolve(path)
+    rel = target.relative_to(WORKSPACE_DIR)
+    backup_dir = BACKUPS_DIR / rel.parent
+    if backup:
+        if "/" in backup or "\\" in backup or ".." in backup:
+            raise agents.ToolError("backup must be a file name from list_backups, not a path")
+        backup_path = backup_dir / backup
+        if not backup_path.is_file():
+            raise agents.ToolError(
+                f"бэкап '{backup}' не найден для '{rel.as_posix()}' - возьми точное имя из list_backups"
+            )
+    else:
+        candidates = sorted(
+            backup_dir.glob(f"{rel.stem}.*{rel.suffix}.bak"),
+            key=lambda p: p.stat().st_mtime,
+        )
+        if not candidates:
+            raise agents.ToolError(
+                f"для '{rel.as_posix()}' нет бэкапа - сравнивать не с чем (файл не редактировался в приложении)"
+            )
+        backup_path = candidates[-1]
+    before, _ = _global_height_grid(backup_path.read_bytes())
+    after, _ = _global_height_grid(_load_adt(target))
+    deltas: list[tuple[int, int, float]] = []
+    max_abs = 0.0
+    for gy in range(129):
+        for gx in range(129):
+            b, a = before[gy][gx], after[gy][gx]
+            if b is None or a is None:
+                continue
+            d = a - b
+            if abs(d) > 1e-4:
+                deltas.append((gy, gx, d))
+                max_abs = max(max_abs, abs(d))
+    if not deltas:
+        raise agents.ToolError(
+            f"высоты '{rel.as_posix()}' и бэкапа '{backup_path.name}' совпадают - правок рельефа нет"
+        )
+    img = Image.new("RGB", (129, 129), (40, 40, 48))
+    px = img.load()
+    for gy, gx, d in deltas:
+        intensity = abs(d) / max_abs
+        v = int(70 + 185 * intensity)
+        px[gx, gy] = (v, 60, 60) if d > 0 else (60, 60, v)
+    img = img.resize((516, 516), Image.NEAREST)
+    out_rel = rel.with_name(f"{rel.stem}_diff.png")
+    img.save(WORKSPACE_DIR / out_rel)
+    up = max(d for _, _, d in deltas)
+    down = min(d for _, _, d in deltas)
+    return (
+        f"Diff preview saved: '{out_rel.as_posix()}' - красным поднято до +{up:.1f} ярдов, "
+        f"синим опущено до {down:.1f} ярдов (сравнение с бэкапом '{backup_path.name}'). "
+        "Приложи этот файл к ответу пользователю."
+    )

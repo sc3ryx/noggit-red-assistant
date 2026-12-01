@@ -4,6 +4,7 @@ import unittest
 import zipfile
 from unittest import mock
 
+import adt_tools
 import map_tools
 import workspace_tools
 
@@ -134,6 +135,54 @@ class MapToolsTest(WorkspaceTestCase):
         self.write("map_20_21.adt", bytes(data))
         report = asyncio.run(map_tools.adt_validate_after_edit.invoke(path="map_20_21.adt"))
         self.assertIn("замечаний", report)
+
+
+class DiffPreviewTest(WorkspaceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.backups = workspace_tools.BACKUPS_DIR
+        patches = [
+            mock.patch.object(map_tools, "WORKSPACE_DIR", self.ws),
+            mock.patch.object(map_tools, "BACKUPS_DIR", self.backups),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def _edited_tile(self, name="plain.adt"):
+        self.write(name, _synth.build_adt(height=50.0))
+        return asyncio.run(adt_tools.adt_adjust_terrain(name, "shift", 10.0))
+
+    def test_diff_preview_renders_png_after_edit(self):
+        self._edited_tile()
+        result = asyncio.run(map_tools.adt_diff_preview.invoke(path="plain.adt"))
+        self.assertIn("plain_diff.png", result)
+        self.assertIn("красным", result)
+        out = self.ws / "plain_diff.png"
+        self.assertTrue(out.is_file())
+        self.assertGreater(out.stat().st_size, 0)
+
+    def test_diff_preview_explicit_backup_name(self):
+        self._edited_tile()
+        backup = sorted(self.backups.glob("plain.*.adt.bak"))[-1].name
+        result = asyncio.run(map_tools.adt_diff_preview.invoke(path="plain.adt", backup=backup))
+        self.assertIn(backup, result)
+
+    def test_diff_preview_rejects_path_in_backup(self):
+        self._edited_tile()
+        with self.assertRaises(map_tools.agents.ToolError):
+            asyncio.run(map_tools.adt_diff_preview.invoke(path="plain.adt", backup="../x.bak"))
+
+    def test_diff_preview_without_backup_fails(self):
+        self.write("fresh.adt", _synth.build_adt(height=50.0))
+        with self.assertRaises(map_tools.agents.ToolError):
+            asyncio.run(map_tools.adt_diff_preview.invoke(path="fresh.adt"))
+
+    def test_diff_preview_identical_heights_fails(self):
+        self.write("same.adt", _synth.build_adt(height=50.0))
+        workspace_tools.backup_file(self.ws / "same.adt")
+        with self.assertRaises(map_tools.agents.ToolError):
+            asyncio.run(map_tools.adt_diff_preview.invoke(path="same.adt"))
 
 
 class ArchiveListTest(WorkspaceTestCase):
