@@ -106,6 +106,18 @@ def _is_groq() -> bool:
     return os.environ.get("NOGGIT_BACKEND", "").strip().lower() == "groq"
 
 
+def _client_path_hint(folder: str) -> str:
+    f = (folder or "").replace("/", "\\").lower()
+    if ":\\" in f or f.startswith("\\\\") or "\\world\\" in f:
+        return (
+            " Это абсолютный путь с диска - рабочие инструменты видят ТОЛЬКО папку workspace приложения. "
+            "Для файлов из сохранённых папок (клиент 3.3.5, Noggit Red, upconverter) вызывай "
+            "locate_map_files(map_name='<имя карты>') - он ищет по всем сохранённым путям, включая вложенные "
+            "World\\Maps, а скопировать найденное позволяет copy_map_files. Сохранённые пути показывает show_paths."
+        )
+    return " Если файлы лежат в папке клиента 3.3.5 или Noggit Red, а не в workspace - используй locate_map_files."
+
+
 @agents.tool(model_access="direct")
 async def list_workspace_files(folder: str = "") -> list[dict[str, object]]:
     """List workspace files with sizes, including files unpacked from archives (unpacked/).
@@ -120,6 +132,7 @@ async def list_workspace_files(folder: str = "") -> list[dict[str, object]]:
             top = sorted({n.split("/")[0] for n in (f["name"] for f in files)})
             raise agents.ToolError(
                 f"В рабочей папке нет файлов в '{folder}'. Папки верхнего уровня: {', '.join(top[:20])}."
+                + _client_path_hint(folder)
             )
         files = matched
     budget = 12000 if not _is_groq() else 4000
@@ -158,6 +171,7 @@ async def search_workspace_files(pattern: str, folder: str = "") -> dict[str, ob
             top = sorted({n.split("/")[0] for n in (f["name"] for f in list_files(include_unpacked=True))})
             raise agents.ToolError(
                 f"В рабочей папке нет файлов в '{folder}'. Папки верхнего уровня: {', '.join(top[:20])}."
+                + _client_path_hint(folder)
             )
     mask_l = mask.lower().strip("/")
     matched = [

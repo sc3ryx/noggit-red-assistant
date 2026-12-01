@@ -3313,6 +3313,9 @@ async def chat(request: Request) -> StreamingResponse:
                     full_message += FAST_SUFFIX
 
                 turn_counter = [0]
+                tool_call_count = [0]
+                tool_error_count = [0]
+                tool_error_names: list[str] = []
                 partial_text = [""]
                 stalled = [None]
                 stage_names: list[str] = []
@@ -3335,6 +3338,7 @@ async def chat(request: Request) -> StreamingResponse:
                         if entry.__class__.__name__ == "UnknownEntry":
                             queue.put_nowait({"stage": "🤔 Думаю над ответом…"})
                         elif entry.__class__.__name__ == "ToolCallEntry":
+                            tool_call_count[0] += 1
                             stage = _stage_for_tool(entry.name)
                             stage_names.append(stage)
                             try:
@@ -3369,6 +3373,9 @@ async def chat(request: Request) -> StreamingResponse:
                                 except Exception:
                                     err_text = ""
                                 if err_text:
+                                    tool_error_count[0] += 1
+                                    if len(tool_error_names) < 8:
+                                        tool_error_names.append(tool_name)
                                     _diag("TOOL_ERROR", f"{tool_name}: {err_text[:4000]}")
                             else:
                                 try:
@@ -3661,7 +3668,9 @@ async def chat(request: Request) -> StreamingResponse:
                         _diag(
                             "DONE",
                             f"ответ {len(reply_text)} символов за {time.monotonic() - started_at:.0f} с, "
-                            f"шагов={turn_counter[0]}",
+                            f"шагов={turn_counter[0]}, вызовов_инструментов={tool_call_count[0]}, "
+                            f"ошибок_инструментов={tool_error_count[0]}"
+                            + (f" ({', '.join(tool_error_names)})" if tool_error_names else ""),
                         )
                         yield json.dumps(
                             {

@@ -154,3 +154,38 @@ class ExportEditedFilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LocateDeepMapFilesTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name)
+        patcher = mock.patch.object(paths_tools, "_PATHS_FILE", base / "paths.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.root = base / "Circlel"
+        (self.root / "Data").mkdir(parents=True)
+        (self.root / "Data" / "patch-4.MPQ").write_bytes(b"x")
+        deep = self.root / "server" / "client" / "World" / "Maps" / "northrend"
+        deep.mkdir(parents=True)
+        for name in ("northrend_00_00.adt", "northrend.wdt", "northrend.wdl"):
+            (deep / name).write_bytes(b"x")
+
+    def test_locate_finds_maps_deeper_than_root_world_maps(self):
+        run(paths_tools.set_paths(client_wotlk=str(self.root)))
+        report = run(paths_tools.locate_map_files("northrend"))
+        by_key = {loc["key"]: loc for loc in report["locations"]}
+        self.assertEqual(by_key["client_wotlk"]["counts"]["root"], 1)
+        self.assertEqual(by_key["client_wotlk"]["counts"]["wdt"], 1)
+        self.assertEqual(by_key["client_wotlk"]["counts"]["wdl"], 1)
+
+    def test_locate_ignores_data_folder_and_missing_maps(self):
+        data_map = self.root / "Data" / "World" / "Maps" / "northrend"
+        data_map.mkdir(parents=True)
+        (data_map / "northrend_01_01.adt").write_bytes(b"x")
+        run(paths_tools.set_paths(client_wotlk=str(self.root)))
+        report = run(paths_tools.locate_map_files("kalimdor"))
+        by_key = {loc["key"]: loc for loc in report["locations"]}
+        self.assertEqual(by_key["client_wotlk"]["files_found"], 0)

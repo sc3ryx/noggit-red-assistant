@@ -10,6 +10,7 @@ Four user-configured locations:
 """
 
 import json
+import os
 import re
 import shutil
 from datetime import datetime
@@ -22,6 +23,43 @@ _PATHS_FILE = Path(__file__).resolve().parent / "paths.json"
 _PART_SUFFIXES = {"tex": "_tex", "obj": "_obj", "lod": "_lod"}
 _TILE_REST_RE = re.compile(r"^\d{1,2}_\d{1,2}")
 _FOUND_CAP = 500
+_PRUNE_DIRS = {
+    "data", "cache", "logs", "errors", "wdb", "webcache", "interface",
+    "screenshots", "temp", "tmp", "unpacked", "backups", "__pycache__",
+}
+_WALK_MAX_DEPTH = 6
+
+
+def _pruned_walk(base: Path):
+    base_depth = len(base.parts)
+    for dirpath, dirnames, filenames in os.walk(base):
+        if len(Path(dirpath).parts) - base_depth >= _WALK_MAX_DEPTH:
+            dirnames[:] = []
+        dirnames[:] = [d for d in dirnames if d.lower() not in _PRUNE_DIRS and not d.startswith(".")]
+        for name in filenames:
+            yield Path(dirpath) / name
+
+
+def _map_search_bases(root: Path, map_name: str) -> list[Path]:
+    bases = [root / "World" / "Maps" / map_name]
+    root_depth = len(root.parts)
+    lower_map = map_name.lower()
+    try:
+        for dirpath, dirnames, _ in os.walk(root):
+            depth = len(Path(dirpath).parts) - root_depth
+            if depth >= _WALK_MAX_DEPTH:
+                dirnames[:] = []
+                continue
+            dirnames[:] = [d for d in dirnames if d.lower() not in _PRUNE_DIRS and not d.startswith(".")]
+            if Path(dirpath).name.lower() == "maps":
+                for name in dirnames:
+                    if name.lower() == lower_map:
+                        candidate = Path(dirpath) / name
+                        if candidate not in bases:
+                            bases.append(candidate)
+    except OSError:
+        pass
+    return bases
 
 
 def load_paths() -> dict[str, str]:
@@ -69,21 +107,33 @@ def _find_map_files(root: Path, map_name: str) -> list[Path]:
     if not root.is_dir():
         return []
     found: list[Path] = []
-    for base in (root / "World" / "Maps" / map_name, root):
+    seen: set[Path] = set()
+    lower_map = map_name.lower()
+
+    def _collect(paths) -> None:
+        for path in paths:
+            if len(found) >= _FOUND_CAP:
+                return
+            if not path.is_file() or path in seen:
+                continue
+            if _map_kind(path.stem.lower(), path.suffix.lower(), lower_map):
+                seen.add(path)
+                found.append(path)
+
+    for base in _map_search_bases(root, map_name):
         if not base.is_dir():
             continue
         try:
-            for path in base.rglob("*"):
-                if len(found) >= _FOUND_CAP:
-                    return found
-                if not path.is_file():
-                    continue
-                if _map_kind(path.stem.lower(), path.suffix.lower(), map_name.lower()):
-                    found.append(path)
+            _collect(base.rglob("*"))
         except OSError:
             continue
-        if found and base != root:
+        if found:
             return found
+    if root.is_dir():
+        try:
+            _collect(_pruned_walk(root))
+        except OSError:
+            pass
     return found
 
 
@@ -217,7 +267,7 @@ async def locate_map_files(map_name: str) -> dict[str, object]:
                 "Частей _tex/_obj нет - текстуры и объекты этой карты недоступны; попроси пользователя "
                 "добавить их из папки карты Noggit Red (World/Maps) или пересохранить карту в Noggit Red."
                 if total_root
-                else "Root-тайлы не найдены ни в одной папке - проверь пути через show_paths."
+                else "Root-тайлы не найдены ни в одной папке (иск included вложенные World\\Maps) - проверь пути через show_paths и покажи пользователю, какие карты реально лежат в сохранённых папках."
             )
         )
     )

@@ -1117,6 +1117,12 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 
 _loop_guard: dict[str, int] = {}
 _LOOP_GUARD_LIMIT = 3
+_LOOP_NAME_LIMIT = 6
+_INFO_TOOLS = {
+    "show_paths", "list_workspace_files", "search_workspace_files",
+    "adt_detect_format", "search_chat_history", "list_archive_contents",
+    "list_backups", "get_hotkey", "backend_info",
+}
 
 
 def reset_tool_loop_guard() -> None:
@@ -1171,21 +1177,29 @@ def _guard_tool(tool: Any) -> None:
             )
         key = _key_of(hkwargs)
         _loop_guard[key] = _loop_guard.get(key, 0) + 1
+        name_calls = sum(count for k, count in _loop_guard.items() if k.startswith(tool_name + ":"))
         if len(_loop_guard) > 256:
             reset_tool_loop_guard()
             _loop_guard[key] = _LOOP_GUARD_LIMIT
-        if _loop_guard[key] >= _LOOP_GUARD_LIMIT:
+        if _loop_guard[key] >= _LOOP_GUARD_LIMIT or (tool_name in _INFO_TOOLS and name_calls > _LOOP_NAME_LIMIT):
             if sum(_loop_guard.values()) >= 8:
                 raise agents.ToolError(
                     "TERMINAL: the agent is thrashing (>=8 blocked repeats this run). STOP calling "
                     "tools entirely. Write the final answer to the user now: state what you found, "
                     "what is missing, and ask the ONE question you need."
                 )
+            hint = (
+                " This is a read-only info tool: its result does not change between calls unless files "
+                "changed. Use the result you already have, or switch to a DIFFERENT tool."
+                if tool_name in _INFO_TOOLS
+                else ""
+            )
             raise agents.ToolError(
                 f"LOOP GUARD: '{tool_name}' was already called with these exact arguments and "
                 "returned the same result. Calling it again is FORBIDDEN. Use the result you "
                 "already have and move on: perform the actual edit the user asked for, or write "
                 "the final answer to the user right now."
+                + hint
             )
 
     if is_async:
