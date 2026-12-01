@@ -607,11 +607,24 @@ async def copy_map_files(map_name: str, destination: str = "", kinds: str = "roo
         except shutil.SameFileError:
             skipped += 1
             continue
+    copied_names = sorted(selected)
+    # A full map copy can be thousands of files: the harness truncates huge tool
+    # results, the model stops seeing the destination and repeats the call. Cap
+    # the name list and lead with the destination and counts.
+    copied_shown = copied_names[:12]
+    more = len(copied_names) - len(copied_shown)
     return {
         "destination": str(dest),
-        "copied": sorted(selected),
         "copied_count": len(selected) - skipped,
         "already_in_place": skipped,
+        "map": map_name,
+        "copied": copied_shown,
+        "copied_total": len(copied_names),
+        "note": (
+            f"Файлы лежат в {dest} — используй ЭТИ пути (unpacked/{map_name}/...), "
+            "не имя зоны. " + (f"Показаны первые {len(copied_shown)} из {len(copied_names)}; " if more > 0 else "")
+            + "точный список — search_workspace_files."
+        ),
     }
 
 
