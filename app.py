@@ -30,6 +30,7 @@ from starlette.routing import Route
 
 import chat_store
 import knowledge_refresh
+import knowledge_tools
 import main
 import paths_tools
 import quota
@@ -455,6 +456,7 @@ PAGE = r"""<!DOCTYPE html>
   .msg.welcome-msg .welcome { max-width: none; margin: 0 auto; }
   .msg.welcome-msg .welcome-item, .msg.welcome-msg .welcome-hint { text-align: left; }
   .welcome-title { font-size: 19px; font-weight: 700; margin: 0 0 6px; }
+  .welcome-title .accent-red { color: #e0524d; }
   .welcome-sub { color: var(--text-dim); font-size: 14px; line-height: 1.5; margin: 0 0 14px; }
   .welcome-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 14px; }
   @media (max-width: 640px) { .welcome-grid { grid-template-columns: 1fr; } }
@@ -478,10 +480,39 @@ PAGE = r"""<!DOCTYPE html>
   .paths-row input:focus { border-color: var(--accent-soft); }
   #paths-foot { display: flex; align-items: center; gap: 10px; padding: 0 18px 16px; }
   #paths-status { color: var(--text-faint); font-size: 12.5px; flex: 1; }
+  #kb-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px; font-weight: 600; font-size: 15px;
+    border-bottom: 1px solid var(--bg-panel-2);
+  }
+  #kb-head button { background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 14px; }
+  #kb-head button:hover { color: var(--text); }
+  #kb-body { padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+  #kb-searchrow { display: flex; gap: 8px; }
+  #kb-query {
+    flex: 1; background: var(--bg-panel-2); border: 1px solid transparent; border-radius: 10px;
+    color: var(--text); padding: 9px 11px; font-size: 13.5px; outline: none;
+  }
+  #kb-query:focus { border-color: var(--accent-soft); }
+  .kb-row {
+    background: var(--bg-panel-2); border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 12px; font-size: 13px; line-height: 1.45; cursor: pointer;
+  }
+  .kb-row:hover { border-color: rgba(224, 82, 77, .55); }
+  .kb-row b { display: block; margin-bottom: 2px; }
+  .kb-row .kb-meta { color: var(--text-faint); font-size: 11.5px; display: block; margin-bottom: 4px; }
+  .kb-row .kb-text { color: var(--text-dim); }
+  #kb-view {
+    background: var(--bg-panel-2); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap;
+    max-height: 42vh; overflow-y: auto; color: var(--text-dim);
+    font-family: inherit;
+  }
   #newchat,
   #backupsbtn,
   #diagbtn,
-  #pathsbtn {
+  #pathsbtn,
+  #kbbtn {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -496,7 +527,7 @@ PAGE = r"""<!DOCTYPE html>
     font-size: 14px;
     box-shadow: none;
   }
-  #newchat:hover, #backupsbtn:hover, #diagbtn:hover, #pathsbtn:hover { background: var(--bg-panel-2); color: var(--text); transform: none; box-shadow: none; }
+  #newchat:hover, #backupsbtn:hover, #diagbtn:hover, #pathsbtn:hover, #kbbtn:hover { background: var(--bg-panel-2); color: var(--text); transform: none; box-shadow: none; }
   #chatitems { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 3px 8px; }
   .chat-item {
     padding: 9px 11px;
@@ -648,6 +679,7 @@ PAGE = r"""<!DOCTYPE html>
   #export,
   #bkmodal,
   #diagmodal,
+  #kbmodal,
   #pathsmodal {
     position: fixed; inset: 0;
     background: rgba(10, 10, 12, .65);
@@ -681,11 +713,13 @@ PAGE = r"""<!DOCTYPE html>
   #export[hidden],
   #bkmodal[hidden],
   #diagmodal[hidden],
+  #kbmodal[hidden],
   #pathsmodal[hidden] { display: none; }
   #modal-card,
   #export-card,
   #bk-card,
   #diag-card,
+  #kb-card,
   #paths-card {
     width: min(720px, 92vw);
     max-height: 82vh;
@@ -1002,6 +1036,7 @@ PAGE = r"""<!DOCTYPE html>
     <button id="backupsbtn" title="Посмотреть и восстановить бэкапы файлов">🗄 Бэкапы</button>
     <button id="diagbtn" title="Журнал работы агента: этапы и ошибки — покажи его мне, если агент завис">🔧 Журнал диагностики</button>
     <button id="pathsbtn" title="Папки: клиент 3.3.5, Noggit Red, MapUpconverter и куда падает результат конвертации">📁 Пути к папкам</button>
+    <button id="kbbtn" title="База знаний: поиск по справочникам WoW/Noggit — те же документы, что использует агент">📚 База знаний</button>
     <div id="modelbox">
       <button id="model-btn" title="Модель агента">
         <span id="model-cur">Модель…</span>
@@ -1152,6 +1187,23 @@ PAGE = r"""<!DOCTYPE html>
       </span>
     </div>
     <div id="diag-body"><pre id="diag-pre">Загрузка...</pre></div>
+  </div>
+</div>
+
+<div id="kbmodal" hidden>
+  <div id="kb-card">
+    <div id="kb-head">
+      <span>📚 База знаний</span>
+      <button id="kb-close" title="Закрыть">✕</button>
+    </div>
+    <div id="kb-body">
+      <div id="kb-searchrow">
+        <input id="kb-query" placeholder="Например: вода в 9.2.7, швы между тайлами, MCNK, конвертация">
+        <button id="kb-go" class="exp-btn primary">Найти</button>
+      </div>
+      <div id="kb-results"></div>
+      <pre id="kb-view" hidden></pre>
+    </div>
   </div>
 </div>
 
@@ -1828,10 +1880,10 @@ async function doSend(opts) {
   }
 }
 
-const WELCOME = `<div class="welcome"><span class="welcome-title">🗺️ Привет! Я твой ассистент по Noggit Red</span>
+const WELCOME = `<div class="welcome"><span class="welcome-title">🗺️ Привет! Я твой Noggit <span class="accent-red">Red</span> Ассистент</span>
 <p class="welcome-sub">Я не консультирую и не рассказываю, «как сделать самому», — я сам правлю файлы карт. Скажи словами, что нужно, и получишь готовые файлы кнопками прямо в ответе.</p>
 <div class="welcome-grid">
-<div class="welcome-item"><b>🏔️ Рельеф</b><span>подниму, опущу, сделаю плато или чашу — на одной плитке или сразу на всей карте, даже там, где плитки граничат</span></div>
+<div class="welcome-item"><b>🏔️ Рельеф</b><span>сгенерирую гору, холм, плато или ущелье под стилистику зоны, добавлю эрозию и выветривание, подниму/опущу любой участок — на одной плитке или сразу на всей карте</span></div>
 <div class="welcome-item"><b>🌲 Объекты</b><span>перенесу, поверну или увеличу деревья и постройки (M2 и WMO) в выбранном месте</span></div>
 <div class="welcome-item"><b>💧 Вода</b><span>найду, где на карте есть вода и почему её не видно; чиню испорченные флаги воды. Уровень и форму воды меняет только сам Noggit Red — я честно скажу, где именно</span></div>
 <div class="welcome-item"><b>🧵 Швы и горизонт</b><span>уберу разрывы рельефа на стыках плиток и починю дальний горизонт (файлы WDL)</span></div>
@@ -2350,6 +2402,64 @@ const pathsModal = document.getElementById('pathsmodal');
 document.getElementById('paths-close').onclick = () => { pathsModal.hidden = true; };
 pathsModal.onclick = e => { if (e.target === pathsModal) pathsModal.hidden = true; };
 document.getElementById('pathsbtn').onclick = openPaths;
+
+const kbModal = document.getElementById('kbmodal');
+document.getElementById('kb-close').onclick = () => { kbModal.hidden = true; };
+kbModal.onclick = e => { if (e.target === kbModal) kbModal.hidden = true; };
+document.getElementById('kbbtn').onclick = () => {
+  if (busy) { showBusyWarn('⚠️ Дождись ответа агента — потом открой базу знаний.'); return; }
+  kbModal.hidden = false;
+  document.getElementById('kb-view').hidden = true;
+  document.getElementById('kb-results').innerHTML = '<span class="empty">Введи запрос — поиск по базе такой же, как у агента. Клик по результату откроет документ целиком.</span>';
+  document.getElementById('kb-query').focus();
+};
+
+document.getElementById('kb-go').onclick = kbSearch;
+document.getElementById('kb-query').addEventListener('keydown', e => { if (e.key === 'Enter') kbSearch(); });
+
+async function kbSearch() {
+  const q = document.getElementById('kb-query').value.trim();
+  if (!q) return;
+  const list = document.getElementById('kb-results');
+  const view = document.getElementById('kb-view');
+  list.innerHTML = '<span class="empty">Ищу...</span>';
+  view.hidden = true;
+  try {
+    const r = await fetch('/api/kb/search?q=' + encodeURIComponent(q));
+    const d = await r.json();
+    list.innerHTML = '';
+    if (d.error) { list.innerHTML = '<span class="empty">' + d.error + '</span>'; return; }
+    if (!d.results.length) {
+      list.innerHTML = '<span class="empty">Ничего не нашлось. Попробуй другими словами: вода, тайл, швы, MH2O, конвертация, горячие клавиши.</span>';
+      return;
+    }
+    for (const item of d.results) {
+      const row = document.createElement('div');
+      row.className = 'kb-row';
+      const title = document.createElement('b');
+      title.textContent = item.title || item.doc;
+      const meta = document.createElement('span');
+      meta.className = 'kb-meta';
+      meta.textContent = [item.doc, item.category, item.wow_version, item.credibility].filter(Boolean).join(' · ');
+      const text = document.createElement('div');
+      text.className = 'kb-text';
+      text.textContent = String(item.text || '').slice(0, 400);
+      row.append(title, meta, text);
+      row.onclick = async () => {
+        view.hidden = false;
+        view.textContent = 'Загружаю...';
+        try {
+          const dr = await fetch('/api/kb/doc?name=' + encodeURIComponent(item.doc));
+          const dd = await dr.json();
+          view.textContent = dd.text || dd.error || 'Документ пуст.';
+        } catch (e) { view.textContent = 'Ошибка загрузки документа.'; }
+      };
+      list.appendChild(row);
+    }
+  } catch (e) {
+    list.innerHTML = '<span class="empty">Ошибка поиска.</span>';
+  }
+}
 
 async function openPaths() {
   const st = document.getElementById('paths-status');
@@ -3746,6 +3856,30 @@ async def backups_list(request: Request) -> JSONResponse:
     return JSONResponse(items)
 
 
+async def kb_search(request: Request) -> JSONResponse:
+    query = (request.query_params.get("q") or "").strip()
+    if not query:
+        return JSONResponse({"results": []})
+    try:
+        results = knowledge_tools._search(query)[:12]
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=500)
+    for item in results:
+        item["text"] = str(item.get("text", ""))[:400]
+    return JSONResponse({"results": results})
+
+
+async def kb_doc(request: Request) -> JSONResponse:
+    name = (request.query_params.get("name") or "").strip()
+    if not name:
+        return JSONResponse({"error": "не указан документ"}, status_code=400)
+    try:
+        doc = await knowledge_tools.get_document.invoke(name=name)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+    return JSONResponse(doc)
+
+
 async def backups_restore(request: Request) -> JSONResponse:
     body = await request.json()
     name = (body.get("name") or "").strip()
@@ -4316,6 +4450,8 @@ app = Starlette(
         Route("/api/chats/{cid}", chat_by_id, methods=["GET", "DELETE"]),
         Route("/api/diagnostics/clear", diagnostics_clear, methods=["POST"]),
         Route("/api/diagnostics", diagnostics),
+        Route("/api/kb/search", kb_search),
+        Route("/api/kb/doc", kb_doc),
         Route("/api/backups", backups_list),
         Route("/api/backups/restore", backups_restore, methods=["POST"]),
         Route("/api/preview/{name:path}", preview),

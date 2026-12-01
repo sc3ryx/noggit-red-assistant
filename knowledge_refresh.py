@@ -21,6 +21,10 @@ QUERIES = (
     "Noggit Red tutorial guide map editing",
     "Noggit 3.3.5 ADT errors fix",
     "Noggit Red github issues",
+    "wowdev wiki ADT v18 MH2O format",
+    "MapUpconverter 3.3.5 to 9.2.7 issues",
+    "WoW ADT MCAL texture layers editing",
+    "WoW terrain seams between ADT tiles fix",
 )
 FETCH_PER_QUERY = 2
 MAX_CHARS = 1500

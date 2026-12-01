@@ -134,6 +134,13 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
     "текстуры": ("texture", "blp", "mcly"),
     "текстура": ("texture", "blp"),
     "texture": ("текстура", "blp"),
+    "textures": ("текстуры", "texture", "blp"),
+    "crash": ("краш", "вылет", "клиент"),
+    "вылет": ("crash", "краш"),
+    "вылета": ("crash",),
+    "краш": ("crash", "вылет"),
+    "клиент": ("client",),
+    "client": ("клиент",),
     "объект": ("m2", "wmo", "doodad"),
     "объекты": ("m2", "wmo", "doodad"),
     "doodad": ("m2", "объекты"),
@@ -344,3 +351,48 @@ async def get_document(name: str) -> dict[str, object]:
     meta = _doc_meta(path.stem)
     text = path.read_text(encoding="utf-8")[:TEXT_CAP]
     return {**meta, "doc": path.stem, "text": text}
+
+
+_ERRORS_DOC = "11_errors_catalog"
+
+
+def _parse_error_entries() -> list[dict[str, str]]:
+    path = KNOWLEDGE_DIR / f"{_ERRORS_DOC}.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    entries: list[dict[str, str]] = []
+    for part in text.split("\n## ")[1:]:
+        head, _, body = part.partition("\n")
+        symptom = head.replace("Симптом:", "").strip()
+        if symptom:
+            entries.append({"symptom": symptom, "text": f"Симптом: {symptom}\n{body}".strip()})
+    return entries
+
+
+@agents.tool(model_access="direct")
+async def diagnose(symptom: str) -> list[dict[str, object]]:
+    """Diagnose a WoW/Noggit problem by its symptom in plain language (Russian or English),
+    e.g. 'вода видна в Noggit, но в клиенте её нет', 'текстуры пропадают при отдалении',
+    'клиент крашится при загрузке карты', 'client crash on map load'. Matches entries of the
+    verified error catalog: symptom -> likely causes -> diagnostics -> fix -> sources ->
+    credibility. Returns up to 3 best entries; EMPTY list means no known entry - then use
+    search_knowledge or web_search, and never present a guess as an established cause."""
+    symptom = (symptom or "").strip()
+    if not symptom:
+        raise agents.ToolError("Опиши симптом проблемы, например 'вода есть в Noggit, но нет в клиенте'.")
+    terms = _expand_terms(symptom)
+    if not terms:
+        terms = [symptom.lower()]
+    scored: list[tuple[int, dict[str, str]]] = []
+    for entry in _parse_error_entries():
+        haystack = f"{entry['symptom']}\n{entry['text']}".lower()
+        score = sum(1 for term in terms if term in haystack)
+        if score:
+            scored.append((score, entry))
+    scored.sort(key=lambda pair: (-pair[0], len(pair[1]["symptom"])))
+    return [
+        {"symptom": entry["symptom"], "text": entry["text"][:3000], "matched_terms": score}
+        for score, entry in scored[:3]
+    ]

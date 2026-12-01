@@ -86,6 +86,14 @@ def _find_map_files(root: Path, map_name: str) -> list[Path]:
     return found
 
 
+def find_map_files(root: str | Path, map_name: str) -> list[Path]:
+    return _find_map_files(Path(root), map_name)
+
+
+def map_file_kind(stem: str, suffix: str, map_name: str) -> str | None:
+    return _map_kind(stem.lower(), suffix.lower(), map_name.lower())
+
+
 def _summarize(root: Path, map_name: str) -> dict[str, object]:
     files = _find_map_files(root, map_name)
     counts = {"root": 0, "tex": 0, "obj": 0, "lod": 0, "wdt": 0, "wdl": 0}

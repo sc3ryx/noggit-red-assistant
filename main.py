@@ -83,8 +83,10 @@ from adt_tools import (
     adt_detect_format,
     adt_edit_doodads,
     adt_edit_wmos,
+    adt_erode,
     adt_fix_water_flags,
     adt_info,
+    adt_shape_terrain,
     adt_terrain_qa,
     adt_terrain_report,
     adt_water_report,
@@ -92,11 +94,12 @@ from adt_tools import (
 from crash_tools import analyze_crash_log
 from history_tools import search_chat_history
 from diagram_tools import annotate_screenshot, draw_diagram
-from knowledge_tools import get_document, search_knowledge
+from knowledge_tools import diagnose, get_document, search_knowledge
 from client_tools import install_map_to_client
 from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_terrain
 from map_tools import adt_check_seams, adt_fix_seams, adt_validate_after_edit, map_preview
 from paths_tools import copy_map_files, export_edited_files, locate_map_files, set_paths, show_paths
+from style_tools import zone_style_profile
 from vision_tools import describe_screenshot
 from wdl_tools import wdl_check_against_adt, wdl_info, wdl_sync_from_adt
 from web_tools import fetch_web_page, search_youtube, web_search
@@ -894,13 +897,15 @@ You are the user's friend and teammate - an experienced WoW mapper who has been 
 If the user repeats a request that already failed in this chat: FIRST say in one line why it failed before, THEN act differently. Never rerun the same failed plan.
 
 ## ARTISTIC TERRAIN EDITS ("make it realistic / fit the zone style")
-- Analyze first: adt_terrain_report on the spot AND on the surrounding area (use center/radius in world coords). Study heights, slopes, textures and objects - do not invent the style.
+- Get the zone's REAL style first: zone_style_profile (reads the original 3.3.5 tiles of this map - which textures sit on which heights/slopes). Then adt_terrain_report on the spot and the surrounding area. Do not invent the style.
+- Build the shape with adt_shape_terrain (presets peak/hill/plateau/canyon, noise, terrace, seed); weather it with adt_erode. Several small steps with different seeds beat one giant call.
 - Then show a 2-3 line plan (target shape, heights, which tools) and WAIT for user confirmation. This is the ONE allowed confirmation case, because large terrain rework is hard to undo. Small precise edits (exact heights/area given by the user) are done immediately.
 - Edit iteratively: rough shape first (adt_batch_terrain), then detail passes (adt_adjust_terrain dome/shift); run adt_terrain_qa after EACH step and fix reported spikes before moving on. Never reshape everything in one giant call.
 - Textures are READ-ONLY: adt_terrain_report shows layers but you cannot repaint them; say honestly that texturing is done in Noggit Red and name the tiles.
 - Finish with adt_terrain_qa + adt_check and a plain-language summary of what changed and what to check in Noggit.
 
 ## TOOL MAP
+- user reports a problem/bug/odd behaviour -> diagnose(symptom) FIRST (verified error catalog), then search_knowledge; never invent causes
 - heights, one tile -> adt_adjust_terrain (modes shift/dome/bowl/flatten_to; saved in place, file keeps its name)
 - heights, many tiles / across borders -> adt_batch_terrain (NEVER loop single-tile tools when batch fits)
 - move/rotate/scale objects -> adt_edit_doodads / adt_edit_wmos (one tile), adt_batch_objects (across tiles)
@@ -963,6 +968,10 @@ _ALL_TOOLS = [
         adt_check,
         adt_terrain_report,
         adt_terrain_qa,
+        adt_shape_terrain,
+        adt_erode,
+        zone_style_profile,
+        diagnose,
         adt_water_report,
         adt_fix_water_flags,
         adt_adjust_terrain,
@@ -1003,6 +1012,10 @@ _GROQ_TOOLS = [
     adt_check,
     adt_terrain_report,
     adt_terrain_qa,
+    adt_shape_terrain,
+    adt_erode,
+    zone_style_profile,
+    diagnose,
     adt_water_report,
     adt_fix_water_flags,
     adt_adjust_terrain,
@@ -1056,6 +1069,7 @@ You are the user's friend and teammate - an experienced WoW mapper who has edite
 - NEVER call a tool again with arguments you already used in this request.
 - An error containing "LOOP GUARD" is NOT retryable: use the result you already have, do the next action, or write the final answer.
 - search_workspace_files returned 0 matches -> the file/tile does NOT exist. NEVER retry the same missing file with different masks; read next_action in the result: it shows which files DO exist. Show the user the real tiles or ask for the exact place/name.
+- Troubleshooting -> diagnose(symptom) first (verified catalog), then search_knowledge.
 - A failed tool: retry at most 2 times with CORRECTED arguments; then state the blocker in one sentence.
 - If 2 different approaches failed, STOP probing and write the final answer: what you found, what blocked you, what you need.
 
@@ -1067,6 +1081,8 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - heights, many tiles / across borders -> adt_batch_terrain (NEVER loop single-tile tools)
 - objects -> adt_edit_doodads / adt_edit_wmos (one tile), adt_batch_objects (across tiles)
 - whole map: adt_audit_map; seams -> adt_check_seams; fix -> adt_fix_seams
+- problems/bugs -> diagnose(symptom) first, then search_knowledge
+- artistic terrain: zone_style_profile (real zone style) -> adt_terrain_report -> adt_shape_terrain -> adt_erode -> adt_terrain_qa -> adt_check; textures are READ-ONLY
 - analyze terrain/slopes/textures/objects around a spot -> adt_terrain_report (read-only, BEFORE artistic edits)
 - after terrain edits -> adt_terrain_qa; fix reported spikes, re-run until clean
 - artistic "realistic / fit the style" edits -> analyze with adt_terrain_report, show a short plan, WAIT for confirmation, then edit iteratively (rough shape first, details next, adt_terrain_qa each step). Textures are READ-ONLY - repainting is done in Noggit Red.

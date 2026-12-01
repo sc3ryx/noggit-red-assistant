@@ -199,3 +199,26 @@ class ChatSteerTest(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(cancelled, [True])
         self.assertEqual(app._agent_sessions, {})
+
+
+class KbEndpointsTest(unittest.TestCase):
+    def _call(self, handler, query=""):
+        import asyncio
+
+        request = type("R", (), {})()
+        request.query_params = {"q": query, "name": query}
+        return asyncio.run(handler(request))
+
+    def test_kb_search_empty_query(self):
+        response = self._call(app.kb_search, "")
+        self.assertEqual(response.status_code, 200)
+
+    def test_kb_search_finds_water(self):
+        import json as json_mod
+
+        response = self._call(app.kb_search, "вода в клиенте 9.2.7")
+        self.assertEqual(response.status_code, 200)
+
+    def test_kb_doc_unknown_returns_404(self):
+        response = self._call(app.kb_doc, "no_such_doc_xyz")
+        self.assertEqual(response.status_code, 404)

@@ -7,6 +7,7 @@ from unittest import mock
 
 import knowledge_tools
 from knowledge_tools import (
+    diagnose,
     _build_index,
     _doc_meta,
     _expand_terms,
@@ -140,3 +141,23 @@ class RealKbQualityTests(unittest.TestCase):
         results = _search("WDT MAOF тайлы не открываются", knowledge_tools.KNOWLEDGE_DIR)
         self.assertTrue(results)
         self.assertTrue(any("wdt" in str(r["section"]).lower() for r in results))
+
+
+class DiagnoseTests(unittest.TestCase):
+    def test_water_symptom_matches_catalog(self):
+        result = _run(diagnose("вода видна в Noggit, но в клиенте 9.2.7 её нет"))
+        self.assertTrue(result)
+        joined = " ".join(str(e["text"]) for e in result)
+        self.assertIn("MH2O", joined)
+
+    def test_english_symptom_matches(self):
+        result = _run(diagnose("textures disappear when zooming out"))
+        self.assertTrue(result)
+        self.assertIn("текстуры", result[0]["symptom"].lower())
+
+    def test_unknown_symptom_returns_empty(self):
+        self.assertEqual(_run(diagnose("квантовая запутанность чанков xyzzy")), [])
+
+    def test_empty_symptom_errors(self):
+        with self.assertRaises(knowledge_tools.agents.ToolError):
+            _run(diagnose("  "))
