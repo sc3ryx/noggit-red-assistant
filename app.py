@@ -2356,6 +2356,15 @@ async def upload(request: Request) -> JSONResponse:
     })
 
 
+def _workspace_listing(files_now: list[str], cap: int = 120) -> str:
+    if len(files_now) <= cap:
+        return ", ".join(files_now)
+    shown = ", ".join(files_now[:cap])
+    extra = len(files_now) - cap
+    return (f"{shown} … (+{extra} more files - call list_workspace_files "
+            "with folder=\"<subfolder>\" to see a subtree)")
+
+
 def _unpacked_summary() -> str:
     base = WORKSPACE_DIR / "unpacked"
     if not base.is_dir():
@@ -2895,7 +2904,7 @@ async def chat(request: Request) -> StreamingResponse:
                         )
                 if files_now:
                     full_message += (
-                        f"\n\n(Workspace files currently present: {', '.join(files_now)})"
+                        f"\n\n(Workspace files currently present: {_workspace_listing(files_now)})"
                     )
                 unpacked_now = _unpacked_summary()
                 if unpacked_now:

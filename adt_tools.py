@@ -620,7 +620,7 @@ async def adt_edit_wmos(
     )
 
 
-_FORMAT_FILES_DETAIL_CAP = 100
+_FORMAT_FILES_DETAIL_CAP = 30
 
 
 def _classify_adt(path: Path) -> dict[str, object]:
