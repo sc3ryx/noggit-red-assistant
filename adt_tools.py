@@ -11,6 +11,7 @@ _tex/_obj/_lod part files hold textures/placements and are rejected with a clear
 import math
 import os
 import random
+import re
 import struct
 from pathlib import Path
 
@@ -2354,6 +2355,26 @@ async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
         p for p in WORKSPACE_DIR.rglob("*")
         if p.is_file() and p.suffix.lower() == ".adt" and match_pattern(p, pattern)
     ]
+    if not found and "unpacked/" in pattern:
+        # The model keeps building patterns from the ZONE it was given
+        # ("unpacked/icecrown/*.adt") even after copy_map_files resolved the
+        # zone to its continent map; substitute the zone word in place.
+        try:
+            from paths_tools import resolve_zone_to_map
+
+            def _sub_zone(m: "re.Match[str]") -> str:
+                word = m.group(0)
+                resolved, _note = resolve_zone_to_map(word)
+                return resolved if resolved.lower() != word.lower() else word
+
+            resolved = re.sub(r"[a-z]{4,}", _sub_zone, pattern)
+        except Exception:
+            resolved = pattern
+        if resolved != pattern:
+            found = [
+                p for p in WORKSPACE_DIR.rglob("*")
+                if p.is_file() and p.suffix.lower() == ".adt" and match_pattern(p, resolved)
+            ]
     found.sort()
     if not found:
         all_adt = sorted(
