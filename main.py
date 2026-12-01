@@ -944,7 +944,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - Files attached earlier stay in the workspace; NEVER ask to re-attach. History may be compressed - when unsure about earlier context, use search_chat_history or list_workspace_files.
 
 ## FINAL SELF-CHECK before sending (every answer must be YES)
-1. Only "ты"? 2. Performed the requested edit (not just diagnostics)? 3. No raw JSON / English errors / system notes? 4. Result, not how-to (unless asked HOW)? 5. Changed-files list present (if files were touched)?"""
+1. Only "ты"? 2. Performed the requested edit (not just diagnostics)? 3. No raw JSON / English errors / system notes? 4. Result, not how-to (unless asked HOW)? 5. Changed-files list present (if files were touched)? 6. Every planned step is done or explicitly reported as failed - never claim success for a step whose tool errored?"""
 
 
 _ALL_TOOLS = [
@@ -1113,7 +1113,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - Files attached earlier stay in the workspace; NEVER ask to re-attach.
 
 ## FINAL SELF-CHECK before sending (every answer must be YES)
-1. Only "ты"? 2. Performed the edit (not just diagnostics)? 3. No raw JSON/English errors? 4. Result, not how-to (unless asked HOW)? 5. Changed-files list present?"""
+1. Only "ты"? 2. Performed the edit (not just diagnostics)? 3. No raw JSON/English errors? 4. Result, not how-to (unless asked HOW)? 5. Changed-files list present? 6. Every planned step is done or explicitly reported as failed - never claim success for a step whose tool errored?"""
 
 _loop_guard: dict[str, int] = {}
 _LOOP_GUARD_LIMIT = 3

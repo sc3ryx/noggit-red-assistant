@@ -3178,11 +3178,38 @@ FAST_SUFFIX = (
 
 THOUGHTFUL_SUFFIX = (
     "\n\n(THOUGHTFUL MODE: before acting, analyze what the user actually wants, step by step. "
-    "Restate your understanding of the goal in one short line first. If the request is "
+    "Restate your understanding of the goal in one short line first, then write a short numbered "
+    "plan (one line per step, name the tool for each step) and follow it. If the request is "
     "ambiguous, ask one clarifying question instead of guessing. Work carefully and verify "
     "your work (re-read edited files, run adt_check on edited maps) before answering. "
+    "Before the final answer, check every planned step against the tool results you received: "
+    "if a step failed or was skipped, say so explicitly and what remains. "
     "Be precise and grammatically correct.)"
 )
+
+
+def _self_check_note(
+    changed: list[str],
+    tool_error_count: int,
+    tool_error_names: list[str],
+    action_request: bool,
+) -> str:
+    lines: list[str] = []
+    if tool_error_count:
+        names = ", ".join(sorted(set(tool_error_names)))
+        lines.append(
+            f"⚠️ Самопроверка: во время работы было {tool_error_count} неудачных вызовов инструментов ({names}). "
+            "Результат может быть неполным — сверь список изменённых файлов ниже и скажи, что осталось сделать."
+        )
+    elif action_request and not changed:
+        lines.append(
+            "⚠️ Самопроверка: запрос был на действие, но ни один файл в рабочей папке не изменился. "
+            "Если правка должна была коснуться файлов карты — они лежат вне workspace: вызывай "
+            "locate_map_files (сохранённые пути: show_paths) или попроси архив с картой."
+        )
+    if lines:
+        return "\n\n" + "\n".join(lines)
+    return ""
 
 
 async def _auto_check_changed(changed: list[str]) -> str:
@@ -3646,6 +3673,12 @@ async def chat(request: Request) -> StreamingResponse:
                             and not n.startswith(CHANGES_PREFIX)
                         ]
                         reply_text = reply_text + await _auto_check_changed(changed)
+                        reply_text = reply_text + _self_check_note(
+                            changed,
+                            tool_error_count[0],
+                            tool_error_names,
+                            bool(_ACTION_REQUEST_RE.search(message)),
+                        )
                         attachments = list(changed)
                         if attachments:
                             try:

@@ -222,3 +222,22 @@ class KbEndpointsTest(unittest.TestCase):
     def test_kb_doc_unknown_returns_404(self):
         response = self._call(app.kb_doc, "no_such_doc_xyz")
         self.assertEqual(response.status_code, 404)
+
+
+class SelfCheckNoteTest(unittest.TestCase):
+    def test_tool_errors_produce_warning(self):
+        note = app._self_check_note(["a.adt"], 2, ["list_workspace_files", "show_paths"], True)
+        self.assertIn("Самопроверка", note)
+        self.assertIn("2 неудачных", note)
+        self.assertIn("list_workspace_files", note)
+
+    def test_action_without_changes_warns(self):
+        note = app._self_check_note([], 0, [], True)
+        self.assertIn("ни один файл", note)
+        self.assertIn("locate_map_files", note)
+
+    def test_successful_edit_is_silent(self):
+        self.assertEqual(app._self_check_note(["a.adt"], 0, [], True), "")
+
+    def test_non_action_without_changes_is_silent(self):
+        self.assertEqual(app._self_check_note([], 0, [], False), "")
