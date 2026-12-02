@@ -268,3 +268,36 @@ class CrashReplyClassTokensTest(unittest.TestCase):
         )
         reply = "Ошибка типа dep_execute: клиент исполнил страницу данных. Проверьте целостность клиента."
         self.assertFalse(_crash_reply_conflicts(result, reply))
+
+
+class RunTaskKindTest(unittest.TestCase):
+    """_run_task_kind_for: map vs crash/other classification for the TASK GATE."""
+
+    def test_water_flag_fix_is_map(self):
+        from app import _run_task_kind_for
+
+        msg = ("Проверь воду в testmap_32_32.adt: дай отчёт. Если найдёшь ошибки "
+               "в флагах — исправь их прямо в файле. Мне нужен изменённый файл.")
+        self.assertEqual(_run_task_kind_for(msg), "map")
+
+    def test_seam_errors_are_map(self):
+        from app import _run_task_kind_for
+
+        msg = "Найди швы между тайлами и устрани ошибки высот, потом перепроверь."
+        self.assertEqual(_run_task_kind_for(msg), "map")
+
+    def test_crash_word_is_other(self):
+        from app import _run_task_kind_for
+
+        for msg in (
+            "Приложил свежий лог краша WoW. Разберись, что вызывает краш.",
+            "Игра вылетает с вот таким отчётом. Найди причину.",
+            "Вот бинарный дамп краша игры (.dmp). Разбери его.",
+            "WoW падает с этим логом, стек забит одним и тем же адресом.",
+        ):
+            self.assertEqual(_run_task_kind_for(msg), "other", msg)
+
+    def test_plain_question_is_other(self):
+        from app import _run_task_kind_for
+
+        self.assertEqual(_run_task_kind_for("Привет, что ты умеешь?"), "other")

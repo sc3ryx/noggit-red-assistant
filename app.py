@@ -3435,6 +3435,23 @@ _MAP_TASK_RE = re.compile(
     re.I,
 )
 
+# Crash markers must be crash-specific: bare "ошибка"/"error" appear in legit
+# map tasks ("исправь ошибки флагов воды") and wrongly flip the run kind to
+# non-map, so the TASK GATE blocks every mutating tool (found in the water
+# fix test B1).
+_CRASH_TASK_RE = re.compile(
+    r"(краш|вылет|дамп|минидамп|падает|падени|crash|\.dmp"
+    r"|error\s*#|access_violation|stack_overflow|0x[0-9a-f]{8})",
+    re.I,
+)
+
+
+def _run_task_kind_for(message: str) -> str:
+    """Map tasks allow mutating map tools via the TASK GATE; everything else
+    (crash analysis, questions, small talk) is read-only."""
+    return "map" if (_MAP_TASK_RE.search(message) and not _CRASH_TASK_RE.search(message)) else "other"
+
+
 _SMALLTALK_RE = re.compile(    r"(?:что ты\b[^?!.]{0,20}(?:умеешь|можешь)|что умеешь|какие у тебя (?:возможност|функци)"
     r"|кто ты|ты кто|как тебя зовут|расскажи о себе|список возможностей|что это за программ"
     r"|^\s*(?:привет|здравствуй|хай|ку)[\s!,.?]*$"
@@ -4225,10 +4242,11 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         for a in atts_in
                     )
                 )
-                _CRASH_TASK_RE = re.compile(r"(краш|вылет|дамп|crash|\.dmp|ошибк|error)", re.I)
-                main.set_run_task_kind(
-                    "map" if (_MAP_TASK_RE.search(message) and not _CRASH_TASK_RE.search(message)) else "other"
-                )
+                # Crash markers must be crash-specific: bare "ошибка"/"error"
+                # appear in legit map tasks ("исправь ошибки флагов воды") and
+                # wrongly flipped the run kind to non-map, so the TASK GATE
+                # blocked every mutating tool (found in the water-fix test).
+                main.set_run_task_kind(_run_task_kind_for(message))
                 _ACTIVE_RUNS.add(cid)
                 task = asyncio.create_task(
                     session.run(full_message, on_event=on_event)
