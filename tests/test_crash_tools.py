@@ -326,3 +326,33 @@ class MapChangedTest(unittest.TestCase):
         note = _self_check_note([], 0, [], True)
         self.assertIn("не изменились", note)
         self.assertEqual(_self_check_note(["x.png"], 0, [], True), "")
+
+
+class WaterTruthReplyTest(unittest.TestCase):
+    """_water_truth_reply: claims of fixing water while the tool said
+    "nothing to fix" get a deterministic honest reply."""
+
+    REPORT = '{"file": "testmap_32_32.adt", "mh2o_present": false, "water_chunks": 0, "data_without_flag": 0}'
+    FIX = "nothing to fix: no flag/data mismatches found (run adt_water_report for details)"
+
+    def test_false_fix_replaced(self):
+        from app import _water_truth_reply
+
+        reply = "Исправил флаги воды: 3 чанка получили River-флаги, вода видна в клиенте."
+        out = _water_truth_reply(self.FIX, self.REPORT, reply)
+        self.assertIsNotNone(out)
+        self.assertIn("воды нет", out)
+        self.assertIn("водных чанков: 0", out)
+        self.assertIn("не менял", out)
+
+    def test_honest_no_water_answer_kept(self):
+        from app import _water_truth_reply
+
+        reply = "В этом тайле воды нет вовсе — исправлять нечего, файлы не менял."
+        self.assertIsNone(_water_truth_reply(self.FIX, self.REPORT, reply))
+
+    def test_fix_worked_kept(self):
+        from app import _water_truth_reply
+
+        reply = "Исправил флаги воды в 3 чанках, отчёт после правки чистый."
+        self.assertIsNone(_water_truth_reply(None, self.REPORT, reply))

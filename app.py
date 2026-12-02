@@ -3808,7 +3808,9 @@ def _self_check_note(
             f"⚠️ Не всё прошло гладко: {tool_error_count} попыток сорвались. "
             "Если в ответе чего-то не хватает — скажи, что именно, и я доделаю."
         )
-    elif action_request and not changed:
+    if action_request and not changed:
+        # Not elif: "4 attempts failed" and "files did not change" are two
+        # different warnings, and both matter when an edit was requested.
         lines.append(
             "⚠️ Файлы в рабочей папке не изменились — похоже, правка ушла мимо workspace. "
             "Если карта должна была измениться, скажи — проверю пути и повторю."
@@ -3816,6 +3818,35 @@ def _self_check_note(
     if lines:
         return "\n\n" + "\n".join(lines)
     return ""
+
+
+def _water_truth_reply(fix_tool_text: str | None, water_report_text: str | None, reply_text: str) -> str | None:
+    """Deterministic honest reply when the model claims it fixed water flags
+    while adt_fix_water_flags said "nothing to fix" (the testmap has no water
+    at all; the model kept inventing "3 chunks without River flag")."""
+    if not (fix_tool_text and "nothing to fix" in fix_tool_text):
+        return None
+    plain = _main_text(reply_text)
+    if not (
+        _FALSE_SUCCESS_RE.search(plain)
+        and not _FALSE_SUCCESS_NEG_RE.search(plain)
+        and re.search(r"вод|флаг|water", plain, re.I)
+    ):
+        return None
+    chunks = "?"
+    mh2o = "?"
+    try:
+        data = json.loads(water_report_text) if water_report_text else {}
+        if isinstance(data, dict):
+            chunks = data.get("water_chunks", "?")
+            mh2o = "есть" if data.get("mh2o_present") else "нет"
+    except Exception:
+        pass
+    return (
+        f"Разобрал водные данные: в этом тайле воды нет (водных чанков: {chunks}, "
+        f"M/H2O-данные: {mh2o}) — исправлять нечего, файлы я не менял. "
+        "Если хочешь добавить воду — скажи уровень (высоту зеркала), сделаю."
+    )
 
 
 _CRASH_CLASS_TOKENS: dict[str, tuple[str, ...]] = {
@@ -4128,6 +4159,8 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                 tool_call_count = [0]
                 last_crash_result: list[str | None] = [None]
                 _CRASH_FB_DIAG = [False]
+                last_water_report: list[str | None] = [None]
+                last_water_fix_text: list[str | None] = [None]
                 tool_error_count = [0]
                 tool_error_names: list[str] = []
                 tool_pending: list[tuple[str, float]] = []
@@ -4214,6 +4247,8 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                     tool_error_count[0] += 1
                                     if len(tool_error_names) < 8:
                                         tool_error_names.append(tool_name)
+                                    if tool_name == "adt_fix_water_flags":
+                                        last_water_fix_text[0] = err_text
                                     _diag("TOOL_ERROR", f"{tool_name}: {err_text[:4000]}{spent_txt}")
                                     try:
                                         log = _CHAT_TOOL_LOG.setdefault(cid, [])
@@ -4231,6 +4266,8 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                     _diag("TOOL_RESULT", f"{tool_name}: {total} символов{spent_txt}")
                                     if tool_name == "analyze_crash_log" and total:
                                         last_crash_result[0] = "\n".join(parts).strip()
+                                    elif tool_name == "adt_water_report" and total:
+                                        last_water_report[0] = "\n".join(parts).strip()
                                 except Exception:
                                     pass
                             queue.put_nowait({
@@ -4550,7 +4587,20 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         # dump/log was parsed but the final reply (before or after
                         # the re-ask) never mentions the crash, the model drifted;
                         # answer from the tool result instead.
-                        if last_crash_result[0] and (
+                        # Water-flag turns get the same deterministic floor as
+                        # crash turns: when the fix tool said "nothing to fix"
+                        # and the reply still claims a water fix, answer from
+                        # the water report instead of the model's fantasy.
+                        _water_truth = _water_truth_reply(
+                            last_water_fix_text[0], last_water_report[0], _main_text(reply_text)
+                        )
+                        if _water_truth:
+                            reply_text = _water_truth
+                            _diag(
+                                "WATER-TRUTH",
+                                "модель заявила правку воды при 'nothing to fix' — подставляю честный ответ из adt_water_report",
+                            )
+                        elif last_crash_result[0] and (
                             _SELF_TALK_RE.search(reply_text)
                             or _LECTURE_RE.search(reply_text)
                             or not re.search(r"краш|аварий|crash|access|#?132|0x[0-9a-f]", reply_text, re.I)
