@@ -3998,11 +3998,22 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         "shorten them. If a tool says a file is not found, call "
                         "list_workspace_files and take the exact name from its output.)"
                     )
-                if files_now and not smalltalk:
+                if (
+                    files_now
+                    and not smalltalk
+                    # File listing primes a weak model into "fixing" whatever
+                    # it sees: crash/vision/general requests get only their own
+                    # attachments, not the workspace inventory.
+                    and _MAP_TASK_RE.search(message)
+                ):
                     full_message += (
                         f"\n\n(Workspace files currently present: {_workspace_listing(files_now)})"
                     )
-                unpacked_now = _unpacked_summary() if not smalltalk else ""
+                unpacked_now = (
+                    _unpacked_summary()
+                    if not smalltalk and _MAP_TASK_RE.search(message)
+                    else ""
+                )
                 if unpacked_now:
                     full_message += (
                         "\n\n(The archives the user attached are ALREADY unpacked and ready: "
