@@ -1386,7 +1386,10 @@ def _guard_tool(tool: Any) -> None:
         limit = _LOOP_LIMIT_OVERRIDE.get(tool_name, _LOOP_GUARD_LIMIT)
         if _loop_guard[key] >= limit or (tool_name in _INFO_TOOLS and name_calls > _LOOP_NAME_LIMIT):
             _loop_blocked.add(key)
-            if sum(count for k, count in _loop_guard.items() if k not in _loop_blocked) >= 8:
+            # Thrashing = many DISTINCT tools already blocked for repeats, not
+            # the total number of calls: counting every successful unique call
+            # made the 8th normal tool call of a run trigger TERMINAL.
+            if len(_loop_blocked) >= 8:
                 raise agents.ToolError(
                     "TERMINAL: the agent is thrashing (>=8 blocked repeats this run). STOP calling "
                     "tools entirely. Write the final answer to the user now: state what you found, "
