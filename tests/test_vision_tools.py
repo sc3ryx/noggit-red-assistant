@@ -16,6 +16,7 @@ class DescribeScreenshotTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.ws = Path(self._tmp.name)
         (self.ws / "shot.png").write_bytes(b"\x89PNG fake")
+        vision_tools._DESCRIBE_CACHE.clear()
         patcher = mock.patch.object(workspace_tools, "WORKSPACE_DIR", self.ws)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -68,6 +69,25 @@ class DescribeScreenshotTest(unittest.TestCase):
                 )
             )
         self.assertEqual(result["image"], "paste_latest.png")
+
+    def test_repeated_call_returns_cached_description(self):
+        calls = {"n": 0}
+
+        def fake_urlopen(request, timeout=None):
+            calls["n"] += 1
+            return io.BytesIO(json.dumps({"response": "Снежная гора"}).encode("utf-8"))
+
+        with mock.patch.object(vision_tools.urllib.request, "urlopen", fake_urlopen):
+            first = asyncio.run(
+                vision_tools.describe_screenshot(image="shot.png", question="что тут?")
+            )
+            # Rephrased question must NOT trigger a new vision run.
+            second = asyncio.run(
+                vision_tools.describe_screenshot(image="shot.png", question="how tall?")
+            )
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(second["description"], first["description"])
+        self.assertIn("заблокирован", second["note"])
 
     def test_no_images_anywhere_raises_hint(self):
         (self.ws / "shot.png").unlink()

@@ -549,6 +549,13 @@ async def locate_map_files(map_name: str) -> dict[str, object]:
             )
         )
     )
+    if total_root:
+        note += (
+            " СЛЕДУЮЩИЙ ШАГ: файлы ещё НЕ в рабочей папке - СРАЗУ вызови "
+            f"copy_map_files('{map_name}') (без kinds - по умолчанию копируются root+wdt+wdl), "
+            "затем adt_detect_format по скопированным файлам и работай. "
+            "Не вызывай map_preview или list_workspace_files до копирования."
+        )
     return {"map": map_name, "locations": locations, "note": note}
 
 

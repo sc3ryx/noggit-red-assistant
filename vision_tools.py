@@ -33,6 +33,13 @@ def _vdiag(kind: str, msg: str) -> None:
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 _VISION_LOCK = asyncio.Lock()
 
+# A weak local model keeps re-describing the same screenshot with rephrased
+# questions hoping the vision model will name the tile; each call costs 15-100 s.
+# Cache the description per image (path + mtime + size) and refuse re-runs: the
+# loop guard cannot catch these calls because the question text differs.
+_DESCRIBE_CACHE: dict[str, dict[str, object]] = {}
+_DESCRIBE_CACHE_MAX = 50
+
 # The harness compresses old tool-call arguments in history into
 # "[CONTENT OMITTED FOR SIZE: N MORE CHARACTERS]" placeholders; a weak local
 # model may copy one back as a real argument. Never treat it as a file name.
@@ -135,6 +142,20 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
     if target.stat().st_size > MAX_IMAGE_BYTES:
         raise agents.ToolError("Изображение больше 8 МБ — сохрани скриншот поменьше.")
 
+    cache_key = f"{target}|{target.stat().st_mtime_ns}|{target.stat().st_size}"
+    cached = _DESCRIBE_CACHE.get(cache_key)
+    if cached is not None:
+        _vdiag("VISION_CACHE", f"повторный describe_screenshot по {target.name} — отдаю прошлый результат")
+        return {
+            **cached,
+            "note": (
+                "ПОВТОРНЫЙ ВЫЗОВ по этой же картинке заблокирован: выше её готовое описание "
+                "из первого вызова. Нового анализа НЕ будет - описывай скриншот тем, что уже есть, "
+                "и переходи к делу: сравни с map_preview, выбери тайлы-кандидаты или задай "
+                "пользователю ОДИН уточняющий вопрос. Больше не вызывай describe_screenshot для этого файла."
+            ),
+        }
+
     b64 = base64.b64encode(target.read_bytes()).decode("ascii")
     host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
     model = os.environ.get("NOGGIT_VISION_MODEL", "qwen2.5vl:7b")
@@ -202,15 +223,20 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
         )
     note = (
         "Скриншот НЕ даёт точных мировых координат - определяй по нему только локацию/ориентиры. "
-        "Повторный вызов describe_screenshot по этой же картинке заблокирован. "
+        "Это единственный анализ этой картинки: второй вызов вернёт это же описание, третий заблокирован. "
+        "Дальше действуй инструментами карты: locate_map_files -> map_preview, сверяй тайлы-кандидаты. "
         "Нужны точные координаты - запроси у пользователя (/loc в игре), затем проверь тайл "
         "через search_workspace_files."
     )
     if fallback_note:
         note = f"{note} ({fallback_note})"
-    return {
+    result: dict[str, object] = {
         "image": target.name,
         "model": model,
         "description": description,
         "note": note,
     }
+    if len(_DESCRIBE_CACHE) >= _DESCRIBE_CACHE_MAX:
+        _DESCRIBE_CACHE.clear()
+    _DESCRIBE_CACHE[cache_key] = result
+    return result

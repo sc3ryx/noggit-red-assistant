@@ -15,6 +15,18 @@ def make_client():
 
 
 class LocalGuardTest(unittest.TestCase):
+    def setUp(self):
+        # /api/workspace/clear really deletes the workspace contents; these tests
+        # only assert the guard, so point it at a throwaway dir - a patchless run
+        # here wiped the user's real workspace files.
+        import tempfile
+
+        self._ws = Path(tempfile.mkdtemp(prefix="noggit_guard_ws_"))
+        patcher = mock.patch.object(app, "WORKSPACE_DIR", self._ws)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(lambda: __import__("shutil").rmtree(self._ws, ignore_errors=True))
+
     def test_localhost_get_allowed(self):
         r = make_client().get("/api/health")
         self.assertEqual(r.status_code, 200)

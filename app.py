@@ -3290,6 +3290,16 @@ _INTENT_REPLY_RE = re.compile(
     r"|сейчас (?:я |прове|посмот|исправ|сдел|распа|запус|загру))",
     re.I,
 )
+# A weak model sometimes answers the TOOL SYSTEM (a loop-guard error, a blocked
+# call) instead of the user: "Понял. Я не буду снова вызывать `analyze_crash_log`
+# ...дайте знать". The tool results it already holds are ignored.
+_SELF_TALK_RE = re.compile(
+    r"(LOOP GUARD|IDEMPOTENCY GUARD|TERMINAL:"
+    r"|(?:я )?не буду (?:снова )?вызывать"
+    r"|дайте (?:мне )?знать|let me know"
+    r"|Понял[.,] (?:я |я не ))",
+    re.I,
+)
 
 
 _PAST_REF_RE = re.compile(
@@ -3720,6 +3730,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
 
         map_batch_tools.BATCH_CANCEL = False
         queue: asyncio.Queue = asyncio.Queue()
+        atts_in: list[str] = []
         _diag("REQUEST", f"режим={'вдумчивый' if thoughtful else 'быстрый'}" + (" | повтор" if regenerate else ""))
         try:
             async with _page_lock:
@@ -3736,8 +3747,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         "",
                     )
                 elif message:
-                    atts_in = body.get("attachments") or []
-                    atts_in = [str(a) for a in atts_in if isinstance(a, str)][:20]
+                    atts_in = [str(a) for a in (body.get("attachments") or []) if isinstance(a, str)][:20]
                     chat_store.append_and_save(chat, "user", message, atts_in)
                 if main.BACKEND in ("groq", "gemini", "cf"):
                     _agent_sessions.pop(cid, None)
@@ -3817,6 +3827,14 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             "\n\u2014 use them as context; if they do not answer the request, ask ONE "
                             "clarifying question.)"
                         )
+                if message and atts_in and not smalltalk:
+                    full_message += (
+                        "\n\n(The user ATTACHED these files with this very message: "
+                        + ", ".join(atts_in)
+                        + ". Use EXACTLY these file names in tool calls - do not guess or "
+                        "shorten them. If a tool says a file is not found, call "
+                        "list_workspace_files and take the exact name from its output.)"
+                    )
                 if files_now and not smalltalk:
                     full_message += (
                         f"\n\n(Workspace files currently present: {_workspace_listing(files_now)})"
@@ -4175,6 +4193,37 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 _diag("CONT-TIMEOUT", f"продолжение после ответа-намерения не уложилось в {FOLLOWUP_SECONDS} с — остановлено")
                             if cont is not None and cont.__class__.__name__ == "Completed" and (cont.text or "").strip():
                                 reply_text = cont.text or ""
+                        if (
+                            not timed_out
+                            and tool_call_count[0] > 0
+                            and _SELF_TALK_RE.search(reply_text)
+                        ):
+                            queue.put_nowait({"stage": "Собираю итог для тебя", "detail": ""})
+                            _diag(
+                                "SELF-TALK",
+                                f"запрос={message[:120]!r} — модель ответила системе инструментов, а не пользователю; переспрашиваю итог",
+                            )
+                            fix_task = asyncio.create_task(
+                                session.run(
+                                    "(System note: your previous reply was addressed to the TOOL "
+                                    "SYSTEM (you reacted to a guard error / tool name) - the user "
+                                    "never saw an answer. The tool results you already have are "
+                                    "sufficient. Write the final reply TO THE USER now, in Russian, "
+                                    "addressed as ты, result first: what you found or did based on "
+                                    "those tool results, then a short next step. Do NOT mention tool "
+                                    "names, guards or errors; if information is genuinely missing, "
+                                    "ask ONE concrete question.)",
+                                    on_event=on_event,
+                                )
+                            )
+                            try:
+                                fix = await asyncio.wait_for(asyncio.shield(fix_task), timeout=FOLLOWUP_SECONDS)
+                            except asyncio.TimeoutError:
+                                fix_task.cancel()
+                                fix = None
+                                _diag("SELF-TALK-TIMEOUT", "переспрос итога не уложился в срок — оставлен прежний ответ")
+                            if fix is not None and fix.__class__.__name__ == "Completed" and (fix.text or "").strip():
+                                reply_text = fix.text or ""
                         reply_text = _strip_leaked_markup(_strip_thinking(reply_text))
                         if not timed_out and _mostly_latin(_main_text(reply_text)):
                             _diag("RU-GUARD", "ответ написан не по-русски — перевожу на русский")

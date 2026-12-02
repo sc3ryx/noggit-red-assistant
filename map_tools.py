@@ -170,7 +170,7 @@ async def adt_check_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> dic
     """
     tiles = _load_tiles(pattern)
     if not tiles:
-        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'. Вызови list_workspace_files {{}} и возьми реальные пути из его ответа.")
+        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}' — превью нечего рисовать. Если карта ещё не скопирована, сначала вызови locate_map_files('<карта>'), затем copy_map_files('<карта>', kinds='root'), и повтори map_preview уже по скопированным файлам (например pattern 'unpacked/<карта>/<карта>_*.adt').")
 
     seams = []
     total_bad = 0
@@ -250,7 +250,7 @@ async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
     """
     tiles = _load_tiles(pattern)
     if not tiles:
-        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}'. Вызови list_workspace_files {{}} и возьми реальные пути из его ответа.")
+        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}' — превью нечего рисовать. Если карта ещё не скопирована, сначала вызови locate_map_files('<карта>'), затем copy_map_files('<карта>', kinds='root'), и повтори map_preview уже по скопированным файлам (например pattern 'unpacked/<карта>/<карта>_*.adt').")
 
     proposals: dict[tuple, dict[int, list[float]]] = {}
     seen_pairs = set()

@@ -93,17 +93,20 @@ class LoopGuardTest(unittest.TestCase):
         with self.assertRaises(agents.ToolError):
             self._call(lst, args={})
 
-    def test_describe_screenshot_keyed_by_image_and_question(self):
+    def test_describe_screenshot_keyed_by_image_only(self):
+        # A rephrased question must not dodge the guard: the key is the image.
         tool = _FakeTool("describe_screenshot")
         main._guard_tool(tool)
         self._call(tool, args={"image": "shot.png", "question": "Где гора?"})
+        # Rephrased question, same image: allowed once (returns the cached
+        # description), the third call for the image is hard-blocked.
         self._call(
             tool,
             args={"image": "shot.png", "question": "Какая это часть карты?"},
         )
         self.assertEqual(tool.calls, 2)
         with self.assertRaises(agents.ToolError) as ctx:
-            self._call(tool, args={"image": "shot.png", "question": "Где гора?"})
+            self._call(tool, args={"image": "shot.png", "question": "Что ещё видно?"})
         self.assertIn("LOOP GUARD", str(ctx.exception))
         other = _FakeTool("describe_screenshot")
         main._guard_tool(other)
