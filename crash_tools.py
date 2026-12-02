@@ -182,12 +182,21 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
             target = sibling
         elif dmp_info:
             dmp_note = f"Бинарный дамп '{target.name}' разобран напрямую."
+    oversize_note = ""
     if target.stat().st_size > MAX_LOG_BYTES:
-        raise agents.ToolError(
-            f"Лог больше 4 МБ ({target.stat().st_size // 1024 // 1024} МБ) — прикрепи только текстовую часть отчёта (.txt/.log)."
+        # Big logs (multi-MB ERROR reports) are still parseable: the exception,
+        # stack and addon list live in the header. Read the head instead of
+        # refusing - a weak model then asks the user to resend files it already
+        # attached.
+        with open(target, "rb") as fh:
+            raw = fh.read(MAX_LOG_BYTES)
+        text = raw.decode("utf-8", errors="replace")
+        oversize_note = (
+            f"Лог {target.stat().st_size // 1024 // 1024} МБ - разобрана первая часть "
+            "(исключение, стек и список аддонов всегда в шапке краш-лога)."
         )
-
-    text = target.read_text(encoding="utf-8", errors="replace")
+    else:
+        text = target.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
 
     exception = None
@@ -252,9 +261,78 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
         if len(hints) >= 5:
             break
 
+    # Classification first: the concrete failure type decides the verdict.
+    # Generic map-file hints misdirected the model on CLIENT crashes - run
+    # crash1: an ERROR #132 "could not be executed" (code injection) got a
+    # map-seam "fix" instead of an addon/reinstall verdict. Map hints only
+    # apply when the crash class itself is map-compatible.
+    fail_kind = ""
+    fail_addr = ""
+    m_exec = re.search(
+        r'The instruction at "([0-9A-Fa-fx]+)" referenced memory at "([0-9A-Fa-fx]+)"'
+        r'[\s\S]{0,200}?could not be "([^"]+)"',
+        text,
+    )
+    if m_exec:
+        fail_addr, fail_kind = m_exec.group(1), m_exec.group(3).lower()
+    addons = [a.strip() for a in re.findall(r"<Set\.Addons\.All\.Loaded>\s*(\S.*)", text)][:25]
+    # A binary minidump speaks through dmp_info, not through `text` (binary
+    # bytes read as text) - classify from it as well.
+    dmp_text = str(dmp_info.get("exception") or "")
+    exception_all = f"{exception or ''} {dmp_text}"
+    crash_class = ""
+    verdict = ""
+    steps: list[str] = []
+    if "STACK_OVERFLOW" in exception_all.upper() or re.search(r"0xC00000FD", text):
+        crash_class = "stack_overflow"
+        verdict = "Бесконечная рекурсия (переполнение стека): в стеке один и тот же кадр десятки раз. Это код/Lua, а не файл карты."
+        steps = [
+            "Отключи ВСЕ аддоны и включай по одному - рекурсивный цикл почти всегда в аддоне.",
+            "Если падает и без аддонов - обнови/переустанови клиент.",
+        ]
+    elif re.search(r"Duplicate\s+['\"]?unique key['\"]?\s+\d+", text, re.I) or "ERROR #134" in text:
+        crash_class = "db_cache_duplicate"
+        verdict = "Битый кэш игровой базы (дубликат ключа в таблице): файлы данных не повреждены, виноват кэш клиента."
+        steps = [
+            "Закрой игру и полностью удали папку Cache в папке клиента - она пересоздастся чистой.",
+            "Если повторится - удали кэш снова и переустанови последний патч клиента.",
+        ]
+    elif fail_kind == "executed" or "DEP" in dmp_text or "исполнение" in dmp_text:
+        crash_class = "dep_execute"
+        fail_addr = fail_addr or str(dmp_info.get("exception_address") or "")
+        verdict = (
+            f"DEP-краш: инструкция исполнила страницу ДАННЫХ (адрес {fail_addr}). WoW не исполняет данные - "
+            "код был подменён или повреждён (инжект, модифицированный exe/dll, несовместимый загрузчик аддонов). "
+            "Файлы карты (.adt) тут ни при чём - чинить карту бессмысленно."
+        )
+        steps = [
+            "Проверь клиент на модификации: чистая переустановка или проверка файлов; инжект-загрузчики (программы, которые 'встраивают' код в Wow.exe) убери.",
+            "Отключи аддоны по очереди (список в поле addons) - некоторые загрузчики аддонов патчат память.",
+            "Если в папке Errors много одинаковых логов - это хроника сборки: сверь адреса (одинаковый хвост адреса = одна и та же причина).",
+            "Антивирус: добавь Wow.exe в исключения ИЛИ наоборот проверь его им - DEP срабатывает в обе стороны.",
+        ]
+    elif "ACCESS_VIOLATION" in exception_all.upper() or re.search(r"0xC0000005", text):
+        crash_class = "access_violation"
+        verdict = "Обращение к недопустимой памяти. Смотри первый модуль в стеке: если Wow.exe сам по себе - повреждённые данные/клиент; если dll - её."
+        steps = [
+            "Переустанови/проверь клиент (битые данные дают такие краши).",
+            "Если краши повторяются на одном действии - это действие и есть триггер; сравни несколько логов из Errors.",
+        ]
+    if crash_class in {"dep_execute", "db_cache_duplicate", "stack_overflow"}:
+        # Client-side classes: map-file hints are noise here.
+        hints = [verdict] + steps
+    elif crash_class:
+        hints = [verdict] + steps + hints[:3]
+
     result = {
         "file": target.name,
         "exception": exception or "явный код исключения в логе не найден",
+        "crash_class": crash_class or "unclear",
+        "verdict": verdict or "",
+        "steps": steps,
+        "addons_loaded": addons,
+        "fail_address": fail_addr,
+        "fail_kind": fail_kind,
         "modules": modules[:6],
         "versions": versions,
         "map_files_mentioned": assets,
@@ -273,4 +351,6 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
                 result["modules"] = ([dmp_info["faulting_module"]] + mods)[:6]
     if dmp_note:
         result["note"] = dmp_note
+    if oversize_note:
+        result["note"] = (result.get("note", "") + " " + oversize_note).strip()
     return result
