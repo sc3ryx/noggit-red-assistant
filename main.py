@@ -1356,6 +1356,30 @@ def _guard_tool(tool: Any) -> None:
             return bool(call_args.get("dry_run"))
         return False
 
+    def _has_wildcard(call_args: Any) -> bool:
+        """True when path/pattern args contain a glob mask - a screenshot task
+        must edit the specific tile it localized, never a whole-mask batch
+        (the seam-fix run edited 15 tiles the user never named)."""
+        if call_args is None:
+            return False
+        data: Any = call_args
+        if hasattr(call_args, "model_dump"):
+            try:
+                data = call_args.model_dump(mode="json")
+            except Exception:
+                data = None
+        if not isinstance(data, dict):
+            return False
+        for key in ("path", "pattern", "paths", "adt_paths"):
+            val = data.get(key)
+            if isinstance(val, str) and ("*" in val or "?" in val):
+                return True
+            if isinstance(val, (list, tuple)) and any(
+                isinstance(v, str) and ("*" in v or "?" in v) for v in val
+            ):
+                return True
+        return False
+
     def _check(hkwargs: dict[str, Any]) -> str | None:
         call_args = hkwargs.get("args")
         unknown = getattr(call_args, "model_extra", None) or {}
@@ -1470,6 +1494,18 @@ def _guard_tool(tool: Any) -> None:
                     "final answer. If its verdict says the map is not the cause, say so - "
                     "do NOT edit the map."
                 )
+            if (
+                _run_vision["screenshot"]
+                and tool_name in _MUTATING_TOOLS
+                and not _is_dry_run(hkwargs.get("args"))
+                and _has_wildcard(hkwargs.get("args"))
+            ):
+                raise agents.ToolError(
+                    f"WILDCARD EDIT FORBIDDEN: this run is driven by a screenshot, so edit ONLY "
+                    f"the specific tile(s) you localized from it - never a glob mask. Call "
+                    f"'{tool_name}' with an explicit path (e.g. unpacked/<map>/<map>_<row>_<col>.adt) "
+                    f"after confirming the tile via adt_info textures and map_preview."
+                )
             result = await handler(*hargs, **hkwargs)
             if tool_name in _LOCALIZE_PREVIEW_TOOLS:
                 _run_vision["preview_done"] = True
@@ -1500,6 +1536,18 @@ def _guard_tool(tool: Any) -> None:
                     "(analyze_crash_log, adt_check, adt_terrain_report, ...) and write the "
                     "final answer. If its verdict says the map is not the cause, say so - "
                     "do NOT edit the map."
+                )
+            if (
+                _run_vision["screenshot"]
+                and tool_name in _MUTATING_TOOLS
+                and not _is_dry_run(hkwargs.get("args"))
+                and _has_wildcard(hkwargs.get("args"))
+            ):
+                raise agents.ToolError(
+                    f"WILDCARD EDIT FORBIDDEN: this run is driven by a screenshot, so edit ONLY "
+                    f"the specific tile(s) you localized from it - never a glob mask. Call "
+                    f"'{tool_name}' with an explicit path (e.g. unpacked/<map>/<map>_<row>_<col>.adt) "
+                    f"after confirming the tile via adt_info textures and map_preview."
                 )
             result = handler(*hargs, **hkwargs)
             if tool_name in _LOCALIZE_PREVIEW_TOOLS:
