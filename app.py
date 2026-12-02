@@ -2842,10 +2842,20 @@ function startTour() {
   window.addEventListener('resize', onResize);
   showStep();
 }
-if (!localStorage.getItem('noggit_tour_done')) {
-  try { localStorage.setItem('noggit_tour_done', '1'); } catch (e) { }
-  setTimeout(startTour, 800);
-}
+(async function maybeAutoTour() {
+  let seen = false;
+  try { seen = !!localStorage.getItem('noggit_tour_done'); } catch (e) { }
+  if (!seen) {
+    // localStorage is per-origin: localhost vs 127.0.0.1 (or a fresh webview
+    // profile) loses it - ask the server-side flag before showing the tour.
+    try { seen = (await (await fetch('/api/tour_seen')).json()).seen; } catch (e) { }
+  }
+  if (!seen) {
+    try { localStorage.setItem('noggit_tour_done', '1'); } catch (e) { }
+    try { fetch('/api/tour_seen', { method: 'POST' }); } catch (e) { }
+    setTimeout(startTour, 800);
+  }
+})();
 
 function bkDate(ts) {
   return new Date(ts * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -2950,6 +2960,24 @@ if (chatId) { openChat(chatId); } else { startEmptyChat(); }
 
 async def index(request: Request) -> HTMLResponse:
     return HTMLResponse(PAGE, headers={"Cache-Control": "no-store"})
+
+
+# The tour's "already shown" marker lives on the server: localStorage is lost
+# when the app is opened under a different host name (localhost vs 127.0.0.1)
+# or from a fresh webview profile, and then the tour nags on every launch.
+TOUR_FLAG = Path(__file__).resolve().parent / ".tour_seen"
+
+
+async def tour_seen(request: Request) -> JSONResponse:
+    return JSONResponse({"seen": TOUR_FLAG.is_file()})
+
+
+async def tour_mark_seen(request: Request) -> JSONResponse:
+    try:
+        TOUR_FLAG.touch(exist_ok=True)
+    except OSError:
+        pass
+    return JSONResponse({"seen": True})
 
 
 async def favicon(request: Request) -> Response:
@@ -3298,6 +3326,16 @@ _SELF_TALK_RE = re.compile(
     r"|(?:я )?не буду (?:снова )?вызывать"
     r"|дайте (?:мне )?знать|let me know"
     r"|Понял[.,] (?:я |я не ))",
+    re.I,
+)
+# The other robotic failure mode: instead of doing the task the model writes an
+# office memo about which of its "functions" can/cannot be used and what is
+# "missing". The user asked for a human teammate, not a capability report.
+_LECTURE_RE = re.compile(
+    r"(не может быть использован|Доступные функции|Что отсутствует"
+    r"|ни одна из (?:предоставленных |доступных )?функций"
+    r"|Функция для (?:генерации|восстановления|проверки|обработки|создания)"
+    r"|предоставьте|руководство по созданию)",
     re.I,
 )
 
@@ -3650,20 +3688,49 @@ def _self_check_note(
 ) -> str:
     lines: list[str] = []
     if tool_error_count:
-        names = ", ".join(sorted(set(tool_error_names)))
         lines.append(
-            f"⚠️ Самопроверка: во время работы было {tool_error_count} неудачных вызовов инструментов ({names}). "
-            "Результат может быть неполным — сверь список изменённых файлов ниже и скажи, что осталось сделать."
+            f"⚠️ Не всё прошло гладко: {tool_error_count} попыток сорвались. "
+            "Если в ответе чего-то не хватает — скажи, что именно, и я доделаю."
         )
     elif action_request and not changed:
         lines.append(
-            "⚠️ Самопроверка: запрос был на действие, но ни один файл в рабочей папке не изменился. "
-            "Если правка должна была коснуться файлов карты — они лежат вне workspace: вызывай "
-            "locate_map_files (сохранённые пути: show_paths) или попроси архив с картой."
+            "⚠️ Файлы в рабочей папке не изменились — похоже, правка ушла мимо workspace. "
+            "Если карта должна была измениться, скажи — проверю пути и повторю."
         )
     if lines:
         return "\n\n" + "\n".join(lines)
     return ""
+
+
+def _crash_fallback_reply(result_text: str | None) -> str:
+    """Deterministic final reply for a crash-analysis turn, built straight from
+    the analyze_crash_log tool result. Used when the model's answer (even after
+    the corrective re-ask) is still self-talk or a function-lecture: a weak
+    model sometimes can't retell its own tool results, and the user must get
+    the analysis anyway."""
+    if not result_text:
+        return ""
+    try:
+        data = json.loads(result_text)
+    except Exception:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    lines: list[str] = [f"Разобрал крашлог `{data.get('file', '')}`."]
+    if data.get("exception"):
+        lines.append(f"**Причина краша:** {data['exception']}.")
+    modules = data.get("modules") or []
+    if modules:
+        lines.append(f"**Затронутые модули:** {', '.join(str(m) for m in modules[:4])}.")
+    versions = data.get("versions") or []
+    if versions:
+        lines.append(f"**Версия клиента:** {versions[0]}.")
+    hints = data.get("hints") or []
+    if hints:
+        lines.append("**Что делать:**")
+        lines.extend(f"- {h}" for h in hints[:3])
+    lines.append("Пришли ещё крашлоги, если краш повторяется — сравню и скажу точнее.")
+    return "\n".join(lines)
 
 
 async def _auto_check_changed(changed: list[str]) -> str:
@@ -3863,6 +3930,8 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
 
                 turn_counter = [0]
                 tool_call_count = [0]
+                last_crash_result: list[str | None] = [None]
+                _CRASH_FB_DIAG = [False]
                 tool_error_count = [0]
                 tool_error_names: list[str] = []
                 tool_pending: list[tuple[str, float]] = []
@@ -3958,11 +4027,14 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                         pass
                             else:
                                 try:
-                                    total = sum(
-                                        len(str(getattr(block, "text", "") or ""))
+                                    parts = [
+                                        str(getattr(block, "text", "") or "")
                                         for block in entry.content or ()
-                                    )
+                                    ]
+                                    total = sum(len(p) for p in parts)
                                     _diag("TOOL_RESULT", f"{tool_name}: {total} символов{spent_txt}")
+                                    if tool_name == "analyze_crash_log" and total:
+                                        last_crash_result[0] = "\n".join(parts).strip()
                                 except Exception:
                                     pass
                             queue.put_nowait({
@@ -4196,23 +4268,24 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         if (
                             not timed_out
                             and tool_call_count[0] > 0
-                            and _SELF_TALK_RE.search(reply_text)
+                            and (_SELF_TALK_RE.search(reply_text) or _LECTURE_RE.search(reply_text))
                         ):
                             queue.put_nowait({"stage": "Собираю итог для тебя", "detail": ""})
                             _diag(
                                 "SELF-TALK",
-                                f"запрос={message[:120]!r} — модель ответила системе инструментов, а не пользователю; переспрашиваю итог",
+                                f"запрос={message[:120]!r} — модель ответила системе инструментов или написала отчёт о функциях вместо решения; переспрашиваю итог",
                             )
                             fix_task = asyncio.create_task(
                                 session.run(
-                                    "(System note: your previous reply was addressed to the TOOL "
-                                    "SYSTEM (you reacted to a guard error / tool name) - the user "
-                                    "never saw an answer. The tool results you already have are "
-                                    "sufficient. Write the final reply TO THE USER now, in Russian, "
-                                    "addressed as ты, result first: what you found or did based on "
-                                    "those tool results, then a short next step. Do NOT mention tool "
-                                    "names, guards or errors; if information is genuinely missing, "
-                                    "ask ONE concrete question.)",
+                                    "(System note: your previous reply was NOT an answer to the user - "
+                                    "you either addressed the tool system (guards, tool names) or wrote "
+                                    "a bureaucratic report about which of your functions can or cannot "
+                                    "be used and what is missing. The user asked for a JOB, not a report. "
+                                    "Write the final reply TO THE USER now, in Russian, addressed as ты, "
+                                    "like an experienced friend-mapper: result first, short, no tool "
+                                    "names, no function lists, no self-checks. Use the tool results you "
+                                    "already have to actually DO the task if possible; if information is "
+                                    "genuinely missing, ask ONE concrete human question.)",
                                     on_event=on_event,
                                 )
                             )
@@ -4224,6 +4297,21 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 _diag("SELF-TALK-TIMEOUT", "переспрос итога не уложился в срок — оставлен прежний ответ")
                             if fix is not None and fix.__class__.__name__ == "Completed" and (fix.text or "").strip():
                                 reply_text = fix.text or ""
+                        # Crash-analysis turns get a deterministic floor: if a
+                        # dump/log was parsed but the final reply (before or after
+                        # the re-ask) never mentions the crash, the model drifted;
+                        # answer from the tool result instead.
+                        if last_crash_result[0] and (
+                            _SELF_TALK_RE.search(reply_text)
+                            or _LECTURE_RE.search(reply_text)
+                            or not re.search(r"краш|аварий|crash|access|#?132|0x[0-9a-f]", reply_text, re.I)
+                        ):
+                            fb = _crash_fallback_reply(last_crash_result[0])
+                            if fb:
+                                if not _CRASH_FB_DIAG[0]:
+                                    _diag("CRASH-FALLBACK", "ответ модели не про краш — подставляю итог из analyze_crash_log")
+                                    _CRASH_FB_DIAG[0] = True
+                                reply_text = fb
                         reply_text = _strip_leaked_markup(_strip_thinking(reply_text))
                         if not timed_out and _mostly_latin(_main_text(reply_text)):
                             _diag("RU-GUARD", "ответ написан не по-русски — перевожу на русский")
@@ -5299,6 +5387,8 @@ app = Starlette(
         Route("/api/workspace/clear", workspace_clear, methods=["POST"]),
         Route("/api/testmap", testmap, methods=["POST"]),
         Route("/api/health", health),
+        Route("/api/tour_seen", tour_seen),
+        Route("/api/tour_seen", tour_mark_seen, methods=["POST"]),
         Route("/api/quota", quota_info),
         Route("/api/backend", backend_info),
         Route("/api/backend", set_backend, methods=["POST"]),

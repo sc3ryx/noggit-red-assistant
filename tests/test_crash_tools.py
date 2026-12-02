@@ -55,6 +55,47 @@ class CrashLogTest(unittest.TestCase):
                 asyncio.run(crash_tools.analyze_crash_log(path="orphan.dmp"))
         self.assertIn("текстовый отчёт", str(ctx.exception))
 
+    def test_parse_minidump_synthetic(self):
+        import struct
+
+        # Build a minimal MDMP: header (dir at 32), one ExceptionStream (type 6)
+        # with code 0xC0000005 at address 0x1000, one module covering that address.
+        name = "C:\\Games\\AvianaRP\\_retail_\\Wow.exe"
+        name_bytes = name.encode("utf-16-le")
+        dir_rva = 32
+        exc_rva = dir_rva + 2 * 12
+        mod_rva = exc_rva + 200
+        name_rva = mod_rva + 4 + 108
+        buf = bytearray(name_rva + 4 + len(name_bytes))
+        buf[0:4] = b"MDMP"
+        buf[8:16] = struct.pack("<II", 2, dir_rva)  # 2 streams, dir at 32
+        # directory: exception stream, module list stream
+        buf[dir_rva:dir_rva+12] = struct.pack("<III", 6, 200, exc_rva)
+        buf[dir_rva+12:dir_rva+24] = struct.pack("<III", 4, 4 + 108, mod_rva)
+        # exception stream: ThreadId(4) align(4) ExceptionCode(4) flags(4) rec(8)
+        # address(8) nparams(4) align(4) info[15]*8, then thread context loc(8)
+        exc = bytearray(200)
+        struct.pack_into("<I", exc, 8, 0xC0000005)
+        struct.pack_into("<Q", exc, 24, 0x1000)
+        struct.pack_into("<I", exc, 32, 1)
+        struct.pack_into("<Q", exc, 40, 8)  # execute violation
+        buf[exc_rva:exc_rva+200] = exc
+        # module list: count=1, one MINIDUMP_MODULE covering 0x0..0x100000
+        mod = bytearray(108)
+        struct.pack_into("<QI", mod, 0, 0x0, 0x100000)
+        struct.pack_into("<I", mod, 16, name_rva)
+        buf[mod_rva:mod_rva+4] = struct.pack("<I", 1)
+        buf[mod_rva+4:mod_rva+112] = mod
+        buf[name_rva:name_rva+4] = struct.pack("<I", len(name_bytes))
+        buf[name_rva+4:name_rva+4+len(name_bytes)] = name_bytes
+
+        dmp = self.ws / "synthetic.dmp"
+        dmp.write_bytes(bytes(buf))
+        info = crash_tools.parse_minidump(dmp)
+        self.assertIn("ACCESS_VIOLATION", str(info.get("exception")))
+        self.assertEqual(info.get("faulting_module"), name)
+        self.assertEqual(info.get("modules"), [name])
+
     def test_extract_exception_and_hints(self):
         self._write(
             "crash.txt",

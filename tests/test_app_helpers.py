@@ -225,14 +225,15 @@ class KbEndpointsTest(unittest.TestCase):
 class SelfCheckNoteTest(unittest.TestCase):
     def test_tool_errors_produce_warning(self):
         note = app._self_check_note(["a.adt"], 2, ["list_workspace_files", "show_paths"], True)
-        self.assertIn("Самопроверка", note)
-        self.assertIn("2 неудачных", note)
-        self.assertIn("list_workspace_files", note)
+        # Human tone: no "Самопроверка" jargon, no tool-name lecture.
+        self.assertNotIn("Самопроверка", note)
+        self.assertIn("2 попыток", note)
+        self.assertNotIn("list_workspace_files", note)
 
     def test_action_without_changes_warns(self):
         note = app._self_check_note([], 0, [], True)
-        self.assertIn("ни один файл", note)
-        self.assertIn("locate_map_files", note)
+        self.assertIn("не изменились", note)
+        self.assertNotIn("locate_map_files", note)
 
     def test_successful_edit_is_silent(self):
         self.assertEqual(app._self_check_note(["a.adt"], 0, [], True), "")
