@@ -3791,6 +3791,39 @@ def _self_check_note(
     return ""
 
 
+def _crash_reply_conflicts(result_text: str | None, reply_text: str) -> bool:
+    """True when the model's final reply contradicts the analyze_crash_log
+    verdict: cites a fail address other than the parsed one, or blames the
+    map/ADT for a client-side crash whose verdict says map files are at fault
+    never (the model kept inventing "повреждённая карта" for DEP crashes)."""
+    if not result_text:
+        return False
+    try:
+        data = json.loads(result_text)
+    except Exception:
+        return False
+    if not isinstance(data, dict) or not data.get("crash_class"):
+        return False
+    low = reply_text.lower()
+    fa = str(data.get("fail_address") or "").strip().lower()
+    if fa:
+        if fa in low:
+            return False  # reply follows the parsed verdict
+        if re.search(r"0x[0-9a-f]{6,}", low, re.I):
+            return True  # cites some other address
+    verdict = str(data.get("verdict") or "").lower()
+    if ("ни при чём" in verdict or "не повреждены" in verdict or "чинить карту бессмысленно" in verdict):
+        if re.search(
+            r"карт\w*\s+(?:поврежд|бит|сломан|испорчен)|adt\w*\s+(?:поврежд|бит)|"
+            r"повреждённ\w*\s+adt|поврежденн\w*\s+adt|тайл\w*\s+(?:поврежд|бит)|"
+            r"вы\s+недавно\s+(?:правил|редактирова)",
+            low,
+            re.I,
+        ):
+            return True
+    return False
+
+
 def _crash_fallback_reply(result_text: str | None) -> str:
     """Deterministic final reply for a crash-analysis turn, built straight from
     the analyze_crash_log tool result. Used when the model's answer (even after
@@ -4481,6 +4514,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 _FALSE_SUCCESS_RE.search(_main_text(reply_text))
                                 and not _FALSE_SUCCESS_NEG_RE.search(_main_text(reply_text))
                             )
+                            or _crash_reply_conflicts(last_crash_result[0], _main_text(reply_text))
                         ):
                             fb = _crash_fallback_reply(last_crash_result[0])
                             if fb:

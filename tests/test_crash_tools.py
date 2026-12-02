@@ -163,3 +163,52 @@ class CrashFallbackReplyTest(unittest.TestCase):
         self.assertEqual(_crash_fallback_reply(None), "")
         self.assertEqual(_crash_fallback_reply(""), "")
         self.assertEqual(_crash_fallback_reply("not json"), "")
+
+
+class CrashReplyConflictsTest(unittest.TestCase):
+    """_crash_reply_conflicts: model reply contradicting the crash verdict."""
+
+    RESULT = (
+        '{"crash_class": "dep_execute", "fail_address": "0x21767fb0032", '
+        '"verdict": "DEP-краш: инструкция исполнила страницу ДАННЫХ. Файлы карты '
+        '(.adt) тут ни при чём - чинить карту бессмысленно."}'
+    )
+
+    def test_other_address_conflicts(self):
+        from app import _crash_reply_conflicts
+
+        reply = "Адрес ошибки: 0x00007FF7C0F2F4A0 в dwmapi.pdb. Карта повреждена."
+        self.assertTrue(_crash_reply_conflicts(self.RESULT, reply))
+
+    def test_matching_address_ok(self):
+        from app import _crash_reply_conflicts
+
+        reply = "Краш по адресу 0x21767fb0032 — исполнение данных (DEP), карты ни при чём."
+        self.assertFalse(_crash_reply_conflicts(self.RESULT, reply))
+
+    def test_map_blame_conflicts(self):
+        from app import _crash_reply_conflicts
+
+        result = (
+            '{"crash_class": "dep_execute", "fail_address": "0x21767fb0032", '
+            '"verdict": "Файлы карты (.adt) тут ни при чём."}'
+        )
+        reply = "Причина: повреждённый ADT-файл, тайл в Ледяной Короне где вы недавно правили рельеф."
+        self.assertTrue(_crash_reply_conflicts(result, reply))
+
+    def test_verdict_following_reply_ok(self):
+        from app import _crash_reply_conflicts
+
+        result = (
+            '{"crash_class": "db_cache_duplicate", "fail_address": "", '
+            '"verdict": "битый DB-кэш, файлы данных не повреждены"}'
+        )
+        reply = "Виноват кэш клиента: удали папку Cache и запусти игру снова."
+        self.assertFalse(_crash_reply_conflicts(result, reply))
+
+    def test_no_result_or_garbage(self):
+        from app import _crash_reply_conflicts
+
+        self.assertFalse(_crash_reply_conflicts(None, "что угодно"))
+        self.assertFalse(_crash_reply_conflicts("not json", "что угодно"))
+        self.assertFalse(_crash_reply_conflicts('{"foo": 1}', "адрес 0x123456"))
