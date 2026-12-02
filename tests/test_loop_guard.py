@@ -165,3 +165,58 @@ class UnknownArgumentsTest(unittest.TestCase):
                 asyncio.run(tool.invoke(path="some/file.adt"))
         key = [k for k in main._loop_guard if k.startswith("adt_detect_format")]
         self.assertEqual(key, [])
+
+
+class LocalizeGuardTest(unittest.TestCase):
+    def setUp(self):
+        main.reset_tool_loop_guard()
+
+    def tearDown(self):
+        main.reset_tool_loop_guard()
+
+    def _call(self, tool, **kwargs):
+        guarded = tool.__dict__["handler"]
+        guarded(**kwargs)
+
+    def test_terrain_edit_blocked_without_preview_in_screenshot_run(self):
+        tool = _FakeTool("adt_shape_terrain")
+        main._guard_tool(tool)
+        main.set_run_screenshot(True)
+        with self.assertRaises(agents.ToolError) as ctx:
+            self._call(tool, args={"path": "x.adt"})
+        self.assertIn("LOCALIZE FIRST", str(ctx.exception))
+        self.assertIn("map_preview", str(ctx.exception))
+        self.assertEqual(tool.calls, 0)
+
+    def test_map_preview_unlocks_terrain_edit(self):
+        preview = _FakeTool("map_preview")
+        main._guard_tool(preview)
+        edit = _FakeTool("adt_shape_terrain")
+        main._guard_tool(edit)
+        main.set_run_screenshot(True)
+        self._call(preview, args={"pattern": "*.adt"})
+        self._call(edit, args={"path": "x.adt"})
+        self.assertEqual(edit.calls, 1)
+
+    def test_no_screenshot_means_no_gate(self):
+        tool = _FakeTool("adt_shape_terrain")
+        main._guard_tool(tool)
+        self._call(tool, args={"path": "x.adt"})
+        self.assertEqual(tool.calls, 1)
+
+    def test_describe_screenshot_arms_gate(self):
+        vision = _FakeTool("describe_screenshot")
+        main._guard_tool(vision)
+        edit = _FakeTool("adt_erode")
+        main._guard_tool(edit)
+        self._call(vision, args={"image": "shot.png"})
+        with self.assertRaises(agents.ToolError):
+            self._call(edit, args={"path": "x.adt"})
+
+    def test_reset_clears_screenshot_flag(self):
+        tool = _FakeTool("adt_adjust_terrain")
+        main._guard_tool(tool)
+        main.set_run_screenshot(True)
+        main.reset_tool_loop_guard()
+        self._call(tool, args={"path": "x.adt"})
+        self.assertEqual(tool.calls, 1)

@@ -1249,12 +1249,30 @@ _INFO_TOOLS = {
 # cached description plus a "stop describing" note, call 3 is hard-blocked.
 _LOOP_KEY_ARG = {"describe_screenshot": "image"}
 
+# LOCALIZE-BEFORE-EDIT: when a run is driven by a screenshot attachment, the
+# first terrain-shaping call must be preceded by a successful map_preview.
+_run_vision = {"screenshot": False, "preview_done": False}
+_LOCALIZE_REQUIRED_TOOLS = {
+    "adt_shape_terrain",
+    "adt_adjust_terrain",
+    "adt_erode",
+    "adt_batch_shape",
+    "adt_batch_terrain",
+}
+_LOCALIZE_PREVIEW_TOOLS = {"map_preview"}
+
+
+def set_run_screenshot(flag: bool) -> None:
+    """Called by app.py when the incoming request carries image attachments."""
+    _run_vision["screenshot"] = bool(flag)
+
 
 def reset_tool_loop_guard() -> None:
     _loop_guard.clear()
     _loop_blocked.clear()
     _unknown_args_count.clear()
     _applied_mutations.clear()
+    _run_vision.update(screenshot=False, preview_done=False)
 
 
 def _allow_extra_args(tool: Any) -> None:
@@ -1386,14 +1404,48 @@ def _guard_tool(tool: Any) -> None:
     if is_async:
         async def guarded(*hargs: Any, **hkwargs: Any) -> Any:
             key = _check(hkwargs)
+            if (
+                tool_name in _LOCALIZE_REQUIRED_TOOLS
+                and _run_vision["screenshot"]
+                and not _run_vision["preview_done"]
+                and not _is_dry_run(hkwargs.get("args"))
+            ):
+                raise agents.ToolError(
+                    f"LOCALIZE FIRST: this run is driven by a screenshot, and '{tool_name}' "
+                    "is its first terrain edit. Before editing you MUST see the place: call "
+                    "map_preview (pattern with the candidate tiles, e.g. \"unpacked/<map>/<map>_*.adt\" "
+                    "or a single tile) and compare the terrain shape with the screenshot. "
+                    "Then retry this exact call."
+                )
             result = await handler(*hargs, **hkwargs)
+            if tool_name in _LOCALIZE_PREVIEW_TOOLS:
+                _run_vision["preview_done"] = True
+            if tool_name == "describe_screenshot":
+                _run_vision["screenshot"] = True
             if key is not None and tool_name in _MUTATING_TOOLS and not _is_dry_run(hkwargs.get("args")):
                 _applied_mutations.add(key)
             return result
     else:
         def guarded(*hargs: Any, **hkwargs: Any) -> Any:
             key = _check(hkwargs)
+            if (
+                tool_name in _LOCALIZE_REQUIRED_TOOLS
+                and _run_vision["screenshot"]
+                and not _run_vision["preview_done"]
+                and not _is_dry_run(hkwargs.get("args"))
+            ):
+                raise agents.ToolError(
+                    f"LOCALIZE FIRST: this run is driven by a screenshot, and '{tool_name}' "
+                    "is its first terrain edit. Before editing you MUST see the place: call "
+                    "map_preview (pattern with the candidate tiles, e.g. \"unpacked/<map>/<map>_*.adt\" "
+                    "or a single tile) and compare the terrain shape with the screenshot. "
+                    "Then retry this exact call."
+                )
             result = handler(*hargs, **hkwargs)
+            if tool_name in _LOCALIZE_PREVIEW_TOOLS:
+                _run_vision["preview_done"] = True
+            if tool_name == "describe_screenshot":
+                _run_vision["screenshot"] = True
             if key is not None and tool_name in _MUTATING_TOOLS and not _is_dry_run(hkwargs.get("args")):
                 _applied_mutations.add(key)
             return result

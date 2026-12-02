@@ -4079,6 +4079,12 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                     lambda text: queue.put_nowait({"stage": text})
                 )
                 main.reset_tool_loop_guard()
+                main.set_run_screenshot(
+                    any(
+                        str(a).lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"))
+                        for a in atts_in
+                    )
+                )
                 _ACTIVE_RUNS.add(cid)
                 task = asyncio.create_task(
                     session.run(full_message, on_event=on_event)
