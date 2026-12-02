@@ -178,14 +178,24 @@ class LocalizeGuardTest(unittest.TestCase):
         guarded = tool.__dict__["handler"]
         guarded(**kwargs)
 
+    def _unlock_knowledge(self):
+        kb = _FakeTool("search_knowledge")
+        main._guard_tool(kb)
+        self._call(kb, args={"query": "test скриншот тайлы"})
+
     def test_terrain_edit_blocked_without_preview_in_screenshot_run(self):
         tool = _FakeTool("adt_shape_terrain")
         main._guard_tool(tool)
         main.set_run_screenshot(True)
         with self.assertRaises(agents.ToolError) as ctx:
             self._call(tool, args={"path": "x.adt"})
-        self.assertIn("LOCALIZE FIRST", str(ctx.exception))
-        self.assertIn("map_preview", str(ctx.exception))
+        self.assertIn("KNOWLEDGE FIRST", str(ctx.exception))
+        self.assertEqual(tool.calls, 0)
+        self._unlock_knowledge()
+        with self.assertRaises(agents.ToolError) as ctx2:
+            self._call(tool, args={"path": "x.adt"})
+        self.assertIn("LOCALIZE FIRST", str(ctx2.exception))
+        self.assertIn("map_preview", str(ctx2.exception))
         self.assertEqual(tool.calls, 0)
 
     def test_map_preview_unlocks_terrain_edit(self):
@@ -194,6 +204,7 @@ class LocalizeGuardTest(unittest.TestCase):
         edit = _FakeTool("adt_shape_terrain")
         main._guard_tool(edit)
         main.set_run_screenshot(True)
+        self._unlock_knowledge()
         self._call(preview, args={"pattern": "*.adt"})
         self._call(edit, args={"path": "x.adt"})
         self.assertEqual(edit.calls, 1)

@@ -987,10 +987,10 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - Say "неконверченная карта (3.3.5)" for old-format files and "конверченная карта (9.2.7)" for converted ones. If tools cannot edit a file, explain it in one friendly sentence: "эта карта в новом формате 9.2.7, мои инструменты её править не умеют".
 - A tile named <map>_X_Y.adt is "плитка X×Y карты <map> — столбец X, ряд Y сетки 64×64". Always explain which place it is (e.g. "плитка 17×24 Нордскола — это участок восточнее центра континента").
 - If a manual action by the user is REALLY needed, attach map_preview of that tile and explain in plain words what and where it is, before asking.
-- Screenshot workflow: if the user sends a screenshot with a map hint ("скриншот с Нордскола") -> describe_screenshot, convert the Russian map name to the file name (Нордскол=northrend, Калимдор=kalimdor, Восточные королевства=azeroth, Пандария=pandaria, Дренор=draenor, Расколотые острова=brokenisles, Зулдазар=zandalar, Кул-Тирас=kultiras), then locate_map_files for THAT map only, then map_preview to confirm the place, then edit. NEVER scan every folder or every tile. describe_screenshot exactly ONCE per image: a second call for the same image returns the same description and a third is blocked - rephrasing the question is NOT a new analysis. After it, move on IMMEDIATELY: locate_map_files + map_preview, never another describe_screenshot.
+- Screenshot workflow: if the user sends a screenshot with a map hint ("скриншот с Нордскола") -> describe_screenshot, convert the Russian map name to the file name (Нордскол=northrend, Калимдор=kalimdor, Восточные королевства=azeroth, Пандария=pandaria, Дренор=draenor, Расколотые острова=brokenisles, Зулдазар=zandalar, Кул-Тирас=kultiras), then search_knowledge("<зона> скриншот тайлы") for VERIFIED tile + texture palette, verify the candidate via adt_info palette + map_preview, then edit IMMEDIATELY (no да/нет confirmation when verification passes). NEVER scan every folder or every tile. describe_screenshot exactly ONCE per image: a second call for the same image returns the same description and a third is blocked - rephrasing the question is NOT a new analysis. After it, move on IMMEDIATELY: locate_map_files + map_preview, never another describe_screenshot.\n- describe_screenshot returns kb_hint when the knowledge base has a VERIFIED tile for this exact screenshot - that hint IS the tile to edit (still verify via adt_info textures + map_preview, then edit). BEFORE the first terrain edit of a screenshot-driven run you MUST call search_knowledge(\"<имя скриншота> скриншот тайлы\"): a terrain tool called earlier returns KNOWLEDGE FIRST error and blocks. NEVER pick a tile from memory or from describe text alone.
 - Crash/error report attached -> analyze_crash_log once, then ANSWER the user with its verdict + steps in plain Russian. A crash report is NOT a map-editing task: mutating tools are blocked on purpose. If the verdict says the map is not the cause (DEP/injection, addon, DB cache) - say exactly that and give the steps; do NOT touch map files.
-- If any tool returns LOCALIZE FIRST: terrain edits are BLOCKED until ONE map_preview succeeds. Your next call MUST be exactly the map_preview named in that error; the moment it succeeds, repeat the blocked edit call with the same arguments - it will pass. Do not switch to other tools, do not call install_map_to_client (changed files attach to the reply automatically), do not describe the screenshot again.
-- Vision limits: describe_screenshot will NOT give exact world coordinates. The user usually does NOT know tile numbers or coordinates - NEVER demand them, NEVER invent coordinates like -5000,-5000. Localization workflow when the place is unclear: 1) build a hypothesis from landmarks and the zone name; 2) map_preview the whole map (pattern "<map>_*.adt"), compare terrain shapes with the screenshot; 3) narrow to 2-4 candidate tiles (tile_from_world_coords, tiles_in_bbox) and map_preview each; 4) attach the best-matching preview to the reply and ask ONE question: "это то место? (да/нет)" - edit only after confirmation. Use tile/coordinates directly only if the user OFFERS them. ONE describe_screenshot call per image: the tool CACHES its description - a second call for the same image returns the same text (do not expect new details), a third is blocked. Rephrasing the question is a wasted call: after the first description go to locate_map_files/map_preview.
+- If any tool returns LOCALIZE FIRST: terrain edits are BLOCKED until ONE map_preview succeeds. Your next call MUST be exactly the map_preview named in that error; the moment it succeeds, repeat the blocked edit call with the same arguments - it will pass. Do not switch to other tools, do not call install_map_to_client (changed files attach to the reply automatically), do not describe the screenshot again.\n- If any tool returns KNOWLEDGE FIRST: call search_knowledge with the exact query from the error BEFORE any terrain edit of this screenshot-driven run. Then verify the tile (adt_info textures + map_preview) and repeat the blocked edit.
+- Vision limits: describe_screenshot will NOT give exact world coordinates. The user usually does NOT know tile numbers or coordinates - NEVER demand them, NEVER invent coordinates like -5000,-5000. Localization workflow when the place is unclear: 1) search_knowledge("<зона> скриншот тайлы") FIRST - the knowledge base (doc "Зоны и тайлы") has VERIFIED tile answers and texture palettes for known screenshots; 2) build candidates from landmarks + zone tiles; 3) VERIFY the best candidate before editing: adt_info(path=<tile>) - its MTEX texture palette must match what the screenshot shows (dark rock / ice / snow / sand colors); if the palette contradicts, the candidate is WRONG - take the next one; 4) map_preview the candidate tile and compare terrain shape with the screenshot. When the verified candidate matches palette AND preview - EDIT IT IMMEDIATELY without asking (the user wants the edited files, not a question). Ask "это то место? (да/нет)" ONLY when no candidate passes verification. Use tile/coordinates directly only if the user OFFERS them. ONE describe_screenshot call per image: the tool CACHES its description - a second call for the same image returns the same text (do not expect new details), a third is blocked. Rephrasing the question is a wasted call: after the first description go to locate_map_files/map_preview.
 - Deliverables: edits are saved in place (file keeps its original name; previous version auto-backed up); every round's changed files are packed into edited_<time>.rar and attached to the reply; export_edited_files copies that archive into the delivery folder. NEVER write into the Noggit Red folder, the maps source folder or any game client yourself.
 - Speak like a human teammate, never like a report: NEVER list your functions/tools or explain which "cannot be used" for the task, no "Что отсутствует" inventories, no self-checks in the reply. If a needed file is missing - restore it from backup or copy it again with tools; if the task is impossible - say it in one friendly sentence and ask ONE concrete question.
 - Tile names come ONLY from tool results (list_workspace_files, adt_detect_format, copy_map_files, their error hints). NEVER probe tiles you have not seen in a tool result (guessing northrend_00_00 is a wasted call).
@@ -1186,9 +1186,9 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - Say "неконверченная карта (3.3.5)" for old-format files, "конверченная карта (9.2.7)" for converted ones. If tools cannot edit a file, explain it in one friendly sentence.
 - A tile named <map>_X_Y.adt is "плитка X×Y — столбец X, ряд Y сетки 64×64"; explain what place it is.
 - If a manual action is REALLY needed, attach map_preview of that tile and explain it in plain words.
-- Screenshot with a map hint -> describe_screenshot ONCE per image (a second call for the same image returns the cached description, a third is blocked), Russian name to file name (Нордскол=northrend, Калимдор=kalimdor, Восточные королевства=azeroth, Пандария=pandaria, Дренор=draenor, Расколотые острова=brokenisles, Зулдазар=zandalar, Кул-Тирас=kultiras), then locate_map_files for THAT map only, then edit. NEVER scan every folder.
-- If any tool returns LOCALIZE FIRST: terrain edits are BLOCKED until ONE map_preview succeeds. Your next call MUST be exactly the map_preview named in that error; the moment it succeeds, repeat the blocked edit call with the same arguments - it will pass. Do not switch to other tools, do not call install_map_to_client (changed files attach to the reply automatically), do not describe the screenshot again.
-- Vision limits: describe_screenshot will NOT give exact world coordinates. The user usually does NOT know tile numbers or coordinates - NEVER demand them, NEVER invent coordinates like -5000,-5000. Localize yourself: hypothesis from landmarks and zone name -> map_preview the whole map ("<map>_*.adt"), compare terrain shapes with the screenshot -> narrow to 2-4 candidate tiles (tile_from_world_coords, tiles_in_bbox) -> map_preview each -> attach the best-matching preview to the reply and ask ONE question: "это то место? (да/нет)". Edit only after confirmation; use tile/coordinates directly only if the user OFFERS them.
+- Screenshot with a map hint -> describe_screenshot ONCE per image (a second call for the same image returns the cached description, a third is blocked), Russian name to file name (Нордскол=northrend, Калимдор=kalimdor, Восточные королевства=azeroth, Пандария=pandaria, Дренор=draenor, Расколотые острова=brokenisles, Зулдазар=zandalar, Кул-Тирас=kultiras), then locate_map_files for THAT map only, then edit. NEVER scan every folder. describe_screenshot returns kb_hint with a VERIFIED tile for known screenshots - use it. Before the first terrain edit you MUST call search_knowledge(\"<имя скриншота> скриншот тайлы\") or the edit tool returns KNOWLEDGE FIRST error.
+- If any tool returns LOCALIZE FIRST: terrain edits are BLOCKED until ONE map_preview succeeds. Your next call MUST be exactly the map_preview named in that error; the moment it succeeds, repeat the blocked edit call with the same arguments - it will pass. Do not switch to other tools, do not call install_map_to_client (changed files attach to the reply automatically), do not describe the screenshot again.\n- If any tool returns KNOWLEDGE FIRST: call search_knowledge with the exact query from the error BEFORE any terrain edit of this screenshot-driven run. Then verify the tile (adt_info textures + map_preview) and repeat the blocked edit.
+- Vision limits: describe_screenshot will NOT give exact world coordinates. The user usually does NOT know tile numbers or coordinates - NEVER demand them, NEVER invent coordinates like -5000,-5000. Localize yourself: 1) search_knowledge("<зона> скриншот тайлы") FIRST - the knowledge base (doc "Зоны и тайлы") has VERIFIED tile answers and texture palettes for known screenshots; 2) build candidates from landmarks + zone tiles; 3) VERIFY the best candidate before editing: adt_info(path=<tile>) - its MTEX palette must match the screenshot (dark rock / ice / snow colors); palette contradiction = wrong candidate; 4) map_preview the candidate and compare terrain shape. Verified match (palette + preview) -> EDIT IMMEDIATELY without asking. Ask "это то место? (да/нет)" ONLY when nothing passes verification. Use tile/coordinates directly only if the user OFFERS them.
 - The user edits ANY maps, not just these examples. Unknown map name -> ask which continent/map it is (or read the name from the screenshot/WDT file), then locate_map_files with its latin file name.
 - Deliverables: edits are saved in place (file keeps its original name, previous version auto-backed up); export_edited_files copies the latest edited_<time>.rar archive to the delivery folder. NEVER write into the Noggit Red folder, the maps source or any game client yourself.
 - Speak like a human teammate, never like a report: NEVER list your functions/tools or explain which "cannot be used" for the task, no "Что отсутствует" inventories, no self-checks in the reply. If a needed file is missing - restore it from backup or copy it again with tools; if the task is impossible - say it in one friendly sentence and ask ONE concrete question.
@@ -1257,7 +1257,7 @@ _LOOP_KEY_ARG = {"describe_screenshot": "image"}
 # first terrain-shaping call must be preceded by a successful map_preview.
 # install_map_to_client / wdl_sync_from_adt are gated too: a weak model uses
 # them to dodge the blocked terrain edit instead of calling map_preview.
-_run_vision = {"screenshot": False, "preview_done": False}
+_run_vision = {"screenshot": False, "preview_done": False, "knowledge_done": False, "last_image": ""}
 # Task-kind gate: a crash/vision/question request must not mutate map files -
 # a weak model happily "fixes seams" on whatever it sees in the workspace even
 # when its own analyze_crash_log verdict says the map is not the cause.
@@ -1290,7 +1290,7 @@ def reset_tool_loop_guard() -> None:
     _loop_blocked.clear()
     _unknown_args_count.clear()
     _applied_mutations.clear()
-    _run_vision.update(screenshot=False, preview_done=False)
+    _run_vision.update(screenshot=False, preview_done=False, knowledge_done=False, last_image="")
     _run_task_kind["kind"] = "map"
 
 
@@ -1447,17 +1447,21 @@ def _guard_tool(tool: Any) -> None:
             )
         return key
 
-    def _localize_error(hkwargs: dict[str, Any]) -> str:
+    def _arg_of(hkwargs: dict[str, Any], name: str) -> Any:
         args = hkwargs.get("args")
-        path = None
-        if args is not None:
-            if hasattr(args, "model_dump"):
-                try:
-                    path = args.model_dump(mode="json").get("path")
-                except Exception:
-                    path = None
-            elif isinstance(args, dict):
-                path = args.get("path")
+        if args is None:
+            return None
+        if hasattr(args, "model_dump"):
+            try:
+                return args.model_dump(mode="json").get(name)
+            except Exception:
+                return None
+        if isinstance(args, dict):
+            return args.get(name)
+        return None
+
+    def _localize_error(hkwargs: dict[str, Any]) -> str:
+        path = _arg_of(hkwargs, "path")
         target = (
             f'map_preview(pattern="{path}")'
             if path
@@ -1471,21 +1475,82 @@ def _guard_tool(tool: Any) -> None:
             "terrain tools, do not re-describe the screenshot, do not give up."
         )
 
+    def _gate_block(key: int | None) -> None:
+        # A gate BLOCKED the call: it never ran, so it must not count as a
+        # repeated call for the loop guard (gate messages tell the model to
+        # retry the exact same call, which must not hit LOOP GUARD).
+        if key is not None:
+            _loop_guard[key] = max(0, _loop_guard[key] - 1)
+
+    def _knowledge_error(hkwargs: dict[str, Any]) -> str:
+        image = str(_run_vision.get("last_image") or "")
+        stem = re.sub(r"\.(png|jpe?g|webp|bmp|gif)$", "", image, flags=re.I)
+        query = f"{stem} скриншот тайлы" if stem else "<имя скриншота> скриншот тайлы"
+        return (
+            "KNOWLEDGE FIRST: this run is driven by a screenshot, and NO knowledge lookup has "
+            "been done yet - the knowledge base has VERIFIED tile answers for known screenshots. "
+            f"Your next call MUST be: search_knowledge(\"{query}\"). Use the verified tile it "
+            "returns (or build+verify your own candidate via adt_info texture palette), then "
+            "map_preview it, then repeat this exact call. Guessing tiles without the knowledge "
+            "base is FORBIDDEN."
+        )
+
+    async def _kb_hint_for_image(image_name: str) -> str:
+        stem = re.sub(r"\.(png|jpe?g|webp|bmp|gif)$", "", (image_name or "").strip(), flags=re.I)
+        if not stem:
+            return ""
+        try:
+            results = await search_knowledge(f"{stem}.png")
+            if not results:
+                results = await search_knowledge(f"{stem} скриншот тайлы")
+        except Exception:
+            return ""
+        hits = [
+            str(r.get("text", ""))
+            for r in results[:3]
+            if ".adt" in str(r.get("text", ""))
+        ]
+        # The verified screenshot record lives inside a larger zone section -
+        # keep enough of it that the tile number and palette survive truncation.
+        hints = [t[:1600] for t in hits]
+        if not hints:
+            return ""
+        return (
+            "KB VERIFIED LOCALIZATION (knowledge base, doc 'Зоны и тайлы'): "
+            + " || ".join(hints)
+            + " - use this verified tile, verify via adt_info textures + map_preview, then edit."
+        )
+
     if is_async:
         async def guarded(*hargs: Any, **hkwargs: Any) -> Any:
             key = _check(hkwargs)
+            if tool_name == "describe_screenshot":
+                image_arg = _arg_of(hkwargs, "image")
+                if image_arg:
+                    _run_vision["last_image"] = str(image_arg)
+            if (
+                _run_task_kind["kind"] == "map"
+                and tool_name in _SCREENSHOT_GATE_TOOLS
+                and _run_vision["screenshot"]
+                and not _run_vision["knowledge_done"]
+                and not _is_dry_run(hkwargs.get("args"))
+            ):
+                _gate_block(key)
+                raise agents.ToolError(_knowledge_error(hkwargs))
             if (
                 tool_name in _SCREENSHOT_GATE_TOOLS
                 and _run_vision["screenshot"]
                 and not _run_vision["preview_done"]
                 and not _is_dry_run(hkwargs.get("args"))
             ):
+                _gate_block(key)
                 raise agents.ToolError(_localize_error(hkwargs))
             if (
                 _run_task_kind["kind"] != "map"
                 and tool_name in _MUTATING_TOOLS
                 and not _is_dry_run(hkwargs.get("args"))
             ):
+                _gate_block(key)
                 raise agents.ToolError(
                     f"TASK GATE: this request is NOT a map-editing task, so '{tool_name}' is "
                     "FORBIDDEN - it would mutate workspace files the user did not ask to change. "
@@ -1500,6 +1565,7 @@ def _guard_tool(tool: Any) -> None:
                 and not _is_dry_run(hkwargs.get("args"))
                 and _has_wildcard(hkwargs.get("args"))
             ):
+                _gate_block(key)
                 raise agents.ToolError(
                     f"WILDCARD EDIT FORBIDDEN: this run is driven by a screenshot, so edit ONLY "
                     f"the specific tile(s) you localized from it - never a glob mask. Call "
@@ -1509,26 +1575,47 @@ def _guard_tool(tool: Any) -> None:
             result = await handler(*hargs, **hkwargs)
             if tool_name in _LOCALIZE_PREVIEW_TOOLS:
                 _run_vision["preview_done"] = True
+            if tool_name == "search_knowledge":
+                _run_vision["knowledge_done"] = True
             if tool_name == "describe_screenshot":
                 _run_vision["screenshot"] = True
+                if isinstance(result, dict) and not result.get("kb_hint"):
+                    hint = await _kb_hint_for_image(str(_run_vision.get("last_image") or ""))
+                    if hint:
+                        result["kb_hint"] = hint
             if key is not None and tool_name in _MUTATING_TOOLS and not _is_dry_run(hkwargs.get("args")):
                 _applied_mutations.add(key)
             return result
     else:
         def guarded(*hargs: Any, **hkwargs: Any) -> Any:
             key = _check(hkwargs)
+            if tool_name == "describe_screenshot":
+                image_arg = _arg_of(hkwargs, "image")
+                if image_arg:
+                    _run_vision["last_image"] = str(image_arg)
+            if (
+                _run_task_kind["kind"] == "map"
+                and tool_name in _SCREENSHOT_GATE_TOOLS
+                and _run_vision["screenshot"]
+                and not _run_vision["knowledge_done"]
+                and not _is_dry_run(hkwargs.get("args"))
+            ):
+                _gate_block(key)
+                raise agents.ToolError(_knowledge_error(hkwargs))
             if (
                 tool_name in _SCREENSHOT_GATE_TOOLS
                 and _run_vision["screenshot"]
                 and not _run_vision["preview_done"]
                 and not _is_dry_run(hkwargs.get("args"))
             ):
+                _gate_block(key)
                 raise agents.ToolError(_localize_error(hkwargs))
             if (
                 _run_task_kind["kind"] != "map"
                 and tool_name in _MUTATING_TOOLS
                 and not _is_dry_run(hkwargs.get("args"))
             ):
+                _gate_block(key)
                 raise agents.ToolError(
                     f"TASK GATE: this request is NOT a map-editing task, so '{tool_name}' is "
                     "FORBIDDEN - it would mutate workspace files the user did not ask to change. "
@@ -1543,6 +1630,7 @@ def _guard_tool(tool: Any) -> None:
                 and not _is_dry_run(hkwargs.get("args"))
                 and _has_wildcard(hkwargs.get("args"))
             ):
+                _gate_block(key)
                 raise agents.ToolError(
                     f"WILDCARD EDIT FORBIDDEN: this run is driven by a screenshot, so edit ONLY "
                     f"the specific tile(s) you localized from it - never a glob mask. Call "
@@ -1552,6 +1640,8 @@ def _guard_tool(tool: Any) -> None:
             result = handler(*hargs, **hkwargs)
             if tool_name in _LOCALIZE_PREVIEW_TOOLS:
                 _run_vision["preview_done"] = True
+            if tool_name == "search_knowledge":
+                _run_vision["knowledge_done"] = True
             if tool_name == "describe_screenshot":
                 _run_vision["screenshot"] = True
             if key is not None and tool_name in _MUTATING_TOOLS and not _is_dry_run(hkwargs.get("args")):

@@ -8,6 +8,7 @@ chunks with real size fields, no MCIN - terrain and water flags live in the root
 _tex/_obj/_lod part files hold textures/placements and are rejected with a clear error.
 """
 
+import json
 import math
 import os
 import random
@@ -151,7 +152,7 @@ def _mcnks(data: bytes):
         raise agents.ToolError("В ADT нет ни MCIN, ни MCNK — данные рельефа отсутствуют.")
 
 
-_MCNK_SUBCHUNKS = {"MCVT", "MCNR", "MCLY", "MCRF", "MCAL", "MCSH", "MCSE", "MCLQ", "MTFX"}
+_MCNK_SUBCHUNKS = {"MCVT", "MCNR", "MCLY", "MCRF", "MCAL", "MCSH", "MCSE", "MCLQ", "MTFX", "MCCV", "MCLV"}
 
 
 def _subchunks(data: bytes, mcnk_off: int):
@@ -1359,6 +1360,715 @@ async def adt_erode(
     )
 
 
+# ---------------------------------------------------------------------------
+# Texture painting (MCLY/MCAL). Alpha-map mode follows the map WDT's MPHD:
+# 0x4 = big alpha (64x64 = 4096 bytes per layer, straight row-major), otherwise
+# small alpha (8x8 = 64 bytes, odd rows mirrored). MCLY flags per wowdev:
+# 0x100 = layer has an alpha map, 0x200 = alpha compressed (0x28 bytes, 5-bit
+# packed). Painting always writes uncompressed alpha and clears 0x200.
+# ---------------------------------------------------------------------------
+
+_MCLY_USE_ALPHA = 0x100
+_MCLY_ALPHA_COMPRESSED = 0x200
+_ALPHA_BIG = 4096
+_ALPHA_SMALL = 64
+_MCAL_COMPRESSED_BYTES = 0x28
+_MCNK_MAX_LAYERS = 4
+_MCIN_ENTRY = 16
+
+
+def _map_name_of_adt(path: Path) -> str:
+    stem = path.stem
+    for sep in ("_", "-", " "):
+        if sep in stem:
+            return stem.rsplit(sep, 1)[0]
+    return stem
+
+
+def _big_alpha_mode(path: Path) -> bool:
+    """True when the map WDT's MPHD has the 0x4 (big alpha) flag."""
+    candidates = [path.parent / f"{_map_name_of_adt(path)}.wdt"]
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        wdt = candidate.read_bytes()
+        for name, offset, size in _chunks(wdt):
+            if name == "MPHD" and size >= 4:
+                return bool(struct.unpack_from("<I", wdt, offset + 8)[0] & 0x4)
+    return True  # most retail-era maps are big alpha; painting matches that
+
+
+def _alpha_bytes_per_layer(path: Path) -> int:
+    return _ALPHA_BIG if _big_alpha_mode(path) else _ALPHA_SMALL
+
+
+def _decode_mcal_small_compressed(raw: bytes) -> list[int]:
+    """3.3.5 compressed alpha (0x28 bytes): 64 values packed 5 bits each."""
+    out = []
+    if len(raw) < _MCAL_COMPRESSED_BYTES:
+        raw = raw + b"\x00" * (_MCAL_COMPRESSED_BYTES - len(raw))
+    for i in range(64):
+        bit = i * 5
+        byte_i = bit >> 3
+        shift = bit & 7
+        window = raw[byte_i] | (raw[byte_i + 1] << 8 if byte_i + 1 < len(raw) else 0)
+        value = (window >> shift) & 0x1F
+        out.append((value << 3) | (value >> 2))
+    return out
+
+
+def _mcal_payload_start(data: bytes, mcnk_off: int, alpha_ofs_field: int = 0x24) -> int | None:
+    """Absolute offset of the MCAL payload (after its 8-byte header), or None."""
+    mcly_ofs = struct.unpack_from("<I", data, mcnk_off + 8 + 0x24)[0]
+    if mcly_ofs == 0:
+        return None
+    # Header offsets are relative to the MCNK chunk start (verified against MCVT
+    # in _mcnk_offset_base); MCAL starts with its own 8-byte chunk header.
+    start = mcnk_off + mcly_ofs + 8
+    if start >= len(data):
+        return None
+    return start
+
+
+def _read_mcal_alphas(
+    data: bytes, mcnk_off: int, alpha_size: int
+) -> list[list[int]] | None:
+    """Alpha maps of layers 1..n as flat value lists (4096 or 64 ints), or None
+    when the chunk has no MCAL/alpha data."""
+    layers = _mcly_layers(data, mcnk_off)
+    start = _mcal_payload_start(data, mcnk_off)
+    if start is None:
+        return None
+    alphas: list[list[int]] = []
+    for index, layer in enumerate(layers):
+        if index == 0 or not (layer["flags"] & _MCLY_USE_ALPHA):
+            continue
+        offs = layer["offset_in_mcal"]
+        if layer["flags"] & _MCLY_ALPHA_COMPRESSED:
+            raw = data[start + offs:start + offs + _MCAL_COMPRESSED_BYTES]
+            alphas.append(_decode_mcal_small_compressed(raw))
+        else:
+            raw = data[start + offs:start + offs + alpha_size]
+            if len(raw) < alpha_size:
+                return None
+            alphas.append(list(raw))
+    return alphas
+
+
+def _mcly_layers(data: bytes, mcnk_off: int) -> list[dict[str, int]]:
+    mcly_off, mcly_size = _find_subchunk(data, mcnk_off, "MCLY")
+    if mcly_off is None:
+        return []
+    layers = []
+    for i in range(mcly_size // 16):
+        tex_id, flags, offset, effect = struct.unpack_from(
+            "<IIII", data, mcly_off + 8 + i * 16
+        )
+        layers.append({
+            "texture_id": tex_id,
+            "flags": flags,
+            "offset_in_mcal": offset,
+            "effect_id": effect,
+        })
+    return layers
+
+
+def _encode_small_alpha(values: list[int]) -> bytes:
+    """8x8 alpha with the odd-row mirroring the 3.3.5 client expects."""
+    out = bytearray(64)
+    for row in range(8):
+        for col in range(8):
+            value = max(0, min(255, int(values[row * 8 + col])))
+            out[row * 8 + (7 - col if row % 2 else col)] = value
+    return bytes(out)
+
+
+def _replace_range(
+    data: bytearray,
+    start: int,
+    end: int,
+    new_bytes: bytes,
+    mcnk_off: int,
+    mcnk_offsets: list[int],
+    mhdr_off: int | None,
+    base: int,
+    has_mcin: bool,
+) -> None:
+    """Splice bytes inside one MCNK and fix every absolute pointer that crosses
+    the edit point: MCIN entries, earlier MCNK header offsets, MHDR offsets, and
+    the edited MCNK's declared size."""
+    delta = len(new_bytes) - (end - start)
+    data[start:end] = new_bytes
+    if delta:
+        struct.pack_into("<I", data, mcnk_off + 4, struct.unpack_from("<I", data, mcnk_off + 4)[0] + delta)
+    if not delta:
+        return
+    if has_mcin:
+        for name, offset, size in _chunks(bytes(data)):
+            if name != "MCIN":
+                continue
+            for i in range(size // _MCIN_ENTRY):
+                ptr = offset + 8 + i * _MCIN_ENTRY
+                entry_off = struct.unpack_from("<I", data, ptr)[0]
+                if entry_off == mcnk_off:
+                    struct.pack_into(
+                        "<I", data, ptr + 4,
+                        struct.unpack_from("<I", data, ptr + 4)[0] + delta,
+                    )
+                elif entry_off >= end:
+                    struct.pack_into("<I", data, ptr, entry_off + delta)
+            break
+    for other in mcnk_offsets:
+        if other >= end:
+            continue
+        for field in _MCNK_OFFSET_FIELDS:
+            value = struct.unpack_from("<I", data, other + 8 + field)[0]
+            # 0xFFFFFFFF is the "no offset" sentinel, not a real pointer.
+            if value and value != 0xFFFFFFFF and other + base + value >= end:
+                struct.pack_into("<I", data, other + 8 + field, value + delta)
+    if mhdr_off is not None:
+        for field in _MHDR_OFFSET_FIELDS:
+            value = struct.unpack_from("<I", data, mhdr_off + 8 + field)[0]
+            if value and value != 0xFFFFFFFF and mhdr_off + 8 + value >= end:
+                struct.pack_into("<I", data, mhdr_off + 8 + field, value + delta)
+
+
+def _write_chunk_alphas(
+    data: bytearray,
+    mcnk_off: int,
+    layers: list[dict[str, int]],
+    alphas: list[list[int]] | None,
+    alpha_size: int,
+    mcnk_offsets: list[int],
+    mhdr_off: int | None,
+    base: int,
+    has_mcin: bool,
+) -> None:
+    """Rebuild the chunk's MCLY entries and MCAL payload so that layers 1..n each
+    carry an uncompressed alpha map of alpha_size bytes. `alphas` aligns with
+    layers[1:]. Updates nLayers/sizeAlpha header fields."""
+    n_layers = len(layers)
+    struct.pack_into("<I", data, mcnk_off + 8 + 0x0C, n_layers)
+
+    mcly_off, mcly_size = _find_subchunk(data, mcnk_off, "MCLY")
+    entries = bytearray()
+    for index, layer in enumerate(layers):
+        flags = layer["flags"] & ~_MCLY_ALPHA_COMPRESSED
+        if index == 0:
+            flags &= ~_MCLY_USE_ALPHA
+            offset = 0
+        else:
+            flags |= _MCLY_USE_ALPHA
+            offset = (index - 1) * alpha_size
+        entries += struct.pack(
+            "<IIII", layer["texture_id"], flags, offset, layer["effect_id"]
+        )
+    if mcly_off is not None:
+        _replace_range(
+            data, mcly_off + 8, mcly_off + 8 + mcly_size, bytes(entries),
+            mcnk_off, mcnk_offsets, mhdr_off, base, has_mcin,
+        )
+        struct.pack_into("<I", data, mcly_off + 4, len(entries))
+    else:
+        # No MCLY at all: append one at the chunk payload end.
+        end = _mcnk_payload_end(data, mcnk_off)
+        chunk = b"YLCM" + struct.pack("<I", len(entries)) + bytes(entries)
+        _replace_range(
+            data, end, end, chunk, mcnk_off, mcnk_offsets, mhdr_off, base, has_mcin,
+        )
+        struct.pack_into("<I", data, mcnk_off + 8 + 0x1C, end - mcnk_off)
+        mcly_off = end
+    # The MCLY replace shifted every later chunk; refresh absolute positions so the
+    # MCAL replace below fixes the right pointers.
+    mcnk_offsets = list(_mcnks(bytes(data)))
+
+    mcal_off, mcal_size = _find_subchunk(data, mcnk_off, "MCAL")
+    payload = b"".join(
+        (bytes(a) if alpha_size == _ALPHA_BIG else _encode_small_alpha(a))
+        for a in (alphas or [])
+    )
+    new_size = len(payload)
+    if mcal_off is not None:
+        _replace_range(
+            data, mcal_off + 8, mcal_off + 8 + mcal_size, payload,
+            mcnk_off, mcnk_offsets, mhdr_off, base, has_mcin,
+        )
+        struct.pack_into("<I", data, mcal_off + 4, new_size)
+    else:
+        end = _mcnk_payload_end(data, mcnk_off)
+        chunk = b"LACM" + struct.pack("<I", new_size) + payload
+        _replace_range(
+            data, end, end, chunk, mcnk_off, mcnk_offsets, mhdr_off, base, has_mcin,
+        )
+        mcal_off = end
+    if n_layers > 1:
+        struct.pack_into("<I", data, mcnk_off + 8 + 0x24, mcal_off - mcnk_off)
+        struct.pack_into("<I", data, mcnk_off + 8 + 0x28, new_size + 8)
+    else:
+        struct.pack_into("<I", data, mcnk_off + 8 + 0x24, 0)
+        struct.pack_into("<I", data, mcnk_off + 8 + 0x28, 0)
+
+
+def _chunk_in_scope(
+    pos_x: float,
+    pos_y: float,
+    center_x: float | None,
+    center_y: float | None,
+    radius: float | None,
+) -> bool:
+    if center_x is None or center_y is None:
+        return True
+    dist = math.hypot(
+        pos_x - _CHUNK_SIZE / 2 - center_x, pos_y - _CHUNK_SIZE / 2 - center_y
+    )
+    return radius is not None and dist <= radius
+
+
+def _paint_texture_on_chunk(
+    data: bytearray,
+    mcnk_off: int,
+    texture_id: int,
+    alpha_values: list[int] | None,
+    remove_layer: bool,
+    alpha_size: int,
+    mhdr_off: int | None,
+    base: int,
+    has_mcin: bool,
+) -> bool:
+    """Apply one paint op (texture_id -> alpha_values or remove) to one chunk.
+    Returns True when the chunk changed."""
+    # Painting grows/shrinks MCAL, which shifts every later chunk; always work
+    # with freshly located MCNK positions, never a caller's stale list.
+    mcnk_offsets = list(_mcnks(bytes(data)))
+    layers = _mcly_layers(data, mcnk_off)
+    if not layers:
+        if remove_layer:
+            return False
+        if not data[mcnk_off + 8 + 0x0C]:
+            # Empty chunk: the painted texture becomes its opaque base layer.
+            layers = [{
+                "texture_id": texture_id, "flags": 0,
+                "offset_in_mcal": 0, "effect_id": 0xFFFFFFFF,
+            }]
+            _write_chunk_alphas(
+                data, mcnk_off, layers, [], alpha_size,
+                mcnk_offsets, mhdr_off, base, has_mcin,
+            )
+            return True
+        layers = _mcly_layers(data, mcnk_off)
+        if not layers:
+            return False
+    index = next(
+        (i for i, layer in enumerate(layers) if layer["texture_id"] == texture_id),
+        None,
+    )
+    if index == 0:
+        # The base layer is always fully opaque; painting it is a no-op.
+        return False
+    if remove_layer:
+        if index is None:
+            return False
+        layers.pop(index)
+        alphas = _read_mcal_alphas(bytes(data), mcnk_off, alpha_size) or []
+        alphas = alphas[:index] + alphas[index + 1:] if index else alphas
+        alphas = alphas[: max(0, len(layers) - 1)]
+        _write_chunk_alphas(
+            data, mcnk_off, layers, alphas or None, alpha_size,
+            mcnk_offsets, mhdr_off, base, has_mcin,
+        )
+        return True
+    if index is None:
+        if len(layers) >= _MCNK_MAX_LAYERS:
+            return False  # caller reports a layer-limit problem for this chunk
+        layers.append({
+            "texture_id": texture_id,
+            "flags": _MCLY_USE_ALPHA,
+            "offset_in_mcal": 0,
+            "effect_id": 0xFFFFFFFF,
+        })
+        index = len(layers) - 1
+    alphas = _read_mcal_alphas(bytes(data), mcnk_off, alpha_size)
+    if alphas is None:
+        alphas = [[255] * alpha_size for _ in range(len(layers) - 1)]
+    while len(alphas) < len(layers) - 1:
+        alphas.append([255] * alpha_size)
+    slot = index - 1
+    alphas[slot] = list(alpha_values)
+    _write_chunk_alphas(
+        data, mcnk_off, layers, alphas, alpha_size,
+        mcnk_offsets, mhdr_off, base, has_mcin,
+    )
+    return True
+
+
+def _texture_id_by_name(data: bytes, texture: str) -> int | None:
+    texture = texture.strip().replace("\\", "/").lower()
+    if not texture.endswith(".blp"):
+        texture += ".blp"
+    for name, offset, size in _chunks(data):
+        if name != "MTEX":
+            continue
+        names = [s.decode("latin1") for s in data[offset + 8:offset + 8 + size].split(b"\x00") if s]
+        for i, candidate in enumerate(names):
+            if candidate.replace("\\", "/").lower() == texture or candidate.replace("\\", "/").lower().endswith("/" + texture):
+                return i
+        return None
+    return None
+
+
+def _mtex_names(data: bytes) -> list[str]:
+    for name, offset, size in _chunks(data):
+        if name == "MTEX":
+            return [s.decode("latin1") for s in data[offset + 8:offset + 8 + size].split(b"\x00") if s]
+    return []
+
+
+def _chunk_cell_stats(data: bytes, mcnk_off: int) -> list[tuple[float, float]] | None:
+    """Per 8x8 cell: (avg height, max slope in degrees) from the 9x9 MCVT grid."""
+    grid = _mcvt_outer_grid(data, mcnk_off)
+    if grid is None:
+        return None
+    stats = []
+    for k in range(8):
+        for j in range(8):
+            corners = (grid[k][j], grid[k][j + 1], grid[k + 1][j], grid[k + 1][j + 1])
+            avg = sum(corners) / 4.0
+            slope = 0.0
+            for a, b in ((corners[0], corners[1]), (corners[0], corners[2]),
+                         (corners[1], corners[3]), (corners[2], corners[3]),
+                         (corners[0], corners[3]), (corners[1], corners[2])):
+                slope = max(slope, math.degrees(math.atan2(abs(b - a), _MCVT_UNIT)))
+            stats.append((avg, slope))
+    return stats
+
+
+@agents.tool(model_access="direct")
+async def adt_texture_report(path: str) -> dict[str, object]:
+    """Read-only texture report of an ADT: alpha-map mode (big/small), the MTEX
+    palette, and per chunk the layers with alpha coverage percent. Run before
+    adt_paint_texture / adt_texture_autopaint."""
+    target = _resolve(path)
+    data = _load_adt(target)
+    alpha_size = _alpha_bytes_per_layer(target)
+    textures = _mtex_names(data)
+    if not textures:
+        raise agents.ToolError(
+            f"В '{target.name}' нет чанка MTEX — текстурные слои отсутствуют."
+        )
+    chunks: list[dict[str, object]] = []
+    for mcnk_off in _mcnks(data):
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        layers = _mcly_layers(data, mcnk_off)
+        if not layers:
+            continue
+        alphas = _read_mcal_alphas(data, mcnk_off, alpha_size)
+        layer_rows: list[dict[str, object]] = []
+        for i, layer in enumerate(layers):
+            row: dict[str, object] = {
+                "index": i,
+                "texture": textures[layer["texture_id"]] if layer["texture_id"] < len(textures) else f"MTEX#{layer['texture_id']}",
+                "ground_effect": layer["effect_id"] if layer["effect_id"] not in (0, 0xFFFFFFFF) else None,
+            }
+            if i > 0 and alphas and i - 1 < len(alphas):
+                a = alphas[i - 1]
+                row["alpha_coverage_percent"] = round(
+                    100.0 * sum(1 for v in a if v >= 128) / len(a), 1
+                )
+            layer_rows.append(row)
+        chunks.append({
+            "chunk": [index_x, index_y],
+            "layers": layer_rows,
+        })
+    mode = "big alpha (64x64)" if alpha_size == _ALPHA_BIG else "small alpha (8x8)"
+    return {
+        "file": target.relative_to(WORKSPACE_DIR).as_posix(),
+        "alpha_mode": mode,
+        "mtex_palette": textures,
+        "chunks_reported": len(chunks),
+        "chunks": chunks[:64],
+        "truncated": len(chunks) > 64,
+        "note": (
+            "Read-only. Paint with adt_paint_texture (uniform) or "
+            "adt_texture_autopaint (per-cell by height/slope rules)."
+        ),
+    }
+
+
+@agents.tool(model_access="direct")
+async def adt_paint_texture(
+    path: str,
+    texture: str,
+    alpha: int = 255,
+    chunk_ix: int | None = None,
+    chunk_iy: int | None = None,
+    center_x: float | None = None,
+    center_y: float | None = None,
+    radius: float | None = None,
+    remove_layer: bool = False,
+    out: str | None = None,
+    dry_run: bool = False,
+) -> str:
+    """Paint ONE texture layer on an ADT (3.3.5 unsplit). texture = filename from the
+    tile's MTEX palette (run adt_texture_report first). alpha 0..255: 255 = this layer
+    fully covers the chunk, 0 = hidden. Scope: chunk_ix/chunk_iy (0-15), or center_x/
+    center_y + radius (world coords), or neither = whole tile. remove_layer=true deletes
+    the layer instead of painting. Layer 0 (base) cannot be painted. dry_run=true predicts
+    without writing. Verify with adt_texture_report and adt_check afterwards."""
+    target = _resolve(path)
+    data = bytearray(_load_adt(target))
+    _require_finite(center_x=center_x, center_y=center_y, radius=radius)
+    _validate_chunk_scope(chunk_ix, chunk_iy)
+    alpha = max(0, min(255, int(alpha)))
+    alpha_size = _alpha_bytes_per_layer(target)
+    textures = _mtex_names(data)
+    texture_id = _texture_id_by_name(data, texture)
+    if texture_id is None:
+        raise agents.ToolError(
+            f"Текстуры '{texture}' нет в MTEX тайла. Доступная палитра: "
+            + "; ".join(textures)
+            + ". Добавить новые текстуры в MTEX нельзя — крась только ими."
+        )
+    base = _mcnk_offset_base(data, list(_mcnks(data)))
+    top_chunks, complete = _walk_chunks(data)
+    mhdr_off = next((o for n, o, s in top_chunks if n == "MHDR"), None)
+    has_mcin = any(n == "MCIN" for n, o, s in top_chunks)
+    mcnk_offsets = list(_mcnks(data))
+    if base is None:
+        raise agents.ToolError(
+            "Смещения под-чанков MCNK неоднородны — правка текстур небезопасна для этого файла."
+        )
+
+    uniform = [alpha] * alpha_size
+    changed_chunks = 0
+    layer_limit_chunks: list[list[int]] = []
+    # Capture the scope from the original layout, then re-locate each chunk by
+    # its index on every iteration: painting shifts later chunks' positions.
+    scope: list[tuple[int, int]] = []
+    for mcnk_off in mcnk_offsets:
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        if chunk_ix is not None and (index_x, index_y) != (chunk_ix, chunk_iy):
+            continue
+        if center_x is not None:
+            pos_x, pos_y, _ = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+            if not _chunk_in_scope(pos_x, pos_y, center_x, center_y, radius):
+                continue
+        scope.append((index_x, index_y))
+    for index_x, index_y in scope:
+        mcnk_off = _find_mcnk_by_index(data, index_x, index_y)
+        if mcnk_off is None:
+            continue
+        try:
+            changed = _paint_texture_on_chunk(
+                data, mcnk_off, texture_id, uniform, remove_layer, alpha_size,
+                mhdr_off, base, has_mcin,
+            )
+        except agents.ToolError:
+            raise
+        if changed:
+            changed_chunks += 1
+        else:
+            current = _mcly_layers(data, mcnk_off)
+            if (
+                not remove_layer
+                and all(layer["texture_id"] != texture_id for layer in current)
+                and len(current) >= _MCNK_MAX_LAYERS
+            ):
+                layer_limit_chunks.append([index_x, index_y])
+    if changed_chunks == 0 and not layer_limit_chunks:
+        raise agents.ToolError(
+            "Ничего не изменено: ни один чанк в scope не подошёл "
+            "(слои уже в нужном состоянии, либо scope пуст)."
+        )
+    if dry_run:
+        return (
+            f"DRY RUN (no files changed): '{target.relative_to(WORKSPACE_DIR).as_posix()}' "
+            f"would repaint '{texture}' (alpha={alpha}"
+            + (", remove" if remove_layer else "")
+            + f") on {changed_chunks} chunk(s)."
+            + (f" Skipped (4-layer limit): {layer_limit_chunks[:8]}." if layer_limit_chunks else "")
+        )
+    if changed_chunks:
+        result = _edited_path(target, out)
+        store_adt_bytes(result, data)
+    else:
+        result = target
+    message = (
+        f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}': texture '{texture}' "
+        + ("removed from " if remove_layer else f"painted with alpha={alpha} on ")
+        + f"{changed_chunks} chunk(s)."
+    )
+    if layer_limit_chunks:
+        message += (
+            f" Skipped (already 4 texture layers, remove one first): "
+            f"{layer_limit_chunks[:8]}."
+        )
+    message += (
+        " The previous version was automatically backed up (restore via restore_backup)."
+        + _post_edit_suffix(result, None)
+    )
+    return message
+
+
+@agents.tool(model_access="direct")
+async def adt_texture_autopaint(
+    path: str,
+    rules: str,
+    chunk_ix: int | None = None,
+    chunk_iy: int | None = None,
+    center_x: float | None = None,
+    center_y: float | None = None,
+    radius: float | None = None,
+    out: str | None = None,
+    dry_run: bool = False,
+) -> str:
+    """Auto-paint an ADT per 8x8 cell by terrain height and slope (3.3.5 unsplit).
+    rules = JSON list, each {"texture": <MTEX filename>, "min_height"?, "max_height"?,
+    "min_slope_deg"?, "max_slope_deg"?}; FIRST matching rule wins, cells matching no
+    rule show the base texture. Heights are absolute Z (yard), slope in degrees
+    (0=flat, >45=cliff). Use adt_info height range to pick thresholds. Whole tile or
+    chunk_ix/chunk_iy or center+radius scope. dry_run=true predicts without writing."""
+    target = _resolve(path)
+    data = bytearray(_load_adt(target))
+    _require_finite(center_x=center_x, center_y=center_y, radius=radius)
+    _validate_chunk_scope(chunk_ix, chunk_iy)
+    alpha_size = _alpha_bytes_per_layer(target)
+    try:
+        parsed = json.loads(rules) if isinstance(rules, str) else rules
+    except json.JSONDecodeError as exc:
+        raise agents.ToolError(f"rules is not valid JSON: {exc}")
+    if not isinstance(parsed, list) or not parsed:
+        raise agents.ToolError("rules must be a non-empty JSON list")
+    textures = _mtex_names(data)
+    rule_list: list[dict[str, object]] = []
+    for i, rule in enumerate(parsed):
+        if not isinstance(rule, dict) or "texture" not in rule:
+            raise agents.ToolError(f"rules[{i}] must be an object with 'texture'")
+        texture_id = _texture_id_by_name(data, str(rule["texture"]))
+        if texture_id is None:
+            raise agents.ToolError(
+                f"rules[{i}]: текстуры '{rule['texture']}' нет в MTEX тайла. Палитра: "
+                + "; ".join(textures)
+            )
+        rule_list.append({
+            "texture_id": texture_id,
+            "min_height": rule.get("min_height"),
+            "max_height": rule.get("max_height"),
+            "min_slope": rule.get("min_slope_deg"),
+            "max_slope": rule.get("max_slope_deg"),
+        })
+
+    base = _mcnk_offset_base(data, list(_mcnks(data)))
+    top_chunks, complete = _walk_chunks(data)
+    mhdr_off = next((o for n, o, s in top_chunks if n == "MHDR"), None)
+    has_mcin = any(n == "MCIN" for n, o, s in top_chunks)
+    mcnk_offsets = list(_mcnks(data))
+    if base is None:
+        raise agents.ToolError(
+            "Смещения под-чанков MCNK неоднородны — правка текстур небезопасна для этого файла."
+        )
+
+    def rule_matches(rule: dict[str, object], height: float, slope: float) -> bool:
+        if rule["min_height"] is not None and height < float(rule["min_height"]):
+            return False
+        if rule["max_height"] is not None and height > float(rule["max_height"]):
+            return False
+        if rule["min_slope"] is not None and slope < float(rule["min_slope"]):
+            return False
+        if rule["max_slope"] is not None and slope > float(rule["max_slope"]):
+            return False
+        return True
+
+    used_ids = sorted({int(rule["texture_id"]) for rule in rule_list})
+    changed_chunks = 0
+    painted_cells_total = 0
+    skipped_no_terrain = 0
+    total_cells_in_scope = 0
+    # Capture the scope from the original layout, then re-locate each chunk by
+    # its index on every iteration: painting shifts later chunks' positions.
+    scope: list[tuple[int, int]] = []
+    for mcnk_off in mcnk_offsets:
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        if chunk_ix is not None and (index_x, index_y) != (chunk_ix, chunk_iy):
+            continue
+        if center_x is not None:
+            pos_x, pos_y, _ = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+            if not _chunk_in_scope(pos_x, pos_y, center_x, center_y, radius):
+                continue
+        scope.append((index_x, index_y))
+    for index_x, index_y in scope:
+        mcnk_off = _find_mcnk_by_index(data, index_x, index_y)
+        if mcnk_off is None:
+            skipped_no_terrain += 1
+            continue
+        stats = _chunk_cell_stats(data, mcnk_off)
+        if stats is None:
+            skipped_no_terrain += 1
+            continue
+        if alpha_size == _ALPHA_BIG:
+            texels_per_cell = 8
+        else:
+            texels_per_cell = 1
+        # Per rule-texture layer: 255 where a cell matched, 0 elsewhere.
+        cell_choice: list[int | None] = []
+        for cell in range(64):
+            height, slope = stats[cell]
+            choice = None
+            for rule in rule_list:
+                if rule_matches(rule, height, slope):
+                    choice = int(rule["texture_id"])
+                    break
+            cell_choice.append(choice)
+        painted_cells_total += sum(1 for c in cell_choice if c is not None)
+        changed = False
+        # Only create alpha layers for textures at least one cell actually chose;
+        # a never-chosen texture would just waste one of the 4 layer slots.
+        matched_ids = {c for c in cell_choice if c is not None}
+        for texture_id in sorted(matched_ids):
+            if alpha_size == _ALPHA_BIG:
+                values = [0] * _ALPHA_BIG
+                for cell in range(64):
+                    if cell_choice[cell] != texture_id:
+                        continue
+                    row0, col0 = divmod(cell, 8)
+                    for r in range(texels_per_cell):
+                        row_start = (row0 * 8 + r) * 64
+                        for c in range(texels_per_cell):
+                            values[row_start + col0 * 8 + c] = 255
+            else:
+                values = [255 if cell_choice[cell] == texture_id else 0 for cell in range(64)]
+            chunk_changed = _paint_texture_on_chunk(
+                data, mcnk_off, texture_id, values, False, alpha_size,
+                mhdr_off, base, has_mcin,
+            )
+            changed = changed or chunk_changed
+        if changed:
+            changed_chunks += 1
+    if changed_chunks == 0:
+        raise agents.ToolError(
+            "Ничего не покрашено: ни одна ячейка не совпала с правилами "
+            "(сверь min/max_height с adt_info и уклоны с adt_terrain_report)."
+        )
+    summary = (
+        f"{'DRY RUN (no files changed): ' if dry_run else ''}"
+        f"'{target.relative_to(WORKSPACE_DIR).as_posix()}' autopainted by {len(rule_list)} rule(s): "
+        f"{changed_chunks} chunk(s), {painted_cells_total} of "
+        f"{len(scope) * 64} cells matched."
+    )
+    if skipped_no_terrain:
+        summary += f" {skipped_no_terrain} chunk(s) skipped (no terrain data)."
+    if dry_run:
+        return summary
+    result = _edited_path(target, out)
+    store_adt_bytes(result, data)
+    return (
+        summary
+        + " Saved '"
+        + result.relative_to(WORKSPACE_DIR).as_posix()
+        + "'. The previous version was automatically backed up (restore via restore_backup)."
+        + _post_edit_suffix(result, None)
+    )
+
+
 @agents.tool(model_access="direct")
 async def adt_water_report(path: str) -> dict[str, object]:
     """Report water data of an ADT (3.3.5 unsplit or split root) per chunk: MCNK water flag,
@@ -2497,3 +3207,187 @@ async def adt_detect_format(pattern: str = "*.adt") -> dict[str, object]:
             "re-run with a narrower pattern naming the exact tile, e.g. '*_17_34.adt'."
         )
     return result
+
+
+# ---------------------------------------------------------------------------
+# Water (MH2O). adt_add_water creates flat water instances for the given scope;
+# MH2O water renders without MCNK water flags (verified on real northrend files).
+# ---------------------------------------------------------------------------
+
+_MH2O_DIR_ENTRY = 12
+_MH2O_INSTANCE = 24
+
+
+def _mh2o_chunk(data: bytes) -> tuple[int, int] | None:
+    for name, offset, size in _chunks(data):
+        if name == "MH2O":
+            return offset, size
+    return None
+
+
+def _mh2o_new_slot(data: bytes) -> int:
+    """Offset (relative to MH2O payload start) right after the last used instance."""
+    mh2o = _mh2o_chunk(data)
+    if mh2o is None:
+        return 256 * _MH2O_DIR_ENTRY
+    base = mh2o[0] + 8
+    best = 256 * _MH2O_DIR_ENTRY
+    for i in range(256):
+        ofs_inst, count, _attr = struct.unpack_from("<III", data, base + i * _MH2O_DIR_ENTRY)
+        if ofs_inst and count:
+            best = max(best, ofs_inst + count * _MH2O_INSTANCE)
+    return best
+
+
+@agents.tool(model_access="direct")
+async def adt_add_water(
+    path: str,
+    level: float,
+    mode: str = "set",
+    chunk_ix: int | None = None,
+    chunk_iy: int | None = None,
+    center_x: float | None = None,
+    center_y: float | None = None,
+    radius: float | None = None,
+    liquid_type: int = 2,
+    out: str | None = None,
+    dry_run: bool = False,
+) -> str:
+    """Add flat water to an ADT (3.3.5 unsplit) via the MH2O chunk: 'set' fills the
+    scope with a horizontal water plane at absolute Z=level; 'remove' deletes water
+    instances from the scope. Scope: chunk_ix/chunk_iy (0-15), or center_x/center_y +
+    radius (world coords), or neither = whole tile. liquid_type 2 = standard water
+    (as on northrend coasts); other ids come from LiquidType.dbc. Water below terrain
+    is hidden by the client - pick level above the terrain minimum (adt_info).
+    dry_run=true predicts without writing."""
+    target = _resolve(path)
+    data = bytearray(_load_adt(target))
+    _require_finite(level=level, center_x=center_x, center_y=center_y, radius=radius)
+    _validate_chunk_scope(chunk_ix, chunk_iy)
+    mode = mode.strip().lower()
+    if mode not in ("set", "remove"):
+        raise agents.ToolError(f"unknown mode '{mode}'; use 'set' or 'remove'")
+    if mode == "set" and not -17066 < level < 17066:
+        raise agents.ToolError(
+            f"level={level} looks wrong: absolute water level must be within the map "
+            "height range (check adt_info terrain_height_range)."
+        )
+
+    top_chunks, complete = _walk_chunks(data)
+    mhdr_off = next((o for n, o, s in top_chunks if n == "MHDR"), None)
+
+    def in_scope(ix: int, iy: int) -> bool:
+        if chunk_ix is not None:
+            return (ix, iy) == (chunk_ix, chunk_iy)
+        if center_x is not None:
+            mcnk_off = _find_mcnk_by_index(data, ix, iy)
+            if mcnk_off is None:
+                return False
+            pos_x, pos_y, _ = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+            return _chunk_in_scope(pos_x, pos_y, center_x, center_y, radius)
+        return True
+
+    existing = _mh2o_chunk(bytes(data))
+    scoped = [(ix, iy) for ix in range(16) for iy in range(16) if in_scope(ix, iy)]
+    if not scoped:
+        raise agents.ToolError(
+            "Пустой scope: ни один чанк не подошёл (проверь chunk_ix/chunk_iy или "
+            "center_x/center_y + radius)."
+        )
+
+    if existing is None:
+        if mode == "remove":
+            raise agents.ToolError(
+                "В тайле нет чанка MH2O — удалять нечего (проверь adt_water_report)."
+            )
+        # Build a fresh MH2O: 256-entry directory + one 24-byte instance per scope chunk.
+        payload = bytearray(256 * _MH2O_DIR_ENTRY)
+        instances = bytearray()
+        for ix, iy in scoped:
+            index = iy * 16 + ix
+            struct.pack_into(
+                "<III", payload, index * _MH2O_DIR_ENTRY,
+                256 * _MH2O_DIR_ENTRY + len(instances), 1, 0,
+            )
+            instances += struct.pack(
+                "<HHff4BII",
+                liquid_type, 0, float(level), float(level),
+                0, 0, 8, 8, 0, 0,
+            )
+        payload += instances
+        # Insert right after MHDR so every later absolute pointer shifts by len(chunk).
+        insert_abs = mhdr_off + 8 + struct.unpack_from("<I", data, mhdr_off + 4)[0]
+        chunk_bytes = b"O2HM" + struct.pack("<I", len(payload)) + bytes(payload)
+        mcnk_offsets = list(_mcnks(bytes(data)))
+        base = _mcnk_offset_base(data, mcnk_offsets) or 0
+        has_mcin = any(n == "MCIN" for n, o, s in top_chunks)
+        _replace_range(
+            data, insert_abs, insert_abs, chunk_bytes,
+            mcnk_offsets[0], mcnk_offsets, mhdr_off, base, has_mcin,
+        )
+        # Point MHDR.mh2o (field 0x28) at the new chunk. Like every MHDR offset
+        # (verified on real northrend files), it points at the chunk MAGIC,
+        # relative to the MHDR payload start.
+        struct.pack_into("<I", data, mhdr_off + 8 + 0x28, insert_abs - (mhdr_off + 8))
+        touched = len(scoped)
+        if dry_run:
+            return (
+                f"DRY RUN (no files changed): would create MH2O in "
+                f"'{target.relative_to(WORKSPACE_DIR).as_posix()}' with {touched} flat "
+                f"water chunk(s) at level {level:.2f}."
+            )
+        result = _edited_path(target, out)
+        store_adt_bytes(result, data)
+        return (
+            f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}': MH2O создан, "
+            f"{touched} чанк(ов) с плоской водой на уровне {level:.2f}. "
+            "Вода ниже рельефа не видна — сверись с adt_info. "
+            "The previous version was automatically backed up (restore via restore_backup)."
+            + _post_edit_suffix(result, None)
+        )
+
+    # MH2O exists: rewrite instances for scope chunks in place (file size stays).
+    mhdr_payload_off = existing[0] + 8
+    changed = 0
+    for ix, iy in scoped:
+        index = iy * 16 + ix
+        dir_ptr = mhdr_payload_off + index * _MH2O_DIR_ENTRY
+        ofs_inst, count, _attr = struct.unpack_from("<III", data, dir_ptr)
+        if mode == "remove":
+            if ofs_inst == 0 or count == 0:
+                continue
+            struct.pack_into("<III", data, dir_ptr, 0, 0, 0)
+            changed += 1
+            continue
+        if ofs_inst and count > 1:
+            continue  # multi-layer water: leave to Noggit Red
+        if not ofs_inst or count == 0:
+            struct.pack_into("<III", data, dir_ptr, _mh2o_new_slot(bytes(data)), 1, 0)
+        inst_ptr = mhdr_payload_off + struct.unpack_from("<I", data, dir_ptr)[0]
+        if inst_ptr + _MH2O_INSTANCE > len(data):
+            continue
+        struct.pack_into(
+            "<HHff4BII", data, inst_ptr,
+            liquid_type, 0, float(level), float(level),
+            0, 0, 8, 8, 0, 0,
+        )
+        changed += 1
+    if changed == 0:
+        raise agents.ToolError(
+            "Ничего не изменено: в scope нет чанков с водой MH2O (или вода многослойная - "
+            "её правь в Noggit Red). Сверься с adt_water_report."
+        )
+    if dry_run:
+        return (
+            f"DRY RUN (no files changed): would {mode} water on {changed} chunk(s) "
+            f"in '{target.relative_to(WORKSPACE_DIR).as_posix()}' at level {level:.2f}."
+        )
+    result = _edited_path(target, out)
+    store_adt_bytes(result, data)
+    verb = "вода удалена" if mode == "remove" else f"уровень воды выставлен {level:.2f}"
+    return (
+        f"Saved '{result.relative_to(WORKSPACE_DIR).as_posix()}': {verb} "
+        f"на {changed} чанк(ов) (MH2O отредактирован на месте). "
+        "The previous version was automatically backed up (restore via restore_backup)."
+        + _post_edit_suffix(result, None)
+    )

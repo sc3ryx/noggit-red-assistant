@@ -387,3 +387,64 @@ async def wdl_sync_from_adt(
     if skipped:
         message += f" Skipped (no WDL tile or unreadable ADT): {', '.join(skipped[:10])}."
     return message
+
+
+@agents.tool(model_access="direct")
+async def wdl_full_sync(
+    adt_path: str, out: str | None = None
+) -> dict[str, object]:
+    """One-call WDL fix: find the map's WDL from any of its ADT files, check every
+    tile against the terrain, rebuild stale heights, then re-check. Use this after
+    terrain edits (the client's distant horizon / texture flicker at distance is
+    usually a stale WDL). Edits the WDL in place (auto-backed up) unless `out`."""
+    adt = resolve_file_fuzzy(adt_path)
+    if not adt.is_file():
+        raise agents.ToolError(
+            f"Файл '{adt_path}' не найден в рабочей папке — возьми точный путь из list_workspace_files."
+        )
+    key = _adt_tile_key(adt)
+    if not key:
+        raise agents.ToolError(
+            f"Не распознал имя карты из '{adt.name}' (ожидаю <карта>_<x>_<y>.adt)."
+        )
+    map_name = key[0]
+    wdl_path = adt.parent.parent / f"{map_name}.wdl"
+    if not wdl_path.is_file():
+        wdl_path = adt.parent / f"{map_name}.wdl"
+    if not wdl_path.is_file():
+        wdl_candidates = [
+            p for p in WORKSPACE_DIR.rglob(f"{map_name}.wdl") if p.is_file()
+        ]
+        if not wdl_candidates:
+            raise agents.ToolError(
+                f"Файл '{map_name}.wdl' не найден в рабочей папке — без него дальний "
+                "горизонт не починить. Распакуй его тем же архивом, что и тайлы."
+            )
+        wdl_path = wdl_candidates[0]
+    wdl_rel = wdl_path.relative_to(WORKSPACE_DIR).as_posix()
+
+    before = await wdl_check_against_adt(wdl_rel, None)
+    sync_msg = await wdl_sync_from_adt(wdl_rel, None, out)
+    result_path = out if out else wdl_rel
+    after = await wdl_check_against_adt(result_path, None)
+    return {
+        "wdl": wdl_rel,
+        "map": map_name,
+        "before": {
+            "tiles_stale": before["tiles_stale"],
+            "tiles_compared": before["tiles_compared"],
+        },
+        "sync": sync_msg,
+        "after": {
+            "tiles_stale": after["tiles_stale"],
+            "tiles_compared": after["tiles_compared"],
+            "verdict": after["verdict"],
+        },
+        "verdict": (
+            "WDL полностью синхронизирован с рельефом ADT — мерцание текстур "
+            "и пропадание земли при отдалении должно уйти."
+            if after["tiles_stale"] == 0
+            else f"После синхронизации ещё {after['tiles_stale']} тайл(ов) не совпадают "
+            "(у них нет ADT в рабочей папке — распакуй их и повтори)."
+        ),
+    }

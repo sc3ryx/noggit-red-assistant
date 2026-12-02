@@ -120,8 +120,9 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
     (Noggit Red interface, error windows, map view, menus...). This is the ONLY vision tool -
     when a message carries an image, always use this.
     Pass `image` - the file name in the workspace, and `question` - what to find or explain on it.
-    Returns {'description': ...}. Requires a local Ollama vision model
-    (see the error hint if it is not installed)."""
+    Returns {'description': ...} plus 'kb_hint' when the knowledge base has a VERIFIED
+    tile/localization record for this exact screenshot - trust the hint and verify it.
+    Requires a local Ollama vision model (see the error hint if it is not installed)."""
     image_arg = _CONTENT_OMITTED_RE.sub("", image).strip()
     question_arg = re.sub(r"\s+", " ", _CONTENT_OMITTED_RE.sub("", question)).strip().strip("'\"")
     fallback_note = ""

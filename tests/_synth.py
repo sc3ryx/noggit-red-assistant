@@ -34,6 +34,9 @@ def build_adt(
         struct.pack_into("<II", header, 4, ix, iy)
         pos = chunk_pos(ix, iy) if chunk_pos else (0.0, 0.0, 100.0)
         struct.pack_into("<fff", header, 0x68, *pos)
+        # ofsHeight (0x14) points at MCVT relative to the MCNK chunk start
+        # (8-byte magic + 0x80 header), same convention as real 3.3.5 files.
+        struct.pack_into("<I", header, 0x14, 8 + 0x80)
         subs = bytearray()
         values = chunk_heights(ix, iy) if chunk_heights else [height] * 145
         subs += chunk("MCVT", struct.pack("<145f", *values))

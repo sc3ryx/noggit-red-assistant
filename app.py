@@ -4321,7 +4321,17 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             item = await asyncio.wait_for(queue.get(), timeout=30)
                         except asyncio.TimeoutError:
                             silent_secs += 30
-                            stall_limit = 240 if thoughtful else 120
+                            # Local Ollama models (big MoE on a small VRAM) can sit in prompt
+                            # prefill far longer than cloud backends; killing them at cloud
+                            # timeouts turned every slow generation into a false "stalled".
+                            if main.BACKEND == "ollama":
+                                stall_limit = 900 if thoughtful else 600
+                                think_limit = 900
+                                silent_kill = 1200
+                            else:
+                                stall_limit = 240 if thoughtful else 120
+                                think_limit = 240
+                                silent_kill = 360
                             stream_idle = main.stream_idle_seconds()
                             think_idle = main.reasoning_idle_seconds()
                             think_secs = think_secs + 30 if think_idle < 35 else 0
@@ -4335,14 +4345,14 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 )
                                 + f"; последний этап: {last_stage or '(старт запроса)'}",
                             )
-                            if silent_secs >= 360 and stream_idle >= 120:
+                            if silent_secs >= silent_kill and stream_idle >= 120:
                                 stalled[0] = "thinking"
                                 _diag(
                                     "STALL-THINKING",
                                     f"модель думает уже {silent_secs} с без видимого результата — обрываю запрос",
                                 )
                                 task.cancel()
-                            elif silent_secs >= 240 and think_secs >= 240:
+                            elif silent_secs >= think_limit and think_secs >= think_limit:
                                 stalled[0] = "thinking"
                                 _diag(
                                     "STALL-THINKING",
