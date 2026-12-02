@@ -114,3 +114,52 @@ class CrashLogTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CrashFallbackReplyTest(unittest.TestCase):
+    """_crash_fallback_reply: rich verdict from the classification fields."""
+
+    def test_full_verdict_reply(self):
+        import json
+
+        from app import _crash_fallback_reply
+
+        result = json.dumps(
+            {
+                "file": "2026-10-15 18.44.21 Error - 15444.txt",
+                "exception": "ERROR #134 Duplicate unique key 730022 in table Mount",
+                "crash_class": "db_cache_duplicate",
+                "verdict": "битый DB-кэш клиента, карты ни при чём",
+                "fail_address": "",
+                "modules": ["DBCache"],
+                "addons_loaded": ["AIO_Client", "AvianaInteraction"],
+                "versions": ["3.3.5a 12340"],
+                "steps": ["Останови игру", "Удали папку Cache", "Запусти снова"],
+            },
+            ensure_ascii=False,
+        )
+        reply = _crash_fallback_reply(result)
+        self.assertIn("Разобрал крашлог", reply)
+        self.assertIn("ERROR #134", reply)
+        self.assertIn("db_cache_duplicate", reply)
+        self.assertIn("карты ни при чём", reply)
+        self.assertIn("AIO_Client", reply)
+        self.assertIn("Удали папку Cache", reply)
+        self.assertIn("ни при чём — править их не нужно", reply)
+
+    def test_legacy_hints_reply(self):
+        import json
+
+        from app import _crash_fallback_reply
+
+        result = json.dumps({"file": "x.txt", "exception": "boom", "hints": ["hint1", "hint2"]})
+        reply = _crash_fallback_reply(result)
+        self.assertIn("boom", reply)
+        self.assertIn("hint1", reply)
+
+    def test_empty_and_garbage(self):
+        from app import _crash_fallback_reply
+
+        self.assertEqual(_crash_fallback_reply(None), "")
+        self.assertEqual(_crash_fallback_reply(""), "")
+        self.assertEqual(_crash_fallback_reply("not json"), "")

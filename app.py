@@ -3807,17 +3807,31 @@ def _crash_fallback_reply(result_text: str | None) -> str:
         return ""
     lines: list[str] = [f"Разобрал крашлог `{data.get('file', '')}`."]
     if data.get("exception"):
-        lines.append(f"**Причина краша:** {data['exception']}.")
+        addr = f" по адресу {data['fail_address']}" if data.get("fail_address") else ""
+        lines.append(f"**Причина краша:** {data['exception']}{addr}.")
+    if data.get("crash_class"):
+        verdict = data.get("verdict") or ""
+        lines.append(f"**Вердикт:** {data['crash_class']} — {verdict}".rstrip() + ".")
     modules = data.get("modules") or []
     if modules:
         lines.append(f"**Затронутые модули:** {', '.join(str(m) for m in modules[:4])}.")
+    addons = data.get("addons_loaded") or []
+    if addons:
+        lines.append(f"**Аддоны в момент краша:** {', '.join(str(a) for a in addons[:6])}.")
     versions = data.get("versions") or []
     if versions:
         lines.append(f"**Версия клиента:** {versions[0]}.")
-    hints = data.get("hints") or []
-    if hints:
+    steps = data.get("steps") or []
+    if steps:
         lines.append("**Что делать:**")
-        lines.extend(f"- {h}" for h in hints[:3])
+        lines.extend(f"- {s}" for s in steps[:4])
+    else:
+        hints = data.get("hints") or []
+        if hints:
+            lines.append("**Что делать:**")
+            lines.extend(f"- {h}" for h in hints[:3])
+    if data.get("crash_class") in ("dep_execute", "db_cache_duplicate", "stack_overflow", "graphics_driver"):
+        lines.append("Файлы карт тут ни при чём — править их не нужно и ничего я в них не менял.")
     lines.append("Пришли ещё крашлоги, если краш повторяется — сравню и скажу точнее.")
     return "\n".join(lines)
 
@@ -4463,6 +4477,10 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             _SELF_TALK_RE.search(reply_text)
                             or _LECTURE_RE.search(reply_text)
                             or not re.search(r"краш|аварий|crash|access|#?132|0x[0-9a-f]", reply_text, re.I)
+                            or (
+                                _FALSE_SUCCESS_RE.search(_main_text(reply_text))
+                                and not _FALSE_SUCCESS_NEG_RE.search(_main_text(reply_text))
+                            )
                         ):
                             fb = _crash_fallback_reply(last_crash_result[0])
                             if fb:
