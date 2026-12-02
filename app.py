@@ -3172,9 +3172,35 @@ def _pack_changed(changed: list[str]) -> str | None:
 
 
 MAX_AGENT_TURNS = 30
-MAX_AGENT_SECONDS = 900
+# Online providers answer in seconds; a local Ollama model can need 1.5-2 min
+# per thinking turn, so a fixed 900 s cap was killing legitimate screenshot
+# tasks mid-work. Budgets are computed at call time (BACKEND is runtime-
+# switchable) and can be forced via env: MAX_AGENT_SECONDS / FOLLOWUP_SECONDS.
+_MAX_AGENT_SECONDS_FAST = 900
+_MAX_AGENT_SECONDS_LOCAL = 2700
+_FOLLOWUP_FAST = 150
+_FOLLOWUP_LOCAL = 600
+
+
+def _agent_time_budget() -> int:
+    forced = int(os.getenv("MAX_AGENT_SECONDS", "0") or 0)
+    if forced > 0:
+        return forced
+    local = getattr(main, "BACKEND", "") == "ollama"
+    return _MAX_AGENT_SECONDS_LOCAL if local else _MAX_AGENT_SECONDS_FAST
+
+
+def _followup_budget() -> int:
+    forced = int(os.getenv("FOLLOWUP_SECONDS", "0") or 0)
+    if forced > 0:
+        return forced
+    local = getattr(main, "BACKEND", "") == "ollama"
+    return _FOLLOWUP_LOCAL if local else _FOLLOWUP_FAST
+
+
+MAX_AGENT_SECONDS = _agent_time_budget()
 HARD_AGENT_SECONDS = MAX_AGENT_SECONDS + 60
-FOLLOWUP_SECONDS = 150
+FOLLOWUP_SECONDS = _followup_budget()
 DIAG_PATH = Path(__file__).resolve().parent / "diagnostics.log"
 FEEDBACK_PATH = Path(__file__).resolve().parent / "feedback.jsonl"
 
@@ -3975,7 +4001,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                     kind = event.__class__.__name__
                     if kind == "TurnStarted":
                         turn_counter[0] += 1
-                        if turn_counter[0] > MAX_AGENT_TURNS or time.monotonic() - started_at > MAX_AGENT_SECONDS:
+                        if turn_counter[0] > MAX_AGENT_TURNS or time.monotonic() - started_at > _agent_time_budget():
                             raise asyncio.CancelledError
                         partial_text[0] = ""
                         queue.put_nowait({"reset_text": True})
@@ -4092,11 +4118,11 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
 
                 async def watcher():
                     try:
-                        await asyncio.wait_for(asyncio.shield(task), timeout=HARD_AGENT_SECONDS)
+                        await asyncio.wait_for(asyncio.shield(task), timeout=_agent_time_budget() + 60)
                     except (asyncio.TimeoutError, asyncio.CancelledError):
                         if not task.done():
                             task.cancel()
-                        _diag("WATCHDOG", f"запрос={message[:150]!r} — нет итога за {HARD_AGENT_SECONDS} с, модель зависла; принудительная остановка")
+                        _diag("WATCHDOG", f"запрос={message[:150]!r} — нет итога за {_agent_time_budget() + 60} с, модель зависла; принудительная остановка")
                     finally:
                         queue.put_nowait(None)
 
@@ -4208,7 +4234,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         return
                     if timed_out:
                         _agent_sessions.pop(cid, None)
-                        _diag("TIMEOUT", f"запрос={message[:150]!r} — модель не успела за {MAX_AGENT_SECONDS} с; сессия пересоздаётся")
+                        _diag("TIMEOUT", f"запрос={message[:150]!r} — модель не успела за {_agent_time_budget()} с; сессия пересоздаётся")
                     elif state.__class__.__name__ == "Busy":
                         _agent_sessions.pop(cid, None)
                         _diag("BUSY", "сессия была занята, пересоздана")
@@ -4262,11 +4288,11 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 on_event=on_event,
                             ))
                             try:
-                                follow = await asyncio.wait_for(asyncio.shield(leak_task), timeout=FOLLOWUP_SECONDS)
+                                follow = await asyncio.wait_for(asyncio.shield(leak_task), timeout=_followup_budget())
                             except asyncio.TimeoutError:
                                 leak_task.cancel()
                                 follow = None
-                                _diag("LEAK-TIMEOUT", f"продолжение после tool-call не уложилось в {FOLLOWUP_SECONDS} с — остановлено")
+                                _diag("LEAK-TIMEOUT", f"продолжение после tool-call не уложилось в {_followup_budget()} с — остановлено")
                             if follow is not None and follow.__class__.__name__ == "Completed":
                                 reply_text = follow.text or ""
                                 continue
@@ -4309,11 +4335,11 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 )
                             )
                             try:
-                                cont = await asyncio.wait_for(asyncio.shield(cont_task), timeout=FOLLOWUP_SECONDS)
+                                cont = await asyncio.wait_for(asyncio.shield(cont_task), timeout=_followup_budget())
                             except asyncio.TimeoutError:
                                 cont_task.cancel()
                                 cont = None
-                                _diag("CONT-TIMEOUT", f"продолжение после ответа-намерения не уложилось в {FOLLOWUP_SECONDS} с — остановлено")
+                                _diag("CONT-TIMEOUT", f"продолжение после ответа-намерения не уложилось в {_followup_budget()} с — остановлено")
                             if cont is not None and cont.__class__.__name__ == "Completed" and (cont.text or "").strip():
                                 reply_text = cont.text or ""
                         if (
@@ -4341,7 +4367,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 )
                             )
                             try:
-                                fix = await asyncio.wait_for(asyncio.shield(fix_task), timeout=FOLLOWUP_SECONDS)
+                                fix = await asyncio.wait_for(asyncio.shield(fix_task), timeout=_followup_budget())
                             except asyncio.TimeoutError:
                                 fix_task.cancel()
                                 fix = None
@@ -4371,20 +4397,20 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             lang_fallback = None
                             translated, translated_via = None, ""
                             try:
-                                translated, translated_via = await asyncio.wait_for(lang_task, timeout=FOLLOWUP_SECONDS)
+                                translated, translated_via = await asyncio.wait_for(lang_task, timeout=_followup_budget())
                             except asyncio.TimeoutError:
                                 lang_task.cancel()
-                                _diag("RU-GUARD-TIMEOUT", f"перевод не уложился в {FOLLOWUP_SECONDS} с — показываю ответ без перевода")
+                                _diag("RU-GUARD-TIMEOUT", f"перевод не уложился в {_followup_budget()} с — показываю ответ без перевода")
                             if not translated:
                                 lang_fallback = asyncio.create_task(session.run(_LANG_NOTE, on_event=on_event))
-                                lang_deadline = time.monotonic() + FOLLOWUP_SECONDS
+                                lang_deadline = time.monotonic() + _followup_budget()
                                 while not lang_fallback.done():
                                     try:
                                         item = await asyncio.wait_for(queue.get(), timeout=5)
                                     except asyncio.TimeoutError:
                                         if time.monotonic() > lang_deadline:
                                             lang_fallback.cancel()
-                                            _diag("RU-GUARD-TIMEOUT", f"резервный перевод не уложился в {FOLLOWUP_SECONDS} с — показываю ответ без перевода")
+                                            _diag("RU-GUARD-TIMEOUT", f"резервный перевод не уложился в {_followup_budget()} с — показываю ответ без перевода")
                                             break
                                         continue
                                     yield json.dumps(item, ensure_ascii=True) + "\n"
