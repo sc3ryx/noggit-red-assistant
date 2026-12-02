@@ -212,3 +212,25 @@ class CrashReplyConflictsTest(unittest.TestCase):
         self.assertFalse(_crash_reply_conflicts(None, "что угодно"))
         self.assertFalse(_crash_reply_conflicts("not json", "что угодно"))
         self.assertFalse(_crash_reply_conflicts('{"foo": 1}', "адрес 0x123456"))
+
+
+class CrashReplyModuleBlameTest(unittest.TestCase):
+    """Reply blaming a .pdb/.dll/.exe module while omitting the real fail
+    address counts as a conflict too (the .dmp run invented dwmapi.pdb)."""
+
+    RESULT = (
+        '{"crash_class": "dep_execute", "fail_address": "0x21767fb0032", '
+        '"verdict": "DEP-краш: Файлы карты тут ни при чём."}'
+    )
+
+    def test_module_blame_without_address_conflicts(self):
+        from app import _crash_reply_conflicts
+
+        reply = "Ошибка возникла в dwmapi.pdb — системный компонент Windows."
+        self.assertTrue(_crash_reply_conflicts(self.RESULT, reply))
+
+    def test_module_with_matching_address_ok(self):
+        from app import _crash_reply_conflicts
+
+        reply = "Краш по адресу 0x21767fb0032, модуль dwmapi.dll при этом ни при чём."
+        self.assertFalse(_crash_reply_conflicts(self.RESULT, reply))

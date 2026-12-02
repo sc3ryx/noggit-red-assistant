@@ -3811,6 +3811,8 @@ def _crash_reply_conflicts(result_text: str | None, reply_text: str) -> bool:
             return False  # reply follows the parsed verdict
         if re.search(r"0x[0-9a-f]{6,}", low, re.I):
             return True  # cites some other address
+        if re.search(r"в\s+[\w\-]+\.(?:pdb|dll|exe)\b", low):
+            return True  # blames a module that is not the parsed fail address
     verdict = str(data.get("verdict") or "").lower()
     if ("ни при чём" in verdict or "не повреждены" in verdict or "чинить карту бессмысленно" in verdict):
         if re.search(
