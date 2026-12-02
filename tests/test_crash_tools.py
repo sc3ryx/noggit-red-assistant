@@ -234,3 +234,37 @@ class CrashReplyModuleBlameTest(unittest.TestCase):
 
         reply = "Краш по адресу 0x21767fb0032, модуль dwmapi.dll при этом ни при чём."
         self.assertFalse(_crash_reply_conflicts(self.RESULT, reply))
+
+
+class CrashReplyClassTokensTest(unittest.TestCase):
+    """A reply that never conveys the crash class conflicts with the verdict."""
+
+    def test_stack_overflow_unnamed_conflicts(self):
+        from app import _crash_reply_conflicts
+
+        result = (
+            '{"crash_class": "stack_overflow", "fail_address": "", '
+            '"verdict": "Бесконечная рекурсия: один и тот же кадр в стеке. Это код/Lua, а не карта."}'
+        )
+        reply = "Краш вызван конфликтом с аддоном AvianaInteractio версии 9.2.7. Отключите его."
+        self.assertTrue(_crash_reply_conflicts(result, reply))
+
+    def test_stack_overflow_recursion_named_ok(self):
+        from app import _crash_reply_conflicts
+
+        result = (
+            '{"crash_class": "stack_overflow", "fail_address": "", '
+            '"verdict": "Бесконечная рекурсия: один и тот же кадр в стеке. Это код/Lua, а не карта."}'
+        )
+        reply = "Это бесконечная рекурсия — стек переполнен. Отключай аддоны по одному, начиная с Aviana."
+        self.assertFalse(_crash_reply_conflicts(result, reply))
+
+    def test_dep_class_named_ok(self):
+        from app import _crash_reply_conflicts
+
+        result = (
+            '{"crash_class": "dep_execute", "fail_address": "", '
+            '"verdict": "DEP-краш: исполнение страницы данных. Карта ни при чём."}'
+        )
+        reply = "Ошибка типа dep_execute: клиент исполнил страницу данных. Проверьте целостность клиента."
+        self.assertFalse(_crash_reply_conflicts(result, reply))

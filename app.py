@@ -3791,6 +3791,15 @@ def _self_check_note(
     return ""
 
 
+_CRASH_CLASS_TOKENS: dict[str, tuple[str, ...]] = {
+    # A reply that names none of a class's tokens never conveyed the verdict.
+    "dep_execute": ("dep", "данных", "исполн", "инжект", "подменён", "подменен"),
+    "stack_overflow": ("стек", "stack", "рекурс", "переполн"),
+    "db_cache_duplicate": ("кэш", "cache", "дублик", "duplicate"),
+    "graphics_driver": ("драйвер", "gpu", "видео", "directx"),
+}
+
+
 def _crash_reply_conflicts(result_text: str | None, reply_text: str) -> bool:
     """True when the model's final reply contradicts the analyze_crash_log
     verdict: cites a fail address other than the parsed one, or blames the
@@ -3805,6 +3814,7 @@ def _crash_reply_conflicts(result_text: str | None, reply_text: str) -> bool:
     if not isinstance(data, dict) or not data.get("crash_class"):
         return False
     low = reply_text.lower()
+    cls = str(data.get("crash_class") or "").lower()
     fa = str(data.get("fail_address") or "").strip().lower()
     if fa:
         if fa in low:
@@ -3813,6 +3823,9 @@ def _crash_reply_conflicts(result_text: str | None, reply_text: str) -> bool:
             return True  # cites some other address
         if re.search(r"в\s+[\w\-]+\.(?:pdb|dll|exe)\b", low):
             return True  # blames a module that is not the parsed fail address
+    tokens = _CRASH_CLASS_TOKENS.get(cls)
+    if tokens and not any(t in low for t in tokens):
+        return True  # reply never conveys the crash class (no stack/кэш/DEP...)
     verdict = str(data.get("verdict") or "").lower()
     if ("ни при чём" in verdict or "не повреждены" in verdict or "чинить карту бессмысленно" in verdict):
         if re.search(
