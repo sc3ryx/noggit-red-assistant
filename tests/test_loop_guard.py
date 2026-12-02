@@ -220,3 +220,39 @@ class LocalizeGuardTest(unittest.TestCase):
         main.reset_tool_loop_guard()
         self._call(tool, args={"path": "x.adt"})
         self.assertEqual(tool.calls, 1)
+
+
+class TaskGateTest(unittest.TestCase):
+    """A crash/vision/question run must not mutate map files."""
+
+    def setUp(self):
+        main.reset_tool_loop_guard()
+        main.set_run_task_kind("crash")
+
+    def tearDown(self):
+        main.reset_tool_loop_guard()
+
+    def _call(self, tool, **kwargs):
+        guarded = tool.__dict__["handler"]
+        guarded(**kwargs)
+
+    def test_mutation_blocked_in_non_map_run(self):
+        tool = _FakeTool("adt_fix_seams")
+        main._guard_tool(tool)
+        with self.assertRaises(agents.ToolError) as ctx:
+            self._call(tool, args={"pattern": "*.adt"})
+        self.assertIn("TASK GATE", str(ctx.exception))
+        self.assertEqual(tool.calls, 0)
+
+    def test_readonly_tools_still_work(self):
+        tool = _FakeTool("analyze_crash_log")
+        main._guard_tool(tool)
+        self._call(tool, args={"path": "crash.txt"})
+        self.assertEqual(tool.calls, 1)
+
+    def test_map_run_allows_mutations(self):
+        main.set_run_task_kind("map")
+        tool = _FakeTool("adt_fix_seams")
+        main._guard_tool(tool)
+        self._call(tool, args={"pattern": "*.adt"})
+        self.assertEqual(tool.calls, 1)

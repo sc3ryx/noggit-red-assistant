@@ -988,6 +988,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - A tile named <map>_X_Y.adt is "плитка X×Y карты <map> — столбец X, ряд Y сетки 64×64". Always explain which place it is (e.g. "плитка 17×24 Нордскола — это участок восточнее центра континента").
 - If a manual action by the user is REALLY needed, attach map_preview of that tile and explain in plain words what and where it is, before asking.
 - Screenshot workflow: if the user sends a screenshot with a map hint ("скриншот с Нордскола") -> describe_screenshot, convert the Russian map name to the file name (Нордскол=northrend, Калимдор=kalimdor, Восточные королевства=azeroth, Пандария=pandaria, Дренор=draenor, Расколотые острова=brokenisles, Зулдазар=zandalar, Кул-Тирас=kultiras), then locate_map_files for THAT map only, then map_preview to confirm the place, then edit. NEVER scan every folder or every tile. describe_screenshot exactly ONCE per image: a second call for the same image returns the same description and a third is blocked - rephrasing the question is NOT a new analysis. After it, move on IMMEDIATELY: locate_map_files + map_preview, never another describe_screenshot.
+- Crash/error report attached -> analyze_crash_log once, then ANSWER the user with its verdict + steps in plain Russian. A crash report is NOT a map-editing task: mutating tools are blocked on purpose. If the verdict says the map is not the cause (DEP/injection, addon, DB cache) - say exactly that and give the steps; do NOT touch map files.
 - If any tool returns LOCALIZE FIRST: terrain edits are BLOCKED until ONE map_preview succeeds. Your next call MUST be exactly the map_preview named in that error; the moment it succeeds, repeat the blocked edit call with the same arguments - it will pass. Do not switch to other tools, do not call install_map_to_client (changed files attach to the reply automatically), do not describe the screenshot again.
 - Vision limits: describe_screenshot will NOT give exact world coordinates. The user usually does NOT know tile numbers or coordinates - NEVER demand them, NEVER invent coordinates like -5000,-5000. Localization workflow when the place is unclear: 1) build a hypothesis from landmarks and the zone name; 2) map_preview the whole map (pattern "<map>_*.adt"), compare terrain shapes with the screenshot; 3) narrow to 2-4 candidate tiles (tile_from_world_coords, tiles_in_bbox) and map_preview each; 4) attach the best-matching preview to the reply and ask ONE question: "это то место? (да/нет)" - edit only after confirmation. Use tile/coordinates directly only if the user OFFERS them. ONE describe_screenshot call per image: the tool CACHES its description - a second call for the same image returns the same text (do not expect new details), a third is blocked. Rephrasing the question is a wasted call: after the first description go to locate_map_files/map_preview.
 - Deliverables: edits are saved in place (file keeps its original name; previous version auto-backed up); every round's changed files are packed into edited_<time>.rar and attached to the reply; export_edited_files copies that archive into the delivery folder. NEVER write into the Noggit Red folder, the maps source folder or any game client yourself.
@@ -1257,6 +1258,10 @@ _LOOP_KEY_ARG = {"describe_screenshot": "image"}
 # install_map_to_client / wdl_sync_from_adt are gated too: a weak model uses
 # them to dodge the blocked terrain edit instead of calling map_preview.
 _run_vision = {"screenshot": False, "preview_done": False}
+# Task-kind gate: a crash/vision/question request must not mutate map files -
+# a weak model happily "fixes seams" on whatever it sees in the workspace even
+# when its own analyze_crash_log verdict says the map is not the cause.
+_run_task_kind = {"kind": "map"}
 _SCREENSHOT_GATE_TOOLS = {
     "adt_shape_terrain",
     "adt_adjust_terrain",
@@ -1266,6 +1271,12 @@ _SCREENSHOT_GATE_TOOLS = {
     "install_map_to_client",
     "wdl_sync_from_adt",
 }
+
+
+def set_run_task_kind(kind: str) -> None:
+    """Called by app.py per request: 'map' = map-editing task, anything else
+    ('crash', 'vision', 'question', ...) forbids mutating map files."""
+    _run_task_kind["kind"] = "map" if kind == "map" else "other"
 _LOCALIZE_PREVIEW_TOOLS = {"map_preview"}
 
 
@@ -1280,6 +1291,7 @@ def reset_tool_loop_guard() -> None:
     _unknown_args_count.clear()
     _applied_mutations.clear()
     _run_vision.update(screenshot=False, preview_done=False)
+    _run_task_kind["kind"] = "map"
 
 
 def _allow_extra_args(tool: Any) -> None:
@@ -1445,6 +1457,19 @@ def _guard_tool(tool: Any) -> None:
                 and not _is_dry_run(hkwargs.get("args"))
             ):
                 raise agents.ToolError(_localize_error(hkwargs))
+            if (
+                _run_task_kind["kind"] != "map"
+                and tool_name in _MUTATING_TOOLS
+                and not _is_dry_run(hkwargs.get("args"))
+            ):
+                raise agents.ToolError(
+                    f"TASK GATE: this request is NOT a map-editing task, so '{tool_name}' is "
+                    "FORBIDDEN - it would mutate workspace files the user did not ask to change. "
+                    "Answer the user's actual question with read-only tools "
+                    "(analyze_crash_log, adt_check, adt_terrain_report, ...) and write the "
+                    "final answer. If its verdict says the map is not the cause, say so - "
+                    "do NOT edit the map."
+                )
             result = await handler(*hargs, **hkwargs)
             if tool_name in _LOCALIZE_PREVIEW_TOOLS:
                 _run_vision["preview_done"] = True
@@ -1463,6 +1488,19 @@ def _guard_tool(tool: Any) -> None:
                 and not _is_dry_run(hkwargs.get("args"))
             ):
                 raise agents.ToolError(_localize_error(hkwargs))
+            if (
+                _run_task_kind["kind"] != "map"
+                and tool_name in _MUTATING_TOOLS
+                and not _is_dry_run(hkwargs.get("args"))
+            ):
+                raise agents.ToolError(
+                    f"TASK GATE: this request is NOT a map-editing task, so '{tool_name}' is "
+                    "FORBIDDEN - it would mutate workspace files the user did not ask to change. "
+                    "Answer the user's actual question with read-only tools "
+                    "(analyze_crash_log, adt_check, adt_terrain_report, ...) and write the "
+                    "final answer. If its verdict says the map is not the cause, say so - "
+                    "do NOT edit the map."
+                )
             result = handler(*hargs, **hkwargs)
             if tool_name in _LOCALIZE_PREVIEW_TOOLS:
                 _run_vision["preview_done"] = True

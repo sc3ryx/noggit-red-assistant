@@ -4163,6 +4163,10 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         for a in atts_in
                     )
                 )
+                _CRASH_TASK_RE = re.compile(r"(краш|вылет|дамп|crash|\.dmp|ошибк|error)", re.I)
+                main.set_run_task_kind(
+                    "map" if (_MAP_TASK_RE.search(message) and not _CRASH_TASK_RE.search(message)) else "other"
+                )
                 _ACTIVE_RUNS.add(cid)
                 task = asyncio.create_task(
                     session.run(full_message, on_event=on_event)
