@@ -20,6 +20,14 @@ class LectureGuardTest(unittest.TestCase):
         self.assertTrue(app._LECTURE_RE.search("ни одна из доступных функций"))
         self.assertTrue(app._LECTURE_RE.search("не могу сгенерировать никаких вызовов функций на основе предоставленного списка"))
 
+    def test_loop_guard_echo_is_caught(self):
+        ru = ("Функция copy_map_files уже была вызвана с одинаковыми аргументами и вернула тот же "
+              "результат. Система строго запрещает повторное выполнение этой функции.")
+        en = ("The function has already been called with identical arguments and returned the same "
+              "result. The system strictly prohibits repeated execution.")
+        self.assertTrue(app._SELF_TALK_RE.search(ru))
+        self.assertTrue(app._SELF_TALK_RE.search(en))
+
     def test_normal_reply_is_not_caught(self):
         text = (
             "Поднял рельеф на 15 ярдов в радиусе 100, гора теперь со снежной вершиной. "

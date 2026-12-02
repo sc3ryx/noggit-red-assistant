@@ -3324,6 +3324,13 @@ _INTENT_REPLY_RE = re.compile(
 _SELF_TALK_RE = re.compile(
     r"(LOOP GUARD|IDEMPOTENCY GUARD|TERMINAL:"
     r"|(?:я )?не буду (?:снова )?вызывать"
+    r"|уже была (?:один раз )?вызвана"
+    r"|уже (?:был|была) вызван\w* с (?:одинаковыми|теми же|идентичными)"
+    r"|уже вызвал\w* с этими точными аргументами"
+    r"|Система (?:строго )?(?:запрещает|не позволяет) повтор"
+    r"|повторное выполнение (?:этой |данной )?функции"
+    r"|already been called with (?:the same|identical|these exact)"
+    r"|strictly (?:prohibits|forbids) (?:re-?)?(?:calling|running|execution)"
     r"|дайте (?:мне )?знать|let me know"
     r"|Понял[.,] (?:я |я не ))",
     re.I,
