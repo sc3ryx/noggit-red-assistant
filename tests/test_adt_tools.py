@@ -538,6 +538,17 @@ class TerrainGenerationTests(WorkspaceTestCase):
         self.assertGreaterEqual(min(heights), 50.0)
         self.assertLess(min(heights), 56.0)
 
+    def test_shape_without_center_defaults_to_tile_center(self):
+        self.write("plain.adt", build_adt(height=50.0))
+        result = run(adt_tools.adt_shape_terrain(
+            "plain.adt", preset="peak", radius=60.0, height=40.0, noise=0.0,
+        ))
+        self.assertIn("Saved", result)
+        heights = self._all_heights("plain.adt")
+        # Synthetic flat tile at z=100 with all heights 50: the default center
+        # (tile middle) must still raise the middle of the map.
+        self.assertGreater(max(heights), 75.0)
+
     def test_shape_dry_run_reports_change_without_touching_file(self):
         self.write("plain.adt", build_adt(height=50.0))
         before = (self.ws / "plain.adt").read_bytes()

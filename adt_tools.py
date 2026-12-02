@@ -1104,10 +1104,10 @@ def _shape_transform(
 async def adt_shape_terrain(
     path: str,
     preset: str,
-    center_x: float,
-    center_y: float,
     radius: float,
     height: float,
+    center_x: float | None = None,
+    center_y: float | None = None,
     noise: float = 0.3,
     terrace: int = 0,
     seed: int = 1,
@@ -1121,7 +1121,8 @@ async def adt_shape_terrain(
     change NOTHING - use it before big shapes.
     preset: "peak" (mountain with sharp ridged crests), "hill" (smooth rounded hill),
     "plateau" (flat top, steep stylized sides), "canyon" (deepening with stepped walls).
-    center_x/center_y/radius: area in world yards (same convention as adt_adjust_terrain):
+    center_x/center_y optional (default = tile center), radius in world yards (same
+    convention as adt_adjust_terrain):
     1 chunk = 33.33 yards, 1 tile = 533.33 yards, so radius=100 covers ~3 chunks around the center.
     World coords from the tile name <map>_<row>_<col>: X = (32 - col - 0.5) * 533.33,
     Y = (32 - row - 0.5) * 533.33 (tile 32_17 -> center ≈ (7733, -267)); NEVER multiply the
@@ -1133,6 +1134,20 @@ async def adt_shape_terrain(
     adt_erode for weathering, adt_check; run wdl_sync_from_adt after big height changes."""
     target = _resolve(path)
     data = bytearray(_load_adt(target))
+    if center_x is None or center_y is None:
+        # Default: tile center, derived from the MCNK positions (works for any
+        # file name; the model keeps omitting center_x/center_y for whole-tile
+        # shapes and losing an attempt to the schema error).
+        xs: list[float] = []
+        ys: list[float] = []
+        for mcnk_off in _mcnks(data):
+            px, py, _pz = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+            xs.append(px)
+            ys.append(py)
+        if center_x is None:
+            center_x = sum(xs) / len(xs) if xs else 0.0
+        if center_y is None:
+            center_y = sum(ys) / len(ys) if ys else 0.0
     _require_finite(center_x=center_x, center_y=center_y, radius=radius, height=height, noise=noise)
     preset = _validate_shape_args(preset, radius, noise, terrace)
     transform = _shape_transform(
