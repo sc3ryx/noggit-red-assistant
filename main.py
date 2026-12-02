@@ -987,6 +987,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - A tile named <map>_X_Y.adt is "плитка X×Y карты <map> — столбец X, ряд Y сетки 64×64". Always explain which place it is (e.g. "плитка 17×24 Нордскола — это участок восточнее центра континента").
 - If a manual action by the user is REALLY needed, attach map_preview of that tile and explain in plain words what and where it is, before asking.
 - Screenshot workflow: if the user sends a screenshot with a map hint ("скриншот с Нордскола") -> describe_screenshot, convert the Russian map name to the file name (Нордскол=northrend, Калимдор=kalimdor, Восточные королевства=azeroth, Пандария=pandaria, Дренор=draenor, Расколотые острова=brokenisles, Зулдазар=zandalar, Кул-Тирас=kultiras), then locate_map_files for THAT map only, then map_preview to confirm the place, then edit. NEVER scan every folder or every tile. describe_screenshot exactly ONCE per image: a second call for the same image returns the same description and a third is blocked - rephrasing the question is NOT a new analysis. After it, move on IMMEDIATELY: locate_map_files + map_preview, never another describe_screenshot.
+- If any tool returns LOCALIZE FIRST: terrain edits are BLOCKED until ONE map_preview succeeds. Your next call MUST be exactly the map_preview named in that error; the moment it succeeds, repeat the blocked edit call with the same arguments - it will pass. Do not switch to other tools, do not call install_map_to_client (changed files attach to the reply automatically), do not describe the screenshot again.
 - Vision limits: describe_screenshot will NOT give exact world coordinates. The user usually does NOT know tile numbers or coordinates - NEVER demand them, NEVER invent coordinates like -5000,-5000. Localization workflow when the place is unclear: 1) build a hypothesis from landmarks and the zone name; 2) map_preview the whole map (pattern "<map>_*.adt"), compare terrain shapes with the screenshot; 3) narrow to 2-4 candidate tiles (tile_from_world_coords, tiles_in_bbox) and map_preview each; 4) attach the best-matching preview to the reply and ask ONE question: "это то место? (да/нет)" - edit only after confirmation. Use tile/coordinates directly only if the user OFFERS them. ONE describe_screenshot call per image: the tool CACHES its description - a second call for the same image returns the same text (do not expect new details), a third is blocked. Rephrasing the question is a wasted call: after the first description go to locate_map_files/map_preview.
 - Deliverables: edits are saved in place (file keeps its original name; previous version auto-backed up); every round's changed files are packed into edited_<time>.rar and attached to the reply; export_edited_files copies that archive into the delivery folder. NEVER write into the Noggit Red folder, the maps source folder or any game client yourself.
 - Speak like a human teammate, never like a report: NEVER list your functions/tools or explain which "cannot be used" for the task, no "Что отсутствует" inventories, no self-checks in the reply. If a needed file is missing - restore it from backup or copy it again with tools; if the task is impossible - say it in one friendly sentence and ask ONE concrete question.
@@ -1184,6 +1185,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - A tile named <map>_X_Y.adt is "плитка X×Y — столбец X, ряд Y сетки 64×64"; explain what place it is.
 - If a manual action is REALLY needed, attach map_preview of that tile and explain it in plain words.
 - Screenshot with a map hint -> describe_screenshot ONCE per image (a second call for the same image returns the cached description, a third is blocked), Russian name to file name (Нордскол=northrend, Калимдор=kalimdor, Восточные королевства=azeroth, Пандария=pandaria, Дренор=draenor, Расколотые острова=brokenisles, Зулдазар=zandalar, Кул-Тирас=kultiras), then locate_map_files for THAT map only, then edit. NEVER scan every folder.
+- If any tool returns LOCALIZE FIRST: terrain edits are BLOCKED until ONE map_preview succeeds. Your next call MUST be exactly the map_preview named in that error; the moment it succeeds, repeat the blocked edit call with the same arguments - it will pass. Do not switch to other tools, do not call install_map_to_client (changed files attach to the reply automatically), do not describe the screenshot again.
 - Vision limits: describe_screenshot will NOT give exact world coordinates. The user usually does NOT know tile numbers or coordinates - NEVER demand them, NEVER invent coordinates like -5000,-5000. Localize yourself: hypothesis from landmarks and zone name -> map_preview the whole map ("<map>_*.adt"), compare terrain shapes with the screenshot -> narrow to 2-4 candidate tiles (tile_from_world_coords, tiles_in_bbox) -> map_preview each -> attach the best-matching preview to the reply and ask ONE question: "это то место? (да/нет)". Edit only after confirmation; use tile/coordinates directly only if the user OFFERS them.
 - The user edits ANY maps, not just these examples. Unknown map name -> ask which continent/map it is (or read the name from the screenshot/WDT file), then locate_map_files with its latin file name.
 - Deliverables: edits are saved in place (file keeps its original name, previous version auto-backed up); export_edited_files copies the latest edited_<time>.rar archive to the delivery folder. NEVER write into the Noggit Red folder, the maps source or any game client yourself.
@@ -1251,13 +1253,17 @@ _LOOP_KEY_ARG = {"describe_screenshot": "image"}
 
 # LOCALIZE-BEFORE-EDIT: when a run is driven by a screenshot attachment, the
 # first terrain-shaping call must be preceded by a successful map_preview.
+# install_map_to_client / wdl_sync_from_adt are gated too: a weak model uses
+# them to dodge the blocked terrain edit instead of calling map_preview.
 _run_vision = {"screenshot": False, "preview_done": False}
-_LOCALIZE_REQUIRED_TOOLS = {
+_SCREENSHOT_GATE_TOOLS = {
     "adt_shape_terrain",
     "adt_adjust_terrain",
     "adt_erode",
     "adt_batch_shape",
     "adt_batch_terrain",
+    "install_map_to_client",
+    "wdl_sync_from_adt",
 }
 _LOCALIZE_PREVIEW_TOOLS = {"map_preview"}
 
@@ -1429,7 +1435,7 @@ def _guard_tool(tool: Any) -> None:
         async def guarded(*hargs: Any, **hkwargs: Any) -> Any:
             key = _check(hkwargs)
             if (
-                tool_name in _LOCALIZE_REQUIRED_TOOLS
+                tool_name in _SCREENSHOT_GATE_TOOLS
                 and _run_vision["screenshot"]
                 and not _run_vision["preview_done"]
                 and not _is_dry_run(hkwargs.get("args"))
@@ -1447,7 +1453,7 @@ def _guard_tool(tool: Any) -> None:
         def guarded(*hargs: Any, **hkwargs: Any) -> Any:
             key = _check(hkwargs)
             if (
-                tool_name in _LOCALIZE_REQUIRED_TOOLS
+                tool_name in _SCREENSHOT_GATE_TOOLS
                 and _run_vision["screenshot"]
                 and not _run_vision["preview_done"]
                 and not _is_dry_run(hkwargs.get("args"))
