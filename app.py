@@ -3123,8 +3123,20 @@ def _unpacked_summary() -> str:
     return "; ".join(parts)
 
 
-def _snapshot() -> dict[str, float]:
-    return {f["name"]: f["size_bytes"] for f in list_files()}
+def _snapshot() -> dict[str, tuple[int, int]]:
+    """Full workspace snapshot INCLUDING unpacked/ map files: ADT edits happen
+    in place at a constant byte size (heights are overwritten), so size alone
+    never detects them - (size, mtime_ns) does."""
+    out: dict[str, tuple[int, int]] = {}
+    for path in WORKSPACE_DIR.rglob("*"):
+        if path.is_file():
+            rel = path.relative_to(WORKSPACE_DIR).as_posix()
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            out[rel] = (st.st_size, st.st_mtime_ns)
+    return out
 
 
 MAP_EXTS = {".adt", ".wdl", ".wdt"}
