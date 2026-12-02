@@ -108,6 +108,11 @@ def _exhausted(state: dict[str, Any], backend: str) -> tuple[bool, float]:
     return until > time.time(), until
 
 
+def is_exhausted(backend: str) -> bool:
+    """True while a provider's daily limit is known to be spent (skip side jobs)."""
+    return _exhausted(_load_state(), backend)[0]
+
+
 def _neuron_price(model: str) -> tuple[int, int] | None:
     if model in _NEURONS_PER_MTOK:
         return _NEURONS_PER_MTOK[model]

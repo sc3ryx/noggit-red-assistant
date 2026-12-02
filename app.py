@@ -3491,40 +3491,6 @@ def _groq_translate_sync(text: str, model: str, key: str, base_url: str = "") ->
     return out.strip()
 
 
-async def _groq_translate(text: str) -> str | None:
-    key = main.groq_api_key()
-    if not key:
-        return None
-
-    def run():
-        return _groq_translate_sync(text, main.MODEL, key)
-
-    try:
-        out = await asyncio.to_thread(run)
-        if out:
-            return out
-    except Exception as exc:
-        _diag("RU-GUARD", f"перевод через Groq не удался ({exc}) — показываю ответ без перевода")
-    return None
-
-
-async def _gemini_translate(text: str) -> str | None:
-    key = main.gemini_api_key()
-    if not key:
-        return None
-
-    def run():
-        return _groq_translate_sync(text, main.MODEL, key, main.GEMINI_BASE_URL)
-
-    try:
-        out = await asyncio.to_thread(run)
-        if out:
-            return out
-    except Exception as exc:
-        _diag("RU-GUARD", f"\u043f\u0435\u0440\u0435\u0432\u043e\u0434 \u0447\u0435\u0440\u0435\u0437 Gemini \u043d\u0435 \u0443\u0434\u0430\u043b\u0441\u044f ({exc}) \u2014 \u043f\u043e\u043a\u0430\u0437\u044b\u0432\u0430\u044e \u043e\u0442\u0432\u0435\u0442 \u0431\u0435\u0437 \u043f\u0435\u0440\u0435\u0432\u043e\u0434\u0430")
-    return None
-
-
 _MONTHS_RU = ("января", "февраля", "марта", "апреля", "мая", "июня",
               "июля", "августа", "сентября", "октября", "ноября", "декабря")
 _MSK_TZ = timezone(timedelta(hours=3))
@@ -3592,42 +3558,81 @@ async def _groq_daily_limit_fallback(err_msg: str) -> str | None:
     )
 
 
-async def _cf_translate(text: str) -> str | None:
-    key = main.cf_api_key()
-    if not key or not main.cf_base_url():
+# Translation is a tiny job: doing it with the main model (locally a 30b coder)
+# costs 30-60 s. Small fast models do it in 1-3 s, so try them first.
+_TRANSLATE_CLOUD_TIMEOUT = 12
+_TRANSLATE_LOCAL_TIMEOUT = 45
+
+
+async def _translate_attempt(fn, *args, timeout: float) -> str | None:
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(fn, *args), timeout=timeout)
+    except Exception:
         return None
 
-    def run():
-        return _groq_translate_sync(text, "@cf/meta/llama-3.1-8b-instruct-fast", key, main.cf_base_url())
 
-    try:
-        out = await asyncio.to_thread(run)
+async def _cloud_translate(text: str) -> tuple[str | None, str]:
+    """Fastest cloud model available; skips providers with a spent daily limit."""
+    key = main.groq_api_key()
+    if key and not quota.is_exhausted("groq"):
+        out = await _translate_attempt(
+            _groq_translate_sync, text, "llama-3.1-8b-instant", key,
+            timeout=_TRANSLATE_CLOUD_TIMEOUT,
+        )
         if out:
-            return out
-    except Exception as exc:
-        _diag("RU-GUARD", f"перевод через Cloudflare не удался ({exc}) — показываю ответ без перевода")
-    return None
+            return out, "groq/llama-3.1-8b-instant"
+    gkey = main.gemini_api_key()
+    if gkey and not quota.is_exhausted("gemini"):
+        out = await _translate_attempt(
+            _groq_translate_sync, text, main._GEMINI_MODELS[-1], gkey, main.GEMINI_BASE_URL,
+            timeout=_TRANSLATE_CLOUD_TIMEOUT,
+        )
+        if out:
+            return out, f"gemini/{main._GEMINI_MODELS[-1]}"
+    ckey = main.cf_api_key()
+    if ckey and main.cf_base_url() and not quota.is_exhausted("cf"):
+        out = await _translate_attempt(
+            _groq_translate_sync, text, "@cf/meta/llama-3.1-8b-instruct-fast", ckey, main.cf_base_url(),
+            timeout=_TRANSLATE_CLOUD_TIMEOUT,
+        )
+        if out:
+            return out, "cloudflare/llama-3.1-8b-fast"
+    return None, ""
 
 
-async def _ollama_translate(text: str) -> str | None:
-    if main.BACKEND == "groq":
-        return await _groq_translate(text)
-    if main.BACKEND == "gemini":
-        return await _gemini_translate(text)
-    if main.BACKEND == "cf":
-        return await _cf_translate(text)
+_LOCAL_PARAM_RE = re.compile(r"(\d+(?:\.\d+)?)b\b", re.I)
+
+
+def _pick_local_translate_model(models: list[str]) -> str:
+    """Smallest installed Ollama model by parameter count; falls back to the main one."""
+    best, best_size = "", None
+    for name in models:
+        m = _LOCAL_PARAM_RE.search(name)
+        if not m:
+            continue
+        size = float(m.group(1))
+        if best_size is None or size < best_size:
+            best, best_size = name, size
+    return best or main.MODEL
+
+
+async def _ollama_translate(text: str) -> tuple[str | None, str]:
+    out, via = await _cloud_translate(text)
+    if out:
+        return out, via
     host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
-
-    def run():
-        return _ollama_translate_sync(text, main.MODEL, host)
-
-    try:
-        out = await asyncio.to_thread(run)
+    tags = await _ollama_tags()
+    local_model = _pick_local_translate_model(tags) if tags else main.MODEL
+    candidates = [local_model] if local_model != main.MODEL else []
+    candidates.append(main.MODEL)
+    for model in candidates:
+        out = await _translate_attempt(
+            _ollama_translate_sync, text, model, host,
+            timeout=_TRANSLATE_LOCAL_TIMEOUT,
+        )
         if out:
-            return out
-    except Exception as exc:
-        _diag("RU-GUARD", f"прямой перевод не удался ({exc}) — пробую через агента")
-    return None
+            return out, f"ollama/{model}"
+    return None, ""
 
 
 _LANG_NOTE = (
@@ -4318,9 +4323,9 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             yield json.dumps({"stage": "Перевожу ответ на русский", "detail": ""}, ensure_ascii=True) + "\n"
                             lang_task = asyncio.create_task(_ollama_translate(reply_text))
                             lang_fallback = None
-                            translated = None
+                            translated, translated_via = None, ""
                             try:
-                                translated = await asyncio.wait_for(lang_task, timeout=FOLLOWUP_SECONDS)
+                                translated, translated_via = await asyncio.wait_for(lang_task, timeout=FOLLOWUP_SECONDS)
                             except asyncio.TimeoutError:
                                 lang_task.cancel()
                                 _diag("RU-GUARD-TIMEOUT", f"перевод не уложился в {FOLLOWUP_SECONDS} с — показываю ответ без перевода")
@@ -4352,6 +4357,8 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                         pass
                             if translated and translated.strip():
                                 reply_text = translated
+                                if translated_via:
+                                    _diag("RU-GUARD", f"ответ переведён через {translated_via}")
                             else:
                                 reply_text = reply_text + "\n\n_(Перевод на русский не успел выполниться — модель была слишком медленной. Напиши «переведи», и я переведу этот ответ.)_"
                         after = _snapshot()
