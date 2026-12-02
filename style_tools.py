@@ -99,24 +99,27 @@ async def zone_style_profile(map_name: str, sample: int = 24) -> dict[str, objec
 
     from workspace_tools import WORKSPACE_DIR, list_files
 
-    source = load_paths()["client_wotlk"]
-    root_files: list[Path] = []
-    if source:
-        root_files = [
-            p for p in find_map_files(Path(source), map_name)
-            if map_file_kind(p.stem, p.suffix, map_name) == "root"
-        ]
-    source_label = str(source) if source else ""
+    # Workspace unpacked copy FIRST: the user's client_wotlk path often points
+    # at a Noggit project with custom map cuts (measured: Circlel's northrend
+    # has 24 tiles, max height 207.8 - the real map is 64x64 with the 1499-yd
+    # citadel spire), and the style must match the map being edited anyway.
+    root_files: list[Path] = [
+        WORKSPACE_DIR / entry_path
+        for entry_path in (
+            Path(entry["name"]) for entry in list_files(include_unpacked=True)
+        )
+        if entry_path.suffix.lower() == ".adt"
+        and map_file_kind(entry_path.stem, entry_path.suffix, map_name) == "root"
+    ]
+    source_label = "рабочая папка (распакованная карта)"
     if not root_files:
-        root_files = [
-            WORKSPACE_DIR / entry_path
-            for entry_path in (
-                Path(entry["name"]) for entry in list_files(include_unpacked=True)
-            )
-            if entry_path.suffix.lower() == ".adt"
-            and map_file_kind(entry_path.stem, entry_path.suffix, map_name) == "root"
-        ]
-        source_label = "рабочая папка (распакованная карта)"
+        source = load_paths()["client_wotlk"]
+        if source:
+            root_files = [
+                p for p in find_map_files(Path(source), map_name)
+                if map_file_kind(p.stem, p.suffix, map_name) == "root"
+            ]
+        source_label = str(source) if source else ""
     if not root_files:
         raise agents.ToolError(
             f"Плиток карты '{map_name}' не нашлось ни в папке карт 3.3.5, ни в рабочей папке. "
@@ -177,6 +180,14 @@ async def zone_style_profile(map_name: str, sample: int = 24) -> dict[str, objec
         "source": source_label or "рабочая папка (распакованная карта)",
         "tiles_sampled": len(profiles),
         "height_range": [round(h_min, 1), round(h_max, 1)],
+        "guidance": (
+            "height_range - диапазон высот выборки тайлов, это НЕ целевая и НЕ рекомендуемая "
+            "высота: НИКОГДА не сплющивай и не выравнивай рельеф под max/min этого диапазона. "
+            "Стиль зоны копируется ФОРМАМИ: распределением уклонов (slope_distribution_percent) "
+            "и связкой текстур с уклонами. Целевые высоты конкретного тайла бери из "
+            "adt_terrain_report этого тайла и задачи пользователя (например, острый пик = "
+            "пик выше окрестных вершин, а не выравнивание)."
+        ),
         "slope_distribution_percent": {
             key: round(value / total_edges * 100, 1) for key, value in edges.items()
         },

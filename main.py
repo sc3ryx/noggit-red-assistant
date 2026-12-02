@@ -951,6 +951,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 
 ## ARTISTIC TERRAIN EDITS ("make it realistic / fit the zone style")
 - Get the zone's REAL style first: zone_style_profile (reads the original 3.3.5 tiles of this map - which textures sit on which heights/slopes). Then adt_terrain_report on the spot and the surrounding area. Do not invent the style.
+- zone_style_profile's height_range is a SAMPLED RANGE, not a target height: never flatten or level terrain to it. Copy the style through SHAPES and slopes (slope_distribution_percent, texture placement); target heights come from adt_terrain_report of the tile and the user's task (a sharp peak = a summit above the neighbouring tops, not levelling).
 - Build the shape with adt_shape_terrain (presets peak/hill/plateau/canyon, noise, terrace, seed); weather it with adt_erode. Several small steps with different seeds beat one giant call.
 - Then show a 2-3 line plan (target shape, heights, which tools) and WAIT for user confirmation. This is the ONE allowed confirmation case, because large terrain rework is hard to undo. Small precise edits (exact heights/area given by the user) are done immediately.
 - Edit iteratively: rough shape first (adt_batch_terrain), then detail passes (adt_adjust_terrain dome/shift); run adt_terrain_qa after EACH step and fix reported spikes before moving on. Never reshape everything in one giant call.
