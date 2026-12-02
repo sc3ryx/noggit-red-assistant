@@ -3388,6 +3388,21 @@ _PLANNING_LEAK_RE = re.compile(
     r"|let'?s (?:compute|calculate)|we can compute)",
     re.I,
 )
+# Fourth failure mode: the reply CLAIMS the job is done ("Сделал пик...
+# Проверил... Изменённые файлы: ...") while every mutating tool call actually
+# errored and no file changed. Fires only for action tasks with tools called
+# and zero actually-changed files.
+_FALSE_SUCCESS_RE = re.compile(
+    r"(\bсделал\b|\bвыполнил\b|\bизменил\b|\bподнял\b|\bисправил\b|\bготово\b"
+    r"|выполнено|изменённые файлы|измененные файлы|changed files"
+    r"|файл\w*\s+(?:готов|приложен|изменён|изменен|сохранён|сохранен))",
+    re.I,
+)
+_FALSE_SUCCESS_NEG_RE = re.compile(
+    r"не\s+(?:сделал|выполнил|изменил|поднял|добавил|исправил|получилось|смог"
+    r"|удалось|готов)",
+    re.I,
+)
 
 
 _PAST_REF_RE = re.compile(
@@ -4303,6 +4318,10 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             n for n in _ws_after
                             if before.get(n) != _ws_after[n] and not n.startswith(CHANGES_PREFIX)
                         ]
+                        _false_success = (
+                            _FALSE_SUCCESS_RE.search(_reply_plain)
+                            and not _FALSE_SUCCESS_NEG_RE.search(_reply_plain)
+                        )
                         if (
                             not timed_out
                             and _ACTION_REQUEST_RE.search(message)
@@ -4310,6 +4329,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             and (
                                 (not stage_names and _INTENT_REPLY_RE.search(_reply_plain))
                                 or (tool_call_count[0] > 0 and _PLANNING_LEAK_RE.search(_reply_plain))
+                                or (tool_call_count[0] > 0 and _false_success)
                             )
                         ):
                             queue.put_nowait({"stage": "Делаю по-настоящему", "detail": ""})
@@ -4319,18 +4339,34 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 + (
                                     "намерением без вызова инструментов"
                                     if not stage_names
-                                    else "планом/расчётами вместо результата (файлы не изменены)"
+                                    else (
+                                        "ЛОЖНЫМ отчётом об успехе (мутаций не было, файлы не изменены)"
+                                        if _false_success
+                                        else "планом/расчётами вместо результата (файлы не изменены)"
+                                    )
                                 )
                                 + "; принуждаю продолжить",
                             )
+                            _cont_note = (
+                                "(System note: your previous reply CLAIMED success, but nothing "
+                                "was actually done - every mutating tool call you made returned "
+                                "an error and no file in the workspace changed. Do NOT claim "
+                                "success again. Read the last tool error and do exactly what it "
+                                "says (for LOCALIZE FIRST: call map_preview for the tile, then "
+                                "retry the edit). Verify with adt_check, then write the final "
+                                "answer with the real list of changed files. Reply in Russian, "
+                                "address the user as ты.)"
+                                if _false_success
+                                else "(System note: your previous reply was a plan or reasoning "
+                                "notes, not a result - no file in the workspace changed and "
+                                "the task is NOT done. The user is still waiting for the "
+                                "RESULT. Call the required tools NOW, finish the task, then "
+                                "write the final answer with the list of changed files. "
+                                "Reply in Russian, address the user as ты.)"
+                            )
                             cont_task = asyncio.create_task(
                                 session.run(
-                                    "(System note: your previous reply was a plan or reasoning "
-                                    "notes, not a result - no file in the workspace changed and "
-                                    "the task is NOT done. The user is still waiting for the "
-                                    "RESULT. Call the required tools NOW, finish the task, then "
-                                    "write the final answer with the list of changed files. "
-                                    "Reply in Russian, address the user as ты.)",
+                                    _cont_note,
                                     on_event=on_event,
                                 )
                             )

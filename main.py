@@ -1401,6 +1401,30 @@ def _guard_tool(tool: Any) -> None:
             )
         return key
 
+    def _localize_error(hkwargs: dict[str, Any]) -> str:
+        args = hkwargs.get("args")
+        path = None
+        if args is not None:
+            if hasattr(args, "model_dump"):
+                try:
+                    path = args.model_dump(mode="json").get("path")
+                except Exception:
+                    path = None
+            elif isinstance(args, dict):
+                path = args.get("path")
+        target = (
+            f'map_preview(pattern="{path}")'
+            if path
+            else 'map_preview(pattern="unpacked/<map>/<map>_<row>_<col>.adt")'
+        )
+        return (
+            f"LOCALIZE FIRST: this run is driven by a screenshot, and '{tool_name}' is its "
+            "first terrain edit. NOTHING was edited yet, and edits stay BLOCKED until you look "
+            f"at the map once. The ONLY way forward: call {target}, compare the terrain shape "
+            "with the screenshot, then retry this exact call - it will pass. Do not call other "
+            "terrain tools, do not re-describe the screenshot, do not give up."
+        )
+
     if is_async:
         async def guarded(*hargs: Any, **hkwargs: Any) -> Any:
             key = _check(hkwargs)
@@ -1410,13 +1434,7 @@ def _guard_tool(tool: Any) -> None:
                 and not _run_vision["preview_done"]
                 and not _is_dry_run(hkwargs.get("args"))
             ):
-                raise agents.ToolError(
-                    f"LOCALIZE FIRST: this run is driven by a screenshot, and '{tool_name}' "
-                    "is its first terrain edit. Before editing you MUST see the place: call "
-                    "map_preview (pattern with the candidate tiles, e.g. \"unpacked/<map>/<map>_*.adt\" "
-                    "or a single tile) and compare the terrain shape with the screenshot. "
-                    "Then retry this exact call."
-                )
+                raise agents.ToolError(_localize_error(hkwargs))
             result = await handler(*hargs, **hkwargs)
             if tool_name in _LOCALIZE_PREVIEW_TOOLS:
                 _run_vision["preview_done"] = True
@@ -1434,13 +1452,7 @@ def _guard_tool(tool: Any) -> None:
                 and not _run_vision["preview_done"]
                 and not _is_dry_run(hkwargs.get("args"))
             ):
-                raise agents.ToolError(
-                    f"LOCALIZE FIRST: this run is driven by a screenshot, and '{tool_name}' "
-                    "is its first terrain edit. Before editing you MUST see the place: call "
-                    "map_preview (pattern with the candidate tiles, e.g. \"unpacked/<map>/<map>_*.adt\" "
-                    "or a single tile) and compare the terrain shape with the screenshot. "
-                    "Then retry this exact call."
-                )
+                raise agents.ToolError(_localize_error(hkwargs))
             result = handler(*hargs, **hkwargs)
             if tool_name in _LOCALIZE_PREVIEW_TOOLS:
                 _run_vision["preview_done"] = True
