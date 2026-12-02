@@ -301,3 +301,28 @@ class RunTaskKindTest(unittest.TestCase):
         from app import _run_task_kind_for
 
         self.assertEqual(_run_task_kind_for("Привет, что ты умеешь?"), "other")
+
+
+class MapChangedTest(unittest.TestCase):
+    """_map_changed: previews and the change log are not map edits."""
+
+    def test_preview_and_state_ignored(self):
+        from app import _map_changed
+
+        self.assertEqual(_map_changed(["testmap_preview.png", ".map_state.json"]), [])
+
+    def test_map_artifacts_kept(self):
+        from app import _map_changed
+
+        names = ["unpacked/northrend/northrend_16_12.adt", "backup.wdl", "export.rar", "note.txt"]
+        self.assertEqual(
+            _map_changed(names),
+            ["unpacked/northrend/northrend_16_12.adt", "backup.wdl", "export.rar"],
+        )
+
+    def test_self_check_note_requires_map_change(self):
+        from app import _self_check_note
+
+        note = _self_check_note([], 0, [], True)
+        self.assertIn("не изменились", note)
+        self.assertEqual(_self_check_note(["x.png"], 0, [], True), "")

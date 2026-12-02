@@ -3452,6 +3452,16 @@ def _run_task_kind_for(message: str) -> str:
     return "map" if (_MAP_TASK_RE.search(message) and not _CRASH_TASK_RE.search(message)) else "other"
 
 
+# Reader tools also touch the workspace (map_preview writes a *.png,
+# .map_state.json is the change log), so "workspace changed" must mean
+# map artifacts when deciding whether the model's edit claim is real.
+_MAP_ARTIFACT_EXTS = (".adt", ".wdt", ".wdl", ".obj", ".m2", ".tex", ".blp", ".zip", ".rar")
+
+
+def _map_changed(names: list[str]) -> list[str]:
+    return [n for n in names if n.lower().endswith(_MAP_ARTIFACT_EXTS)]
+
+
 _SMALLTALK_RE = re.compile(    r"(?:что ты\b[^?!.]{0,20}(?:умеешь|можешь)|что умеешь|какие у тебя (?:возможност|функци)"
     r"|кто ты|ты кто|как тебя зовут|расскажи о себе|список возможностей|что это за программ"
     r"|^\s*(?:привет|здравствуй|хай|ку)[\s!,.?]*$"
@@ -4439,6 +4449,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             n for n in _ws_after
                             if before.get(n) != _ws_after[n] and not n.startswith(CHANGES_PREFIX)
                         ]
+                        _ws_map_touched = _map_changed(_ws_touched)
                         _false_success = (
                             _FALSE_SUCCESS_RE.search(_reply_plain)
                             and not _FALSE_SUCCESS_NEG_RE.search(_reply_plain)
@@ -4446,7 +4457,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         if (
                             not timed_out
                             and _ACTION_REQUEST_RE.search(message)
-                            and not _ws_touched
+                            and (not _ws_touched or (_false_success and not _ws_map_touched))
                             and (
                                 (not stage_names and _INTENT_REPLY_RE.search(_reply_plain))
                                 or (tool_call_count[0] > 0 and _PLANNING_LEAK_RE.search(_reply_plain))
@@ -4605,9 +4616,13 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             if before.get(n) != after[n]
                             and not n.startswith(CHANGES_PREFIX)
                         ]
-                        reply_text = reply_text + await _auto_check_changed(changed)
+                        # The "no edits happened" note and the changed-files
+                        # report must look at map artifacts: a *.png preview
+                        # from map_preview is not the edit the model claims.
+                        map_changed = _map_changed(changed)
+                        reply_text = reply_text + await _auto_check_changed(map_changed)
                         reply_text = reply_text + _self_check_note(
-                            changed,
+                            map_changed,
                             tool_error_count[0],
                             tool_error_names,
                             bool(_ACTION_REQUEST_RE.search(message)),
