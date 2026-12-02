@@ -5354,6 +5354,11 @@ class LocalGuardMiddleware(BaseHTTPMiddleware):
             if site == "cross-site":
                 return JSONResponse({"error": "кросс-доменный запрос заблокирован"}, status_code=403)
         response = await call_next(request)
+        # API answers are per-second state (chat list, quota, diagnostics):
+        # a cached response makes the webview show stale data forever, e.g. an
+        # empty chat list. Only the page itself sets its own no-store.
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
