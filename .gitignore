@@ -44,3 +44,10 @@ knowledge/_refresh_errors.log
 
 # runtime state
 .tour_seen
+
+# local runtime files: secrets, feedback, state, manual test data
+.env
+feedback.jsonl
+quota_state.json
+paths.json
+tests/data/

@@ -463,6 +463,10 @@ class CloudflareCompletionProvider(_QuotaTrackingMixin, OpenAICompletionProvider
             messages.append(message)
         payload = dict(payload)
         payload["messages"] = messages
+        # gpt-oss-120b is a reasoning model: without an explicit limit CF cuts
+        # generation at a small default and the truncated reasoning leaks out
+        # as the final reply.
+        payload.setdefault("max_tokens", 8192)
         self._cf_reasoning = []
         self._cf_content = []
         return await super()._open_stream(payload)
