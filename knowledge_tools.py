@@ -98,6 +98,13 @@ DOC_META: dict[str, dict[str, str]] = {
         "source": "wowdev.wiki + project notes + issues",
         "credibility": "mixed (per record)",
     },
+    "12_zone_tiles": {
+        "title": "Зоны и тайлы: где какая зона на карте",
+        "category": "zones",
+        "wow_version": "3.3.5 / 9.2.7",
+        "source": "project notes + measured from real map files",
+        "credibility": "approximate (verify with tools)",
+    },
 }
 
 SYNONYMS: dict[str, tuple[str, ...]] = {
