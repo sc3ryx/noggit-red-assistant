@@ -3427,8 +3427,15 @@ _PAST_REF_RE = re.compile(
 # Greetings and questions about the assistant itself: answered with zero tools.
 # Greeting/thanks words count only when they ARE the whole message - "привет,
 # подними рельеф" is a task, not small talk.
-_SMALLTALK_RE = re.compile(
-    r"(?:что ты\b[^?!.]{0,20}(?:умеешь|можешь)|что умеешь|какие у тебя (?:возможност|функци)"
+# Requests that are about map editing at all - only these get the workspace
+# MAP CHANGE LOG injected (crash/vision/general questions do not).
+_MAP_TASK_RE = re.compile(
+    r"(карт|тайл|рельеф|adt|плитк|текстур|вод|шв|ландшафт|гор[ыое]|noggit"
+    r"|mountain|terrain|tile|texture|water|seam|map)",
+    re.I,
+)
+
+_SMALLTALK_RE = re.compile(    r"(?:что ты\b[^?!.]{0,20}(?:умеешь|можешь)|что умеешь|какие у тебя (?:возможност|функци)"
     r"|кто ты|ты кто|как тебя зовут|расскажи о себе|список возможностей|что это за программ"
     r"|^\s*(?:привет|здравствуй|хай|ку)[\s!,.?]*$"
     r"|^\s*(?:большое |огромное )?(?:спасибо|благодарю)(?: тебе| вам| большое| огромное| дружище| друг)*[^\w]*$)",
@@ -3946,7 +3953,14 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         + "\n— these tool actions were ALREADY performed. Do NOT repeat them; "
                         "verify results with read-only tools if unsure.)"
                     )
-                if fresh and not smalltalk:
+                if (
+                    fresh
+                    and not smalltalk
+                    # Map-edit context only for map-ish tasks: on crash/vision/
+                    # question requests it misdirected the model into "fixing"
+                    # the recently edited tile instead of analyzing the crash.
+                    and _MAP_TASK_RE.search(message)
+                ):
                     map_state = workspace_tools.read_map_state(limit=8)
                     if map_state:
                         state_lines = "\n".join(
