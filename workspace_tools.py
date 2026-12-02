@@ -79,7 +79,13 @@ def note_map_change(tool: str, target: str) -> None:
 
 
 def read_map_state(limit: int = 12) -> list[dict[str, str]]:
-    """Read the last map change records from workspace/.map_state.json ([] when none)."""
+    """Read the last map change records from workspace/.map_state.json ([] when none).
+
+    Entries pointing at files that no longer exist (deleted test copies, moved
+    folders) are dropped: the change log is injected into the agent's prompt as
+    "take this into account", and stale paths sent the agent chasing files that
+    are gone.
+    """
     try:
         state_file = WORKSPACE_DIR / ".map_state.json"
         if not state_file.is_file():
@@ -87,7 +93,19 @@ def read_map_state(limit: int = 12) -> list[dict[str, str]]:
         loaded = json.loads(state_file.read_text(encoding="utf-8"))
         if not isinstance(loaded, list):
             return []
-        return [e for e in loaded if isinstance(e, dict)][-limit:]
+        alive = []
+        for e in loaded:
+            if not isinstance(e, dict):
+                continue
+            file_ref = str(e.get("file", "")).strip()
+            if file_ref:
+                try:
+                    if not resolve_in_workspace(file_ref).exists():
+                        continue
+                except Exception:
+                    continue
+            alive.append(e)
+        return alive[-limit:]
     except Exception:
         return []
 

@@ -132,6 +132,9 @@ class BatchConfirmGuardTests(WorkspaceTestCase):
 class MapStateTests(WorkspaceTestCase):
     def test_roundtrip(self):
         self.assertEqual(workspace_tools.read_map_state(), [])
+        (self.ws / "map").mkdir()
+        (self.ws / "map/tile.adt").write_bytes(b"x")
+        (self.ws / "map/other.adt").write_bytes(b"x")
         workspace_tools.note_map_change("adt_adjust_terrain", "map/tile.adt")
         workspace_tools.note_map_change("adt_fix_seams", "map/other.adt")
         entries = workspace_tools.read_map_state(limit=8)
@@ -140,9 +143,18 @@ class MapStateTests(WorkspaceTestCase):
         self.assertEqual(entries[1]["file"], "map/other.adt")
         self.assertTrue(entries[0]["ts"])
 
+    def test_stale_entries_are_filtered(self):
+        (self.ws / "map").mkdir()
+        (self.ws / "map/tile.adt").write_bytes(b"x")
+        workspace_tools.note_map_change("edit", "map/tile.adt")
+        workspace_tools.note_map_change("edit", "map/deleted.adt")
+        entries = workspace_tools.read_map_state(limit=8)
+        self.assertEqual([e["file"] for e in entries], ["map/tile.adt"])
+
     def test_corrupt_state_file_is_ignored(self):
         (self.ws / ".map_state.json").write_bytes(b"not json")
         self.assertEqual(workspace_tools.read_map_state(), [])
+        (self.ws / "f.adt").write_bytes(b"x")
         workspace_tools.note_map_change("tool", "f.adt")
         self.assertEqual(len(workspace_tools.read_map_state()), 1)
 
