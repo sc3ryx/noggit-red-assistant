@@ -99,7 +99,17 @@ class RarToolCacheTest(unittest.TestCase):
         workspace_tools._RAR_TOOL.clear()
         workspace_tools._RAR_TOOL.append((str(missing), "unrar"))
         try:
-            with mock.patch.object(workspace_tools.shutil, "which", return_value=None):
+            with mock.patch.object(workspace_tools.shutil, "which", return_value=None), \
+                 mock.patch.dict(
+                     "os.environ",
+                     {
+                         "ProgramFiles": tempfile.gettempdir(),
+                         "ProgramFiles(x86)": tempfile.gettempdir(),
+                         "LOCALAPPDATA": tempfile.gettempdir(),
+                     },
+                 ):
+                # which=None alone is not enough: _find_rar_tool also probes
+                # hardcoded WinRAR/7-Zip paths under Program Files.
                 result = workspace_tools._find_rar_tool()
             self.assertEqual(workspace_tools._RAR_TOOL, [])
             self.assertEqual(result, "")
@@ -144,7 +154,10 @@ class ExportSymlinkGuardTest(unittest.TestCase):
         self.ws = base / "ws"
         (self.ws / "unpacked" / "m").mkdir(parents=True)
         (self.ws / "unpacked" / "m" / "real.adt").write_bytes(b"real")
-        (self.ws / "unpacked" / "m" / "link.adt").symlink_to(base / "outside.adt")
+        try:
+            (self.ws / "unpacked" / "m" / "link.adt").symlink_to(base / "outside.adt")
+        except OSError:
+            self.skipTest("symlink creation requires admin/developer mode on this Windows")
         (base / "outside.adt").write_bytes(b"SECRET")
         self.out = base / "delivery"
         self.out.mkdir()

@@ -37,5 +37,36 @@ class LectureGuardTest(unittest.TestCase):
         self.assertFalse(app._SELF_TALK_RE.search(text))
 
 
+class PlanningLeakTest(unittest.TestCase):
+    """Real reasoning-as-answer leak (Icecrown run) must be caught by _PLANNING_LEAK_RE."""
+
+    REAL_LEAK_RU = (
+        "Нам нужно получить окончательный ответ: мы определили плитку northrend_32_17.adt "
+        "как местоположение горы (на основе map_preview). Нам нужно отредактировать "
+        "ландшафт, чтобы добавить ледяной шпиль, подобный Icecrown Throne. Используйте "
+        "adt_shape_terrain с предустановкой \"peak\". Нам нужны координаты: нам нужны "
+        "мировые координаты центра плитки. Мы можем вычислить: каждая плитка 533,333 "
+        "ярда. Давайте посчитаем: col 17 => X = 17*533,333 = 9066."
+    )
+
+    def test_real_icecrown_leak_is_caught(self):
+        self.assertTrue(app._PLANNING_LEAK_RE.search(self.REAL_LEAK_RU))
+
+    def test_english_planning_leak_is_caught(self):
+        self.assertTrue(app._PLANNING_LEAK_RE.search("We need to get the final answer: we identified tile northrend_32_17.adt. Let's compute the coordinates."))
+        self.assertTrue(app._PLANNING_LEAK_RE.search("We need to edit the terrain. Use adt_shape_terrain with the peak preset for the spire."))
+
+    def test_done_answer_is_not_caught(self):
+        text = (
+            "Готово! Определил место по превью — ледник Ледяной Короны, тайл northrend_32_17.adt. "
+            "Поднял ледяной шпиль на 120 ярдов, швы сверил. Файл сохранён: "
+            "unpacked/northrend/northrend_32_17.adt (бэкап рядом). Проверь в Noggit. ❄️"
+        )
+        self.assertFalse(app._PLANNING_LEAK_RE.search(text))
+        # A legit answer may safely mention "если нужно" without planning voice
+        self.assertFalse(app._PLANNING_LEAK_RE.search("Если нужно, могу ещё поднять склон — скажи."))
+        self.assertFalse(app._PLANNING_LEAK_RE.search("Координаты центра тайла я уже учёл, шпиль стоит на пике."))
+
+
 if __name__ == "__main__":
     unittest.main()

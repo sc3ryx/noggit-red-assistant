@@ -1122,6 +1122,9 @@ async def adt_shape_terrain(
     "plateau" (flat top, steep stylized sides), "canyon" (deepening with stepped walls).
     center_x/center_y/radius: area in world yards (same convention as adt_adjust_terrain):
     1 chunk = 33.33 yards, 1 tile = 533.33 yards, so radius=100 covers ~3 chunks around the center.
+    World coords from the tile name <map>_<row>_<col>: X = (32 - col - 0.5) * 533.33,
+    Y = (32 - row - 0.5) * 533.33 (tile 32_17 -> center ≈ (7733, -267)); NEVER multiply the
+    row/col indices by 533 - the axes run the opposite way.
     noise: 0..1 amount of natural unevenness (0 = perfectly smooth). terrace: 0 or 2..10 -
     quantize the shape into N stylized steps (Warcraft plateaus/canyons). seed: any int,
     different seeds give different natural variations.
@@ -1147,7 +1150,8 @@ async def adt_shape_terrain(
             changed_vertices += changed
     if changed_vertices == 0:
         raise agents.ToolError(
-            "nothing changed: the shape area has no vertices (check center_x/center_y/radius)"
+            "nothing changed: the shape area has no vertices (check center_x/center_y/radius). "
+            + _world_bounds_hint(data)
         )
     if dry_run:
         return (
@@ -1554,6 +1558,29 @@ def _validate_chunk_scope(chunk_ix: int | None, chunk_iy: int | None) -> None:
         raise agents.ToolError("chunk_ix/chunk_iy must be within 0..15")
 
 
+def _world_bounds_hint(data: bytes) -> str:
+    """Self-correcting hint for 'no vertices in scope' errors: the tile's real
+    world-coordinate rectangle (from MCNK header positions) with its center, plus
+    the tile-name -> world-coords formula. Models keep multiplying the tile indices
+    by 533.33 instead of going the opposite direction - this unblocks them."""
+    xs: list[float] = []
+    ys: list[float] = []
+    for mcnk_off in _mcnks(data):
+        pos_x, pos_y, _ = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+        xs.append(pos_x)
+        ys.append(pos_y)
+    if not xs:
+        return ""
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    return (
+        f"Этот файл в мировых координатах покрывает X {x0:.0f}..{x1:.0f}, Y {y0:.0f}..{y1:.0f}; "
+        f"его центр ≈ ({(x0 + x1) / 2:.0f}, {(y0 + y1) / 2:.0f}) - вызови ещё раз с center_x/center_y внутри этой области. "
+        "Пересчёт из имени тайла <карта>_<row>_<col>: X = (32 - col - 0.5) * 533.33, "
+        "Y = (32 - row - 0.5) * 533.33 (тайл 32_17 -> центр ≈ (7733, -267)); "
+        "НЕ умножай номер строки/столбца на 533 - оси идут в обратную сторону."
+    )
+
+
 def _edit_mcnk_heights(
     data: bytearray,
     mcnk_off: int,
@@ -1609,7 +1636,8 @@ async def adt_adjust_terrain(
 ) -> str:
     """Edit terrain heights of a WotLK 3.3.5 ADT; edits the file in place (same name; the previous version is auto-backed up and restorable via restore_backup) unless 'out' is given.
     mode: "shift" (amount<0 lowers), "dome" (raise toward center fading to 0 at radius), "bowl" (lower), "flatten_to" (set absolute Z=amount).
-    Scope: center_x/center_y + radius (world coords), or chunk_ix/chunk_iy (0-15), or neither = whole tile.
+    Scope: center_x/center_y + radius (world coords; from tile name <map>_<row>_<col>:
+    X = (32 - col - 0.5) * 533.33, Y = (32 - row - 0.5) * 533.33, e.g. 32_17 -> (7733, -267)), or chunk_ix/chunk_iy (0-15), or neither = whole tile.
     dry_run: true = predict the change (chunks, vertices, height delta range) and change NOTHING; use it for big edits before applying.
     Verify with adt_check afterwards.
     """
@@ -1657,7 +1685,10 @@ async def adt_adjust_terrain(
             changed_vertices += changed
 
     if changed_vertices == 0:
-        raise agents.ToolError("nothing changed: no matching chunks with height data in scope")
+        raise agents.ToolError(
+            "nothing changed: no matching chunks with height data in scope. "
+            + _world_bounds_hint(data)
+        )
     if dry_run:
         return (
             f"DRY RUN (no files changed): '{target.relative_to(WORKSPACE_DIR).as_posix()}' "

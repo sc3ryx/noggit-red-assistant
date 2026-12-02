@@ -38,6 +38,17 @@ _VISION_LOCK = asyncio.Lock()
 # Cache the description per image (path + mtime + size) and refuse re-runs: the
 # loop guard cannot catch these calls because the question text differs.
 _DESCRIBE_CACHE: dict[str, dict[str, object]] = {}
+
+# The FIRST analysis of an image always runs with this neutral prompt (the
+# agent's question is appended as a hint). Otherwise a leading question like
+# "which tile coordinates is this?" makes the 7B vision model INVENT tile
+# numbers, and the cache then feeds that poison to every later chat.
+_VISION_CANONICAL_PROMPT = (
+    "Describe in detail everything visible on this screenshot: what location or zone it is "
+    "(if recognizable - by landmarks, colors, terrain shapes), terrain forms, snow/ice/water, "
+    "objects, UI elements and any error texts. Answer factually from what is actually visible; "
+    "do NOT invent tile numbers, world coordinates or map file names."
+)
 _DESCRIBE_CACHE_MAX = 50
 
 # The harness compresses old tool-call arguments in history into
@@ -159,9 +170,12 @@ async def describe_screenshot(image: str, question: str) -> dict[str, object]:
     b64 = base64.b64encode(target.read_bytes()).decode("ascii")
     host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
     model = os.environ.get("NOGGIT_VISION_MODEL", "qwen2.5vl:7b")
+    vision_prompt = _VISION_CANONICAL_PROMPT
+    if question_arg:
+        vision_prompt += f"\nВопрос агента (как подсказка, что искать): {question_arg}"
     payload = json.dumps({
         "model": model,
-        "prompt": question_arg,
+        "prompt": vision_prompt,
         "images": [b64],
         "stream": False,
         # Keep the vision model loaded between calls: reloading a 7B model per

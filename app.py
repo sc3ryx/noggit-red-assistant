@@ -3348,6 +3348,20 @@ _LECTURE_RE = re.compile(
     r"|вызовов функций на основе)",
     re.I,
 )
+# The third failure mode: the model ends the run with its internal planning
+# voice leaked as the answer ("Нам нужно получить окончательный ответ... мы
+# определили плитку... Используйте adt_shape_terrain... Давайте посчитаем").
+# Only fired when the task asked for an action and no workspace file changed.
+_PLANNING_LEAK_RE = re.compile(
+    r"(нам нужно (?:получить|определить|вызвать|отредактировать|рассчитать|использовать|вычислить)"
+    r"|нам нужны координаты|нужны (?:мировые )?координаты"
+    r"|давайте посчитаем|давайте вычислим|давайте рассчитаем"
+    r"|мы можем вычислить|мы определили плитку"
+    r"|используйте [a-z_]{4,} (?:с |для )"
+    r"|we need to (?:get|identify|compute|call|edit|use|calculate)"
+    r"|let'?s (?:compute|calculate)|we can compute)",
+    re.I,
+)
 
 
 _PAST_REF_RE = re.compile(
@@ -4251,24 +4265,40 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 reply_text = follow.text or ""
                                 continue
                             break
+                        _reply_plain = _strip_leaked_markup(reply_text)
+                        _ws_after = _snapshot()
+                        _ws_touched = [
+                            n for n in _ws_after
+                            if before.get(n) != _ws_after[n] and not n.startswith(CHANGES_PREFIX)
+                        ]
                         if (
                             not timed_out
-                            and not stage_names
                             and _ACTION_REQUEST_RE.search(message)
-                            and _INTENT_REPLY_RE.search(_strip_leaked_markup(reply_text))
+                            and not _ws_touched
+                            and (
+                                (not stage_names and _INTENT_REPLY_RE.search(_reply_plain))
+                                or (tool_call_count[0] > 0 and _PLANNING_LEAK_RE.search(_reply_plain))
+                            )
                         ):
                             queue.put_nowait({"stage": "Делаю по-настоящему", "detail": ""})
                             _diag(
                                 "INTENT-REPLY",
-                                f"запрос={message[:150]!r} — модель ответила намерением без вызова инструментов; принуждаю продолжить",
+                                f"запрос={message[:150]!r} — модель закончила "
+                                + (
+                                    "намерением без вызова инструментов"
+                                    if not stage_names
+                                    else "планом/расчётами вместо результата (файлы не изменены)"
+                                )
+                                + "; принуждаю продолжить",
                             )
                             cont_task = asyncio.create_task(
                                 session.run(
-                                    "(System note: your previous reply only announced what you are "
-                                    "going to do - no tool was called and no work was done. The user "
-                                    "is still waiting for the RESULT. Call the required tools NOW, "
-                                    "finish the task, then write the final answer with the list of "
-                                    "changed files. Reply in Russian, address the user as ты.)",
+                                    "(System note: your previous reply was a plan or reasoning "
+                                    "notes, not a result - no file in the workspace changed and "
+                                    "the task is NOT done. The user is still waiting for the "
+                                    "RESULT. Call the required tools NOW, finish the task, then "
+                                    "write the final answer with the list of changed files. "
+                                    "Reply in Russian, address the user as ты.)",
                                     on_event=on_event,
                                 )
                             )
@@ -5172,11 +5202,26 @@ async def _note_ollama_model() -> None:
 
 async def health(request: Request) -> JSONResponse:
     if main.BACKEND == "groq":
-        return await _groq_health()
-    if main.BACKEND == "gemini":
-        return await _gemini_health()
-    if main.BACKEND == "cf":
-        return await _cf_health()
+        body = await _groq_health()
+    elif main.BACKEND == "gemini":
+        body = await _gemini_health()
+    elif main.BACKEND == "cf":
+        body = await _cf_health()
+    else:
+        body = None
+    if body is not None:
+        # Online backends hardcode vision_ok=False; vision actually runs on
+        # local Ollama, so check the vision model there for the real indicator.
+        try:
+            payload = json.loads(body.body)
+        except Exception:
+            return body
+        if payload.get("status") == "ok":
+            tags = await _ollama_tags()
+            vision = os.environ.get("NOGGIT_VISION_MODEL", "qwen2.5vl:7b")
+            payload["vision_ok"] = bool(tags) and _model_present(tags, vision)
+            return JSONResponse(payload)
+        return body
     if main.BACKEND != "ollama":
         return JSONResponse(
             {"status": "ok", "hint": "", "backend": main.BACKEND, "model": main.MODEL, "models": [main.MODEL], "vision_ok": True}

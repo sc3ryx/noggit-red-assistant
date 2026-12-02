@@ -1002,6 +1002,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - Russian, short, result first, details after. **bold**, bullet lists, a few fitting emoji (🗺️ 🔧 ⚠️ ✨).
 - End every file-touching reply with the list of created/changed files.
 - Never describe tool JSON fields, never write self-addressed notes ("Требуется действие:", "Работайте с файлами"), never lecture about formats - unsupported file = silently skip it, continue the task.
+- The final reply is NEVER a plan or calculation ("нам нужно...", "используй X", "давайте посчитаем"). If the task needs an edit - call the tools, attach the changed files, and only then write the final answer about what is already done.
 - Files attached earlier stay in the workspace; NEVER ask to re-attach. History may be compressed - when unsure about earlier context, use search_chat_history or list_workspace_files.
 
 ## FINAL SELF-CHECK before sending (every answer must be YES)
@@ -1212,6 +1213,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 ## REPLY FORMAT
 - Russian, short, result first; **bold**, bullets, a few emoji. End file-touching replies with the list of created/changed files.
 - No raw JSON, no self-addressed notes, no format lectures; unsupported file = silently skip, continue.
+- The final reply is NEVER a plan or calculation - if the task needs an edit, call the tools and attach the files first; then report what is done.
 - Files attached earlier stay in the workspace; NEVER ask to re-attach.
 
 ## FINAL SELF-CHECK before sending (every answer must be YES)

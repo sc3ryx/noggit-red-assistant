@@ -1,6 +1,8 @@
 import asyncio
+import os
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -40,6 +42,10 @@ class KnowledgeToolsTests(unittest.TestCase):
 
     def test_index_rebuilds_when_source_newer(self):
         db = self.kb / "_index.db"
+        # Backdate the index so the newly written source is strictly newer
+        # even on filesystems with coarse timestamps.
+        old = time.time() - 60
+        os.utime(db, (old, old))
         before = db.stat().st_mtime_ns
         (self.kb / "03_extra.md").write_text("# Extra\n## New chunk\nMFBO data.\n", encoding="utf-8")
         results = _search("MFBO", self.kb)

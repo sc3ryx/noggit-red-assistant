@@ -53,8 +53,12 @@ class PathsToolsTest(unittest.TestCase):
         self.assertIn("Полный набор", report["note"])
 
     def test_locate_requires_paths(self):
-        with self.assertRaises(paths_tools.agents.ToolError):
-            run(paths_tools.locate_map_files("northrend"))
+        # No saved paths AND no map folders anywhere on the disk -> the agent
+        # must ask the user instead of guessing. Auto-detection is mocked away:
+        # on a dev machine it would legitimately find real map folders.
+        with mock.patch.object(paths_tools, "_discover_map_roots", return_value=[]):
+            with self.assertRaises(paths_tools.agents.ToolError):
+                run(paths_tools.locate_map_files("northrend"))
 
     def test_copy_map_files_defaults_to_workspace(self):
         ws = Path(self._tmp.name) / "workspace"

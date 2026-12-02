@@ -221,7 +221,9 @@ def _is_stale(kb_dir: Path, db_path: Path) -> bool:
         return True
     db_mtime = db_path.stat().st_mtime
     for path in kb_dir.glob("*.md"):
-        if path.stat().st_mtime > db_mtime:
+        # ">=": on filesystems with coarse timestamps a source edited in the
+        # same tick as the index build would never trigger a rebuild otherwise.
+        if path.stat().st_mtime >= db_mtime:
             return True
     return False
 

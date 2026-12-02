@@ -52,7 +52,10 @@ class DescribeScreenshotTest(unittest.TestCase):
                     question="What is the location [CONTENT OMITTED FOR SIZE: 3 MORE CHARACTERS]?",
                 )
             )
-        self.assertEqual(captured["payload"]["prompt"], "What is the location ?")
+        self.assertEqual(
+            captured["payload"]["prompt"],
+            vision_tools._VISION_CANONICAL_PROMPT + "\nВопрос агента (как подсказка, что искать): What is the location ?",
+        )
         self.assertEqual(result["image"], "paste_abc123.png")
         self.assertIn("повреждено сжатием", result["note"])
 
