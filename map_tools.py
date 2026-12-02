@@ -627,13 +627,10 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
                          fill=(255, 82, 82), outline=(120, 10, 10))
 
     first_stem = next(iter(tiles))[1].stem.rsplit("_", 2)[0] or "map"
+    # One stable file per map, overwritten each time: the preview is the
+    # agent's working view, not an artifact to accumulate in the workspace.
     name = out or f"{first_stem}_preview.png"
     out_path = resolve_in_workspace(name)
-    if out_path.exists() and not out:
-        n = 2
-        while resolve_in_workspace(f"{first_stem}_preview_{n}.png").exists():
-            n += 1
-        out_path = resolve_in_workspace(f"{first_stem}_preview_{n}.png")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path)
     lines = [
