@@ -35,6 +35,7 @@ import chat_store
 import knowledge_refresh
 import adt_synth
 import knowledge_tools
+import vision_tools
 import main
 import paths_tools
 import quota
@@ -4295,8 +4296,55 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                 # blocked every mutating tool (found in the water-fix test).
                 main.set_run_task_kind(_run_task_kind_for(message))
                 _ACTIVE_RUNS.add(cid)
+
+                # Pre-vision: a weak model keeps skipping describe_screenshot and
+                # guessing tiles. When the run carries an image, analyze it HERE,
+                # server-side, and put the description plus the KB-verified tile
+                # (when the knowledge base has one) straight into the prompt.
+                vision_prefix = ""
+                if main._run_vision["screenshot"]:
+                    queue.put_nowait({"stage": "Смотрю на скриншот"})
+                    images = [
+                        a for a in atts_in
+                        if str(a).lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"))
+                    ]
+                    for image_name in images[:2]:
+                        try:
+                            described = await vision_tools.describe_screenshot(
+                                image=str(image_name),
+                                question="What location, landmarks and terrain are visible?",
+                            )
+                            description = str(described.get("description", "")).strip()
+                            hint = await asyncio.to_thread(
+                                knowledge_tools.screenshot_hint, str(image_name)
+                            )
+                        except Exception as exc:
+                            _diag("VISION_PRE_ERROR", f"{image_name}: {exc}")
+                            continue
+                        if description or hint:
+                            main._run_vision["last_image"] = str(image_name)
+                            if hint:
+                                # The verified tile is already in context - the
+                                # knowledge gate's purpose is fulfilled.
+                                main._run_vision["knowledge_done"] = True
+                            vision_prefix = (
+                                f"[SYSTEM PRE-ANALYSIS of attached screenshot {image_name}]\n"
+                                f"Description: {description}\n"
+                                + (f"KB VERIFIED LOCALIZATION: {hint}\n" if hint else "")
+                                + "Use the verified tile above when present; verify it via "
+                                "adt_info (texture palette) + map_preview, then edit. Do NOT "
+                                "call describe_screenshot again - it is already analyzed."
+                            )
+                            queue.put_nowait({"stage": "Смотрю на скриншот — готово, разбираю результат"})
+                            break
+                    if not vision_prefix:
+                        queue.put_nowait({"stage": "Смотрю на скриншот — готово, разбираю результат"})
+
                 task = asyncio.create_task(
-                    session.run(full_message, on_event=on_event)
+                    session.run(
+                        vision_prefix + "\n\n" + full_message if vision_prefix else full_message,
+                        on_event=on_event,
+                    )
                 )
 
                 async def watcher():

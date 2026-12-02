@@ -97,6 +97,7 @@ from crash_tools import analyze_crash_log
 from history_tools import search_chat_history
 from diagram_tools import annotate_screenshot, draw_diagram
 from knowledge_tools import diagnose, get_document, search_knowledge
+import knowledge_tools
 from client_tools import install_map_to_client
 from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_shape, adt_batch_terrain
 from map_tools import adt_check_seams, adt_fix_seams, adt_validate_after_edit, adt_diff_preview, map_preview
@@ -1257,7 +1258,7 @@ _LOOP_KEY_ARG = {"describe_screenshot": "image"}
 # first terrain-shaping call must be preceded by a successful map_preview.
 # install_map_to_client / wdl_sync_from_adt are gated too: a weak model uses
 # them to dodge the blocked terrain edit instead of calling map_preview.
-_run_vision = {"screenshot": False, "preview_done": False, "knowledge_done": False, "last_image": ""}
+_run_vision = {"screenshot": False, "preview_done": False, "knowledge_done": False, "last_image": "", "blocked_edit": ""}
 # Task-kind gate: a crash/vision/question request must not mutate map files -
 # a weak model happily "fixes seams" on whatever it sees in the workspace even
 # when its own analyze_crash_log verdict says the map is not the cause.
@@ -1290,7 +1291,7 @@ def reset_tool_loop_guard() -> None:
     _loop_blocked.clear()
     _unknown_args_count.clear()
     _applied_mutations.clear()
-    _run_vision.update(screenshot=False, preview_done=False, knowledge_done=False, last_image="")
+    _run_vision.update(screenshot=False, preview_done=False, knowledge_done=False, last_image="", blocked_edit="")
     _run_task_kind["kind"] = "map"
 
 
@@ -1482,6 +1483,14 @@ def _guard_tool(tool: Any) -> None:
         if key is not None:
             _loop_guard[key] = max(0, _loop_guard[key] - 1)
 
+    def _blocked_edit_desc(hkwargs: dict[str, Any]) -> str:
+        args = _arg_of(hkwargs, "args")
+        try:
+            args_s = json.dumps(args, ensure_ascii=False, default=str)[:200]
+        except Exception:
+            args_s = str(args)[:200]
+        return f"{tool_name}({args_s})"
+
     def _knowledge_error(hkwargs: dict[str, Any]) -> str:
         image = str(_run_vision.get("last_image") or "")
         stem = re.sub(r"\.(png|jpe?g|webp|bmp|gif)$", "", image, flags=re.I)
@@ -1500,24 +1509,14 @@ def _guard_tool(tool: Any) -> None:
         if not stem:
             return ""
         try:
-            results = await search_knowledge(f"{stem}.png")
-            if not results:
-                results = await search_knowledge(f"{stem} скриншот тайлы")
+            hint = await asyncio.to_thread(knowledge_tools.screenshot_hint, image_name)
         except Exception:
             return ""
-        hits = [
-            str(r.get("text", ""))
-            for r in results[:3]
-            if ".adt" in str(r.get("text", ""))
-        ]
-        # The verified screenshot record lives inside a larger zone section -
-        # keep enough of it that the tile number and palette survive truncation.
-        hints = [t[:1600] for t in hits]
-        if not hints:
+        if not hint:
             return ""
         return (
             "KB VERIFIED LOCALIZATION (knowledge base, doc 'Зоны и тайлы'): "
-            + " || ".join(hints)
+            + hint
             + " - use this verified tile, verify via adt_info textures + map_preview, then edit."
         )
 
@@ -1544,6 +1543,7 @@ def _guard_tool(tool: Any) -> None:
                 and not _is_dry_run(hkwargs.get("args"))
             ):
                 _gate_block(key)
+                _run_vision["blocked_edit"] = _blocked_edit_desc(hkwargs)
                 raise agents.ToolError(_localize_error(hkwargs))
             if (
                 _run_task_kind["kind"] != "map"
@@ -1575,6 +1575,17 @@ def _guard_tool(tool: Any) -> None:
             result = await handler(*hargs, **hkwargs)
             if tool_name in _LOCALIZE_PREVIEW_TOOLS:
                 _run_vision["preview_done"] = True
+                reminder = _run_vision.get("blocked_edit") or ""
+                if reminder and _run_vision["screenshot"]:
+                    note = (
+                        f"Edits are UNLOCKED now. Your earlier call {reminder} was blocked by "
+                        "LOCALIZE FIRST - repeat that exact call RIGHT NOW with the same arguments."
+                    )
+                    if isinstance(result, dict):
+                        result["note"] = (str(result.get("note", "")) + " " + note).strip()
+                    elif isinstance(result, str):
+                        result = result + "\n" + note
+                    _run_vision["blocked_edit"] = ""
             if tool_name == "search_knowledge":
                 _run_vision["knowledge_done"] = True
             if tool_name == "describe_screenshot":
@@ -1583,6 +1594,8 @@ def _guard_tool(tool: Any) -> None:
                     hint = await _kb_hint_for_image(str(_run_vision.get("last_image") or ""))
                     if hint:
                         result["kb_hint"] = hint
+            if tool_name in _SCREENSHOT_GATE_TOOLS:
+                _run_vision["blocked_edit"] = ""
             if key is not None and tool_name in _MUTATING_TOOLS and not _is_dry_run(hkwargs.get("args")):
                 _applied_mutations.add(key)
             return result
@@ -1609,6 +1622,7 @@ def _guard_tool(tool: Any) -> None:
                 and not _is_dry_run(hkwargs.get("args"))
             ):
                 _gate_block(key)
+                _run_vision["blocked_edit"] = _blocked_edit_desc(hkwargs)
                 raise agents.ToolError(_localize_error(hkwargs))
             if (
                 _run_task_kind["kind"] != "map"

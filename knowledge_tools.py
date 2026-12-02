@@ -320,6 +320,31 @@ def _search(query: str, kb_dir: Path = KNOWLEDGE_DIR) -> list[dict[str, object]]
     return results
 
 
+def screenshot_hint(image_name: str) -> str:
+    """KB-verified localization for a known screenshot file, or ''.
+
+    Searches the zone-tiles document for the exact file name (e.g.
+    'icecrown_mountain.png = тайл northrend_28_21.adt') and returns the
+    matching section text so the caller can inject it into the agent's
+    context without relying on the model to call search_knowledge.
+    """
+    stem = re.sub(r"\.(png|jpe?g|webp|bmp|gif)$", "", (image_name or "").strip(), flags=re.I)
+    if not stem:
+        return ""
+    for query in (f"{stem}.png", f"{stem} скриншот тайлы"):
+        try:
+            results = _search(query)
+        except Exception:
+            results = []
+        for item in results[:3]:
+            text = str(item.get("text", ""))
+            if ".adt" in text and stem.lower() in text.lower():
+                # The verified record sits inside a larger zone section -
+                # keep enough of it that tile number and palette survive.
+                return text[:1600]
+    return ""
+
+
 @agents.tool(model_access="direct")
 async def search_knowledge(query: str) -> list[dict[str, object]]:
     """Search the built-in Noggit/WoW-modding knowledge base (guides, hotkeys,

@@ -2215,10 +2215,11 @@ async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
     if flag_added == 0 and flag_cleared == 0:
         if has_mh2o:
             raise agents.ToolError(
-                "Вода в этом файле хранится в новом формате (MH2O): ничего чинить не нужно. Уровни и "
-                "форму воды моими инструментами править нельзя - меняй их в Noggit Red (Water tool) "
-                "на плитке '" + target.name + "'. "
-                "Do NOT run more water diagnostics on other tiles - write the final answer now."
+                "Вода в этом файле хранится в новом формате (MH2O): флаги чинить не нужно. "
+                "Уровень воды правится инструментом adt_add_water (mode='set', level=<высота>, "
+                "chunk_ix/chunk_iy или scope), удалить воду - adt_add_water(mode='remove'). "
+                "Сначала adt_water_report, затем adt_add_water с нужным уровнем. "
+                "Do NOT run more water diagnostics on other tiles."
             )
         raise agents.ToolError(
             "nothing to fix: no flag/data mismatches found (run adt_water_report for details)"
