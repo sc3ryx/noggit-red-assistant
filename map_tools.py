@@ -473,12 +473,41 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
     txs = [tx for ((tx, _ty), _path) in tiles]
     tys = [ty for ((_tx, ty), _path) in tiles]
     min_tx, max_tx, min_ty, max_ty = min(txs), max(txs), min(tys), max(tys)
-    span_x, span_y = max_tx - min_tx + 1, max_ty - min_ty + 1
+
+    # Place chunks by the world coordinates in their own headers, not by the
+    # file-name convention: clients disagree on which name index the X axis
+    # follows, and a wrong guess renders the whole map squeezed into one
+    # corner of the canvas. gx0/gy0 are chunk origins on the global vertex
+    # grid; MCVT columns run along pos_x, rows along pos_y.
+    origins: dict[tuple, dict[tuple, tuple[int, int]]] = {}
+    min_gx = min_gy = 10 ** 9
+    max_gx = max_gy = -10 ** 9
+    for key, chunks in tiles.items():
+        og: dict[tuple, tuple[int, int]] = {}
+        for (ix, iy), (pos_x, pos_y, _grid) in chunks.items():
+            # +0.002: chunk origins sit exactly on tile boundaries and float
+            # dust (9600/533.333 = 18.000011) would floor into the neighbor.
+            xt = int(math.floor(32 - pos_x / TILE_SIZE + 0.002))
+            yt = int(math.floor(32 - pos_y / TILE_SIZE + 0.002))
+            if not (0 <= xt <= 63 and 0 <= yt <= 63):
+                continue
+            # within-tile chunk offset (0..120 in vertex cells) + the tile's
+            # global offset -> one continuous grid regardless of axis naming
+            gx = xt * 128 + int(round(((32 - xt) * TILE_SIZE - pos_x) / UNIT))
+            gy = yt * 128 + int(round(((32 - yt) * TILE_SIZE - pos_y) / UNIT))
+            og[(ix, iy)] = (gx, gy)
+            min_gx, max_gx = min(min_gx, gx), max(max_gx, gx)
+            min_gy, max_gy = min(min_gy, gy), max(max_gy, gy)
+        origins[key] = og
+    if max_gx < 0:
+        raise agents.ToolError("Не удалось определить координаты чанков по заголовкам файлов.")
+
+    grid_w = max_gx - min_gx + 9
+    grid_h = max_gy - min_gy + 9
 
     scale = 4
-    while scale > 1 and (span_x * 128 * scale > 3600 or span_y * 128 * scale > 3600):
+    while scale > 1 and (grid_w * scale > 3600 or grid_h * scale > 3600):
         scale //= 2
-    grid_w, grid_h = span_x * 128 + 1, span_y * 128 + 1
 
     heights: dict[int, float] = {}
     water_level: dict[int, float] = {}
@@ -486,7 +515,6 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
     flat_texture_chunks = 0
     textured_tiles = 0
     for (coords, path), chunks in tiles.items():
-        tx, ty = coords
         try:
             data = _load_adt(path)
         except Exception:
@@ -494,13 +522,20 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
         tex_layers, water = _tile_overlays(path, data)
         if tex_layers:
             textured_tiles += 1
-        base_x, base_y = (32 - tx) * TILE_SIZE, (32 - ty) * TILE_SIZE
+        tile_origins = origins.get((coords, path), {})
         for (ix, iy), (pos_x, pos_y, grid) in chunks.items():
+            origin = tile_origins.get((ix, iy))
+            if origin is None:
+                continue
+            gx0, gy0 = origin
+            # origins are global vertex-grid coords; shift into canvas space
+            gx0 -= min_gx
+            gy0 -= min_gy
             layers = tex_layers.get((ix, iy)) or []
             for r in range(9):
                 for c in range(9):
-                    gx = int(round((base_x - (pos_x - c * UNIT)) / UNIT))
-                    gy = int(round((base_y - (pos_y - r * UNIT)) / UNIT))
+                    gx = gx0 + c
+                    gy = gy0 + r
                     if not (0 <= gx < grid_w and 0 <= gy < grid_h):
                         continue
                     cell = gy * grid_w + gx
@@ -536,7 +571,7 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
     h_min, h_max = min(heights.values()), max(heights.values())
     span_h = (h_max - h_min) or 1.0
 
-    width, height = span_x * 128 * scale, span_y * 128 * scale
+    width, height = grid_w * scale, grid_h * scale
     img = Image.new("RGB", (width, height), (18, 22, 28))
     draw = ImageDraw.Draw(img)
     shade_denom = span_h / 200.0 + 0.25
@@ -579,15 +614,15 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
                     placements.append(struct.unpack_from("<fff", payload, i * 64 + 8))
     object_count = len(placements)
     for wx, wy, _wz in placements:
-        tx = int(math.floor(32.0 - wx / TILE_SIZE))
-        ty = int(math.floor(32.0 - wy / TILE_SIZE))
-        if not (min_tx <= tx <= max_tx and min_ty <= ty <= max_ty):
+        xt = int(math.floor(32.0 - wx / TILE_SIZE + 0.002))
+        yt = int(math.floor(32.0 - wy / TILE_SIZE + 0.002))
+        gx = int(round(((32 - xt) * TILE_SIZE - wx) / UNIT))
+        gy = int(round(((32 - yt) * TILE_SIZE - wy) / UNIT))
+        if not (0 <= gx <= 128 and 0 <= gy <= 128):
             continue
-        gx = int(round(((32 - tx) * TILE_SIZE - wx) / UNIT))
-        gy = int(round(((32 - ty) * TILE_SIZE - wy) / UNIT))
-        if 0 <= gx <= 128 and 0 <= gy <= 128:
-            px = (tx - min_tx) * 128 * scale + gx * scale
-            py = (ty - min_ty) * 128 * scale + gy * scale
+        px = (xt * 128 + gx - min_gx) * scale
+        py = (yt * 128 + gy - min_gy) * scale
+        if 0 <= px < width and 0 <= py < height:
             draw.ellipse([px - scale * 2, py - scale * 2, px + scale * 2, py + scale * 2],
                          fill=(255, 82, 82), outline=(120, 10, 10))
 
