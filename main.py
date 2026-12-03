@@ -1278,7 +1278,15 @@ def set_run_task_kind(kind: str) -> None:
     """Called by app.py per request: 'map' = map-editing task, anything else
     ('crash', 'vision', 'question', ...) forbids mutating map files."""
     _run_task_kind["kind"] = "map" if kind == "map" else "other"
-_LOCALIZE_PREVIEW_TOOLS = {"map_preview"}
+# Any of these completing counts as "the agent inspected the target tile":
+# map_preview (visual), terrain report / QA / validate / info (data). The weak
+# model keeps orbiting the read-only reports instead of calling map_preview,
+# so blocking edits until that exact call stalled whole runs - the practical
+# goal (no blind edits on unverified tiles) is met by any of these.
+_LOCALIZE_PREVIEW_TOOLS = {
+    "map_preview", "adt_terrain_report", "adt_terrain_qa",
+    "adt_validate_after_edit", "adt_info",
+}
 
 
 def set_run_screenshot(flag: bool) -> None:
@@ -1523,6 +1531,16 @@ def _guard_tool(tool: Any) -> None:
     if is_async:
         async def guarded(*hargs: Any, **hkwargs: Any) -> Any:
             key = _check(hkwargs)
+            if tool_name in _SCREENSHOT_GATE_TOOLS and not _is_dry_run(hkwargs.get("args")):
+                # One line per gated call in uvicorn.log - lets us verify from
+                # outside which gate state a production call actually saw.
+                print(
+                    f"GATE {tool_name}: screenshot={_run_vision['screenshot']} "
+                    f"knowledge_done={_run_vision['knowledge_done']} "
+                    f"preview_done={_run_vision['preview_done']} "
+                    f"task_kind={_run_task_kind['kind']}",
+                    flush=True,
+                )
             if tool_name == "describe_screenshot":
                 image_arg = _arg_of(hkwargs, "image")
                 if image_arg:
@@ -1654,6 +1672,17 @@ def _guard_tool(tool: Any) -> None:
             result = handler(*hargs, **hkwargs)
             if tool_name in _LOCALIZE_PREVIEW_TOOLS:
                 _run_vision["preview_done"] = True
+                reminder = _run_vision.get("blocked_edit") or ""
+                if reminder and _run_vision["screenshot"]:
+                    note = (
+                        f"Edits are UNLOCKED now. Your earlier call {reminder} was blocked by "
+                        "LOCALIZE FIRST - repeat that exact call RIGHT NOW with the same arguments."
+                    )
+                    if isinstance(result, dict):
+                        result["note"] = (str(result.get("note", "")) + " " + note).strip()
+                    elif isinstance(result, str):
+                        result = result + "\n" + note
+                    _run_vision["blocked_edit"] = ""
             if tool_name == "search_knowledge":
                 _run_vision["knowledge_done"] = True
             if tool_name == "describe_screenshot":
