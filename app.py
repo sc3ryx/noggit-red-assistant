@@ -4191,6 +4191,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
 
                 turn_counter = [0]
                 tool_call_count = [0]
+                crash_fb_used = False
                 last_crash_result: list[str | None] = [None]
                 _CRASH_FB_DIAG = [False]
                 last_water_report: list[str | None] = [None]
@@ -4459,6 +4460,10 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         n for n in named
                         if n in crash_files or any(n in f or f in n for f in crash_files)
                     ]
+                    # Attached crash files count as named even when the
+                    # message itself names nothing ("А здесь что крашит?").
+                    matched += [a for a in crash_atts if a in crash_files]
+                    matched = list(dict.fromkeys(matched))
                     # Analyze EVERY attached/named crash log (up to 3): with
                     # several files attached, a single-file verdict and "send
                     # more logs" was a dismissal (run Screenshot_12: three
@@ -4495,6 +4500,19 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 for r in pre_results
                             ]
                             primary = {**primary, "compared": compared}
+                            primary = {**primary, "compared": compared}
+                        # User says the crashes started after map edits ->
+                        # the edited ADTs are a legitimate suspect: empty/
+                        # broken texture layers or holes crash the client on
+                        # entering the zone (user's own fix: remove empty
+                        # layers in Noggit). Never answer "don't touch maps"
+                        # when the user just edited them.
+                        if re.search(
+                            r"(правил|правил[аи]|редактировал|редактир|вносил|изменял)"
+                            r"[^.]{0,60}(карт|adt|тайл)|телепорт",
+                            message, re.I,
+                        ):
+                            primary = {**primary, "map_edit_context": True}
                         last_crash_result[0] = json.dumps(primary, ensure_ascii=False)
                         fact_lines = [
                             f"exception: {primary.get('exception', '')}",
@@ -4516,18 +4534,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         fact_lines += [
                             "steps: " + " | ".join(primary.get("steps", [])[:4]),
                         ]
-                        # User says the crashes started after map edits ->
-                        # the edited ADTs are a legitimate suspect: empty/
-                        # broken texture layers or holes crash the client on
-                        # entering the zone (user's own fix: remove empty
-                        # layers in Noggit). Never answer "don't touch maps"
-                        # when the user just edited them.
-                        if re.search(
-                            r"(правил|правил[аи]|редактировал|редактир|вносил|изменял)"
-                            r"[^.]{0,60}(карт|adt|тайл)|телепорт",
-                            message, re.I,
-                        ):
-                            primary = {**primary, "map_edit_context": True}
+                        if primary.get("map_edit_context"):
                             fact_lines.append(
                                 "map_edit_context: the user edited a map right before these "
                                 "crashes - the edited ADTs are the PRIME suspect (empty texture "
@@ -4943,6 +4950,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                     _diag("CRASH-FALLBACK", "ответ модели не про краш — подставляю итог из analyze_crash_log")
                                     _CRASH_FB_DIAG[0] = True
                                 reply_text = fb
+                                crash_fb_used = True
                         reply_text = _strip_leaked_markup(_strip_thinking(reply_text))
                         if not timed_out and _mostly_latin(_main_text(reply_text)):
                             _diag("RU-GUARD", "ответ написан не по-русски — перевожу на русский")
@@ -4998,13 +5006,17 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         # from map_preview is not the edit the model claims.
                         map_changed = _map_changed(changed)
                         reply_text = reply_text + await _auto_check_changed(map_changed)
-                        reply_text = reply_text + _self_check_note(
-                            map_changed,
-                            tool_error_count[0],
-                            tool_error_names,
-                            bool(_ACTION_REQUEST_RE.search(message))
-                            and not _READONLY_HINT_RE.search(message),
-                        )
+                        # The "attempts failed" warning is noise on a
+                        # deterministic crash reply: the fallback already told
+                        # the user the verified facts.
+                        if not crash_fb_used:
+                            reply_text = reply_text + _self_check_note(
+                                map_changed,
+                                tool_error_count[0],
+                                tool_error_names,
+                                bool(_ACTION_REQUEST_RE.search(message))
+                                and not _READONLY_HINT_RE.search(message),
+                            )
                         attachments = list(changed)
                         if attachments:
                             try:
