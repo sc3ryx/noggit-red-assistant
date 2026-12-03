@@ -239,7 +239,20 @@ async def wdl_check_against_adt(
     if adt_paths:
         adts = []
         for raw in adt_paths:
-            adts.append(_resolve(raw))
+            # Accept wildcards: "unpacked/mymap/mymap_*.adt" or "*.adt".
+            if any(ch in raw for ch in "*?["):
+                matches = sorted(WORKSPACE_DIR.glob(raw.replace("\\", "/")))
+                if not matches and "/" not in raw:
+                    matches = sorted(WORKSPACE_DIR.rglob(raw))
+                if not matches:
+                    raise agents.ToolError(
+                        f"Паттерн '{raw}' не нашёл ни одного .adt. Примеры: "
+                        f"unpacked/{map_name}/{map_name}_28_21.adt или "
+                        f"unpacked/{map_name}/{map_name}_*.adt"
+                    )
+                adts.extend(matches)
+            else:
+                adts.append(_resolve(raw))
     else:
         adts = _workspace_adts()
     matching = _match_adts(map_name, adts)
