@@ -3353,6 +3353,13 @@ _ACTION_REQUEST_RE = re.compile(
     r"|установи|конвертир|измени|синхрон|собер)",
     re.I,
 )
+# Explicit "do not touch files" wording cancels the action request: a report
+# ("проверь воду, файлы не меняй") must not get the "edit went missing" note.
+_READONLY_HINT_RE = re.compile(
+    r"не\s+меняй|не\s+правь|не\s+редактируй|не\s+трогай|только\s+отч[её]т"
+    r"|только\s+диагност|только\s+посмотри|read-?only|файлы\s+не\s+меня",
+    re.I,
+)
 _INTENT_REPLY_RE = re.compile(
     r"\b(проверю|посмотрю|исправлю|сделаю|распакую|запущу|подготовлю|найду|начинаю"
     r"|сейчас (?:я |прове|посмот|исправ|сдел|распа|запус|загру))",
@@ -4827,7 +4834,8 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             map_changed,
                             tool_error_count[0],
                             tool_error_names,
-                            bool(_ACTION_REQUEST_RE.search(message)),
+                            bool(_ACTION_REQUEST_RE.search(message))
+                            and not _READONLY_HINT_RE.search(message),
                         )
                         attachments = list(changed)
                         if attachments:
