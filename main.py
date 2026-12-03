@@ -88,7 +88,10 @@ from adt_tools import (
     adt_erode,
     adt_fix_water_flags,
     adt_info,
+    adt_paint_texture,
     adt_shape_terrain,
+    adt_texture_autopaint,
+    adt_texture_report,
     adt_terrain_qa,
     adt_terrain_report,
     adt_water_report,
@@ -956,7 +959,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - Build the shape with adt_shape_terrain (presets peak/hill/plateau/canyon, noise, terrace, seed); weather it with adt_erode. Several small steps with different seeds beat one giant call.
 - Then show a 2-3 line plan (target shape, heights, which tools) and WAIT for user confirmation. This is the ONE allowed confirmation case, because large terrain rework is hard to undo. Small precise edits (exact heights/area given by the user) are done immediately.
 - Edit iteratively: rough shape first (adt_batch_terrain), then detail passes (adt_adjust_terrain dome/shift); run adt_terrain_qa after EACH step and fix reported spikes before moving on. Never reshape everything in one giant call.
-- Textures are READ-ONLY: adt_terrain_report shows layers but you cannot repaint them; say honestly that texturing is done in Noggit Red and name the tiles.
+- Texturing: adt_texture_report shows the tile's texture palette and layers; adt_paint_texture paints one layer (whole tile / one chunk / center+radius), adt_texture_autopaint paints per 8x8 cell by height/slope rules. You can only paint textures ALREADY in the tile's MTEX palette - adding new texture files is not possible, say so honestly. After painting verify with adt_texture_report + adt_validate_after_edit.
 - Finish with adt_terrain_qa + adt_check and a plain-language summary of what changed and what to check in Noggit.
 
 ## TOOL MAP
@@ -1043,6 +1046,9 @@ _ALL_TOOLS = [
         diagnose,
         adt_water_report,
         adt_fix_water_flags,
+        adt_texture_report,
+        adt_paint_texture,
+        adt_texture_autopaint,
         adt_adjust_terrain,
         adt_edit_doodads,
         adt_edit_wmos,
@@ -1091,6 +1097,9 @@ _GROQ_TOOLS = [
     diagnose,
     adt_water_report,
     adt_fix_water_flags,
+    adt_texture_report,
+    adt_paint_texture,
+    adt_texture_autopaint,
     adt_adjust_terrain,
     adt_edit_doodads,
     adt_edit_wmos,
@@ -1177,7 +1186,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - analyze terrain/slopes/textures/objects around a spot -> adt_terrain_report (read-only, BEFORE artistic edits)
 - after terrain edits -> adt_terrain_qa; fix reported spikes, re-run until clean
 - show what a terrain edit changed -> adt_diff_preview(path) (red = raised, blue = lowered, compares with the pre-edit backup); edits touching >4 tiles -> dry_run=true first, show the plan, WAIT, then dry_run=false
-- artistic "realistic / fit the style" edits -> analyze with adt_terrain_report, show a short plan, WAIT for confirmation, then edit iteratively (rough shape first, details next, adt_terrain_qa each step). Textures are READ-ONLY - repainting is done in Noggit Red.
+- artistic "realistic / fit the style" edits -> analyze with adt_terrain_report, show a short plan, WAIT for confirmation, then edit iteratively (rough shape first, details next, adt_terrain_qa each step). Texture repainting: adt_paint_texture / adt_texture_autopaint with the tile's own MTEX palette (new texture files cannot be added).
 - water -> adt_water_report, then adt_fix_water_flags. Flag/data fixes are the ONLY water write; water geometry is NOT implemented - never promise it, name the tiles that need the Noggit Red Water tool. An MH2O error from fix_water_flags = request done, write the final answer immediately.
 - install into client -> install_map_to_client {"client_path": "<folder>"} (3.3.5; 9.2.7 -> relay MapUpconverter steps briefly).
 - folders -> show_paths / set_paths; find map files across them -> locate_map_files; copy into the delivery folder -> copy_map_files; deliver edited files -> export_edited_files (copies the latest edited_<time>.rar archive with all changed files into upconverter_output).
@@ -1205,7 +1214,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - call ONLY tools from your tool list with exact schema argument names; never invent tools or arguments.
 
 ## WHAT YOU CANNOT DO (be honest, offer the Noggit Red steps instead)
-- Repainting texture layers (MCAL) - read-only for you (adt_terrain_report shows them); texturing is done in Noggit Red on the tile's Texture tab.
+- Adding NEW texture files to a tile (MTEX grows only from its own palette); painting existing layers IS possible (adt_paint_texture, adt_texture_autopaint).
 - Water geometry of converted maps (MH2O shapes/heights) - only water FLAGS are editable via adt_fix_water_flags.
 - Editing _tex/_obj/_lod part files - never.
 - Launching the game or Noggit Red - you cannot test visually; verify programmatically and attach a map_preview.
@@ -1240,6 +1249,8 @@ _MUTATING_TOOLS = {
     "adt_batch_terrain",
     "adt_batch_objects",
     "adt_batch_shape",
+    "adt_paint_texture",
+    "adt_texture_autopaint",
     "wdl_sync_from_adt",
 }
 _LOOP_GUARD_LIMIT = 3
@@ -1270,6 +1281,8 @@ _SCREENSHOT_GATE_TOOLS = {
     "adt_erode",
     "adt_batch_shape",
     "adt_batch_terrain",
+    "adt_paint_texture",
+    "adt_texture_autopaint",
     "install_map_to_client",
     "wdl_sync_from_adt",
 }
