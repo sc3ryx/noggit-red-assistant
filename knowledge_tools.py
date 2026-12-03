@@ -320,6 +320,62 @@ def _search(query: str, kb_dir: Path = KNOWLEDGE_DIR) -> list[dict[str, object]]
     return results
 
 
+_ZONE_RANGE_RE = re.compile(r"(\d+)(?:\s*-\s*(\d+))?\s*[×x]\s*(\d+)(?:\s*-\s*(\d+))?")
+_ZONE_CENTER_RE = re.compile(r"(?<!\d)(\d{1,2})[_ ](\d{1,2})(?!\d)")
+
+
+def zone_for_tile(map_name: str, row: int, col: int, kb_dir: Path = KNOWLEDGE_DIR) -> list[str]:
+    """Zones from the KB zone-tile table covering (row, col) of map_name.
+
+    Parses the markdown tables in knowledge/11_zone_tiles.md ("| Зона |
+    Строки × Столбцы |" rows) under the "##" heading matching the map name.
+    Returns zone names (may be several at border tiles) or [] when unknown.
+    Rows that mark this exact tile as a zone center ("центр 17_24") come
+    first - a range overlap is weaker evidence than an explicit center.
+    """
+    doc = kb_dir / "11_zone_tiles.md"
+    if not doc.exists():
+        return []
+    mkey = (map_name or "").strip().lower()
+    try:
+        lines = doc.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    zones: list[str] = []
+    exact: list[str] = []
+    section = ""
+    for line in lines:
+        if line.startswith("## "):
+            section = line[3:].strip()
+            continue
+        if not line.startswith("|"):
+            continue
+        if mkey and mkey not in section.lower():
+            continue
+        parts = [p.strip() for p in line.strip().strip("|").split("|")]
+        if len(parts) < 2:
+            continue
+        m = _ZONE_RANGE_RE.search(parts[1])
+        if not m:
+            continue
+        r1 = int(m.group(1))
+        r2 = int(m.group(2)) if m.group(2) else r1
+        c1 = int(m.group(3))
+        c2 = int(m.group(4)) if m.group(4) else c1
+        if r1 <= row <= r2 and c1 <= col <= c2:
+            name = parts[0]
+            if not name or name in zones or name in exact:
+                continue
+            if any(
+                int(cm.group(1)) == row and int(cm.group(2)) == col
+                for cm in _ZONE_CENTER_RE.finditer(parts[1])
+            ):
+                exact.append(name)
+            else:
+                zones.append(name)
+    return exact + zones
+
+
 def screenshot_hint(image_name: str) -> str:
     """KB-verified localization for a known screenshot file, or ''.
 

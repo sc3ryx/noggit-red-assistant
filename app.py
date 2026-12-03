@@ -4346,6 +4346,32 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             f"A teleport command uses these world coordinates, e.g. "
                             f".tele x y or a GM command with map {cmap}.)"
                         )
+                        # Zone name: the model invents one when unsure (run
+                        # batt_coord3 called the Coldarra tile "Dragonblight").
+                        # Take it from the KB zone-tile table instead.
+                        try:
+                            coord_zones = knowledge_tools.zone_for_tile(cmap, crow, ccol)
+                        except Exception:
+                            coord_zones = []
+                        if coord_zones:
+                            zone_note = (
+                                f"the tile is in {coord_zones[0]}"
+                                if len(coord_zones) == 1
+                                else
+                                f"the tile is in {coord_zones[0]} (this zone is listed first in "
+                                f"the KB for a reason - trust it over the others), the tile sits "
+                                f"on the border of: " + ", ".join(coord_zones)
+                            )
+                            vision_prefix += (
+                                f"\n(VERIFIED ZONE from the KB zone-tile table, accuracy +/-1-2 "
+                                f"tiles: {zone_note} - do not invent another zone.)"
+                            )
+                        else:
+                            vision_prefix += (
+                                f"\n(The KB zone-tile table has NO entry for tile "
+                                f"{cmap}_{crow}_{ccol} - do NOT guess the zone name; verify it "
+                                "via map_preview / adt_info textures or say it is uncertain.)"
+                            )
                 # Pre-hotkeys: the model sometimes answers "which hotkey…"
                 # questions from memory with the CLASSIC Noggit layout
                 # (R / T / E) and even claims the knowledge base confirms it
