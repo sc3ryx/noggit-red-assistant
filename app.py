@@ -4303,6 +4303,35 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                 # server-side, and put the description plus the KB-verified tile
                 # (when the knowledge base has one) straight into the prompt.
                 vision_prefix = ""
+                # Pre-coords: the weak model reinvents tile<->world math and
+                # answers with wrong teleports (X=7733 for tile 28_21 instead
+                # of X~1867). When the message asks for coordinates of a named
+                # tile, compute them HERE from coords.py and inject the numbers.
+                coord_m = re.search(
+                    r"([a-z][\w\-]{2,30})[_ ](\d{1,2})[_ ](\d{1,2})(?:\.adt)?", message, re.I
+                )
+                asks_coords = bool(
+                    re.search(r"координат|телепорт|coordinate|teleport|/tele\b", message, re.I)
+                )
+                if asks_coords and coord_m:
+                    from coords import tile_bounds
+
+                    cmap, crow, ccol = (
+                        coord_m.group(1).lower(),
+                        int(coord_m.group(2)),
+                        int(coord_m.group(3)),
+                    )
+                    if 0 <= crow < 64 and 0 <= ccol < 64 and (crow or ccol):
+                        min_x, max_x, min_y, max_y = tile_bounds(crow, ccol)
+                        cx, cy = (min_x + max_x) / 2, (min_y + max_y) / 2
+                        vision_prefix += (
+                            f"\n\n(VERIFIED COORDINATES from the server's coordinate module - do not "
+                            f"recompute and do not invent other numbers: tile {cmap}_{crow}_{ccol} "
+                            f"(row {crow}, column {ccol}) covers X {min_x:.0f}..{max_x:.0f}, "
+                            f"Y {min_y:.0f}..{max_y:.0f}; its CENTER is X = {cx:.1f}, Y = {cy:.1f}. "
+                            f"A teleport command uses these world coordinates, e.g. "
+                            f".tele x y or a GM command with map {cmap}.)"
+                        )
                 # Pre-crash: a weak model may answer a crash question WITHOUT
                 # calling analyze_crash_log at all, inventing exception types and
                 # modules (run crash15: "WDB2.dll" out of thin air). When the
