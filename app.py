@@ -3454,6 +3454,13 @@ _CRASH_TASK_RE = re.compile(
     re.I,
 )
 
+# Hotkey questions: without server-side facts the model answers from memory
+# with the CLASSIC Noggit layout (R / T / E) and even claims the KB confirms
+# it (run batt_hot1 - all bindings wrong). Match questions about keys/bindings.
+_HOTKEY_TASK_RE = re.compile(
+    r"хоткей|клавиш|сочетани|keybind|\bhotkey", re.I,
+)
+
 
 def _run_task_kind_for(message: str) -> str:
     """Map tasks allow mutating map tools via the TASK GATE; everything else
@@ -4339,6 +4346,29 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             f"A teleport command uses these world coordinates, e.g. "
                             f".tele x y or a GM command with map {cmap}.)"
                         )
+                # Pre-hotkeys: the model sometimes answers "which hotkey…"
+                # questions from memory with the CLASSIC Noggit layout
+                # (R / T / E) and even claims the knowledge base confirms it
+                # (run batt_hot1 - every binding was wrong). Inject the real
+                # get_hotkey table right into the prompt.
+                if _HOTKEY_TASK_RE.search(message):
+                    hk_topics = getattr(main, "HOTKEYS", None)
+                    if isinstance(hk_topics, dict) and hk_topics:
+                        hk_lines = [
+                            f"{tname}: "
+                            + "; ".join(f"{k} = {v}" for k, v in tdata.items())
+                            for tname, tdata in hk_topics.items()
+                            if isinstance(tdata, dict)
+                        ]
+                        vision_prefix += (
+                            "\n\n(VERIFIED NOGGIT RED HOTKEYS from the server's get_hotkey "
+                            "table - these are the REAL bindings, quote them exactly and do "
+                            "NOT invent others (Noggit Red has no single-key R/T/E sculpt "
+                            "bindings):\n" + "\n".join(hk_lines) + ")"
+                        )
+                        queue.put_nowait({
+                            "stage": "Проверяю горячие клавиши — готово, беру точную таблицу",
+                        })
                 # Pre-crash: a weak model may answer a crash question WITHOUT
                 # calling analyze_crash_log at all, inventing exception types and
                 # modules (run crash15: "WDB2.dll" out of thin air). When the

@@ -703,7 +703,7 @@ def _build_completion():
         return OllamaCompletionConfig(
             model=MODEL,
             base_url=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
-            context_window=int(os.environ.get("NOGGIT_CONTEXT_WINDOW", "32768")),
+            context_window=int(os.environ.get("NOGGIT_CONTEXT_WINDOW", "49152")),
         )
     if BACKEND == "groq":
         return TrackedOpenAICompletionConfig(
