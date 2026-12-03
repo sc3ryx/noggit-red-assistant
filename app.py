@@ -3442,8 +3442,8 @@ _MAP_TASK_RE = re.compile(
 # non-map, so the TASK GATE blocks every mutating tool (found in the water
 # fix test B1).
 _CRASH_TASK_RE = re.compile(
-    r"(краш|вылет|дамп|минидамп|падает|падени|crash|\.dmp"
-    r"|error\s*#|access_violation|stack_overflow|0x[0-9a-f]{8})",
+    r"(\bкраш|\bвылет|\bдамп|\bминидамп|\bпадает|\bпадени|\bcrash|\.dmp"
+    r"|\berror\s*#|access_violation|stack_overflow|\b0x[0-9a-f]{8})",
     re.I,
 )
 
