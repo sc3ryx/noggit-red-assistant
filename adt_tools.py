@@ -915,25 +915,74 @@ async def adt_terrain_report(
 
 @agents.tool(model_access="direct")
 async def adt_terrain_qa(path: str) -> dict[str, object]:
-    """Quality-check the terrain geometry of an ADT tile WITHOUT editing it: single-vertex
-    spikes (needles), unnaturally steep cliff walls, and slope distribution (3.3.5 unsplit
-    or split root). Run it after terrain edits (adt_adjust_terrain / adt_batch_terrain /
-    adt_fix_seams) BEFORE answering the user; fix reported issues with adt_adjust_terrain
-    (shift / flatten_to) and re-run this check until clean."""
+    """Quality-check the terrain of an ADT tile WITHOUT editing it: single-vertex
+    spikes (needles), unnaturally steep cliff walls, hole flags (MCNK header,
+    render as transparent terrain), chunks without texture layers, layer/alpha
+    inconsistencies and NaN heights (3.3.5 unsplit or split root). Run it after
+    terrain edits (adt_adjust_terrain / adt_batch_terrain / adt_fix_seams)
+    BEFORE answering the user; fix reported issues with adt_adjust_terrain
+    and re-run this check until clean."""
     target = _resolve(path)
     data = _load_adt(target)
+
+    n_mtex = 0
+    for name, _offset, size in _chunks(data):
+        if name == "MTEX" and size:
+            n_mtex = sum(1 for s in data[_offset + 8:_offset + 8 + size].split(b"\x00") if s)
 
     spikes: list[dict[str, object]] = []
     spikes_total = 0
     cliff_edges = 0
     worst_cliffs: list[dict[str, object]] = []
     total_edges = 0
+    holes_chunks: list[dict[str, object]] = []
+    holes_total = 0
+    texture_issues: list[dict[str, object]] = []
+    texture_issues_total = 0
+    nan_vertices_total = 0
 
     for mcnk_off in _mcnks(data):
         index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        holes = struct.unpack_from("<I", data, mcnk_off + 8 + 0x3C)[0]
+        if holes:
+            holes_total += bin(holes).count("1")
+            if len(holes_chunks) < 20:
+                holes_chunks.append({
+                    "chunk": [index_x, index_y],
+                    "hole_mask": f"0x{holes:08X}",
+                    "note": "hole bits set - terrain renders transparent there",
+                })
+        n_layers = struct.unpack_from("<I", data, mcnk_off + 8 + 0x0C)[0]
+        mcly_off, mcly_size = _find_subchunk(data, mcnk_off, "MCLY")
+        n_mcly = mcly_size // 16 if mcly_off is not None and mcly_size else 0
+        mcal_off, mcal_size = _find_subchunk(data, mcnk_off, "MCAL")
+        chunk_tex_issue = None
+        if n_mtex and n_mcly == 0:
+            chunk_tex_issue = "no texture layers - chunk renders transparent"
+        elif n_mcly >= 2 and (mcal_off is None or mcal_size == 0):
+            chunk_tex_issue = f"{n_mcly} layers but no MCAL alpha map"
+        if chunk_tex_issue is None and mcly_off is not None and n_mtex:
+            for i in range(n_mcly):
+                tex_id = struct.unpack_from("<I", data, mcly_off + 8 + i * 16)[0]
+                if tex_id >= n_mtex:
+                    chunk_tex_issue = f"MCLY textureId {tex_id} >= MTEX count {n_mtex}"
+                    break
+        if chunk_tex_issue:
+            texture_issues_total += 1
+            if len(texture_issues) < 20:
+                texture_issues.append({
+                    "chunk": [index_x, index_y],
+                    "issue": chunk_tex_issue,
+                })
         grid = _mcvt_outer_grid(data, mcnk_off)
         if grid is None:
             continue
+        cvt_off, _cvt_size = _find_subchunk(data, mcnk_off, "MCVT")
+        if cvt_off is not None:
+            cvt_vals = struct.unpack_from("<145f", data, cvt_off + 8)
+            nan_vertices_total += sum(
+                1 for v in cvt_vals if math.isnan(v) or math.isinf(v)
+            )
         for k in range(9):
             for j in range(9):
                 neighbors = [
@@ -986,15 +1035,42 @@ async def adt_terrain_qa(path: str) -> dict[str, object]:
                             })
 
     cliff_share = round(cliff_edges / total_edges * 100, 1) if total_edges else 0.0
-    ok = spikes_total == 0 and cliff_share < 5.0
+    ok = (
+        spikes_total == 0
+        and cliff_share < 5.0
+        and holes_total == 0
+        and texture_issues_total == 0
+        and nan_vertices_total == 0
+    )
+    notes: list[str] = []
+    if spikes_total > 2000:
+        notes.append(
+            "spike count is very high - on naturally jagged mountains (Icecrown, "
+            "Storm Peaks) this is normal rock detail; only spikes inside the area "
+            "you actually edited need fixing"
+        )
+    if holes_total:
+        notes.append(
+            "hole bits make terrain transparent in the client and Noggit; clear them "
+            "only if they are not intentional (caves/tunnels use them)"
+        )
+    verdict = "ok" if ok else "issues found - fix them with adt_adjust_terrain"
+    if notes:
+        verdict += f" (NOTE: {notes[0]})"
     return {
         "file": target.relative_to(WORKSPACE_DIR).as_posix(),
-        "verdict": "ok" if ok else "issues found - fix them with adt_adjust_terrain",
+        "verdict": verdict,
+        "notes": notes,
         "spikes_total": spikes_total,
         "spikes": spikes,
         "cliff_edges": cliff_edges,
         "cliff_edge_share_percent": cliff_share,
         "worst_cliffs": worst_cliffs,
+        "holes_chunks_total": holes_total,
+        "holes_chunks": holes_chunks,
+        "texture_issues_total": texture_issues_total,
+        "texture_issues": texture_issues,
+        "nan_vertices_total": nan_vertices_total,
     }
 
 
