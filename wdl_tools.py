@@ -9,8 +9,9 @@ bit marks a hole quadrant).
 
 Height correspondence with ADTs (verified against real client data): the ADT
 outer-vertex grid is 129x129 (16x16 chunks, 9x9 outer vertices each, sharing
-edges); WDL outer point (r, c) is ADT grid point (r*16, c*16) and WDL inner
-point (r, c) is grid point (r*16 + 8, c*16 + 8). Absolute height of an ADT
+edges). One WDL outer point per chunk corner: WDL outer point (r, c) is ADT
+grid point (r*8, c*8) and WDL inner point (r, c) is the center of chunk
+(r, c), grid point (r*8 + 4, c*8 + 4). Absolute height of an ADT
 outer vertex = MCNK position z + MCVT[row * 17 + col]. Rows run north->south,
 columns west->east. If terrain in the ADTs was edited and the WDL was not
 regenerated, the distant horizon shows cliffs/water in wrong places - that is
@@ -131,7 +132,7 @@ def _compare(tile, heights: dict[tuple[int, int], float]) -> tuple[int, float]:
     worst = 0.0
     for r in range(17):
         for c in range(17):
-            ref = heights.get((r * 16, c * 16))
+            ref = heights.get((r * 8, c * 8))
             if ref is None:
                 continue
             diff = abs(tile["outer"][r * 17 + c] - ref)
@@ -362,16 +363,20 @@ async def wdl_sync_from_adt(
         new_inner = [0] * 256
         for r in range(17):
             for c in range(17):
-                ref = grid.get((r * 16, c * 16))
-                if ref is None:
-                    new_outer[r * 17 + c] = tile["outer"][r * 17 + c]
+                ref = grid.get((r * 8, c * 8))
+                old = tile["outer"][r * 17 + c]
+                # Within-tolerance diffs (int16 rounding of stock WDLs, <=1 yd)
+                # keep the stored value so untouched tiles stay byte-identical.
+                if ref is None or abs(ref - old) <= _TOLERANCE:
+                    new_outer[r * 17 + c] = old
                 else:
                     new_outer[r * 17 + c] = max(-32768, min(32767, round(ref)))
         for r in range(16):
             for c in range(16):
-                ref = grid.get((r * 16 + 8, c * 16 + 8))
-                if ref is None:
-                    new_inner[r * 16 + c] = tile["inner"][r * 16 + c]
+                ref = grid.get((r * 8 + 4, c * 8 + 4))
+                old = tile["inner"][r * 16 + c]
+                if ref is None or abs(ref - old) <= _TOLERANCE:
+                    new_inner[r * 16 + c] = old
                 else:
                     new_inner[r * 16 + c] = max(-32768, min(32767, round(ref)))
         for index, value in enumerate(new_outer):
