@@ -276,6 +276,23 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
     if m_exec:
         fail_addr, fail_kind = m_exec.group(1), m_exec.group(3).lower()
     addons = [a.strip() for a in re.findall(r"<Set\.Addons\.All\.Loaded>\s*(\S.*)", text)][:25]
+    # NotableModules are non-game dlls Blizzard saw in the process (overlays,
+    # capture tools): nvspcap64.dll / NvCamera64.dll = NVIDIA ShadowPlay - a
+    # known crash contributor that never shows up in the stack itself.
+    notable = [
+        a.strip()
+        for a in re.findall(r"<Set\.NotableModules>\s*(\S+)", text)
+        if a.strip().lower() != "wow.exe"
+    ][:6]
+    if notable and notable not in hints:
+        hint = (
+            "Notable modules in the process: "
+            + ", ".join(notable)
+            + " - сторонние dll в игре (оверлеи, захват, RivaTuner и т.п.). "
+            "Отключи их (особенно NVIDIA ShadowPlay/In-Game Overlay, NvCamera) и проверь, повторится ли краш."
+        )
+        if hint not in hints:
+            hints.append(hint)
     # A binary minidump speaks through dmp_info, not through `text` (binary
     # bytes read as text) - classify from it as well.
     dmp_text = str(dmp_info.get("exception") or "")
@@ -324,6 +341,18 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
     elif crash_class:
         hints = [verdict] + steps + hints[:3]
 
+    # Notable modules matter for every class - append after the class-specific
+    # hints rebuild above so the advice is never overwritten.
+    if notable:
+        hint = (
+            "Notable modules in the process: "
+            + ", ".join(notable)
+            + " - сторонние dll в игре (оверлеи, захват, RivaTuner и т.п.). "
+            "Отключи их (особенно NVIDIA ShadowPlay/In-Game Overlay, NvCamera) и проверь, повторится ли краш."
+        )
+        if hint not in hints:
+            hints.append(hint)
+
     result = {
         "file": target.name,
         "exception": exception or "явный код исключения в логе не найден",
@@ -334,6 +363,7 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
         "fail_address": fail_addr,
         "fail_kind": fail_kind,
         "modules": modules[:6],
+        "notable_modules": notable,
         "versions": versions,
         "map_files_mentioned": assets,
         "stack_top": stack_top,
