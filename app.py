@@ -4315,11 +4315,19 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         if f["name"].lower().endswith((".dmp", ".txt"))
                         and re.search(r"(crash|error|дамп)", f["name"], re.I)
                     ]
-                    named = [
-                        n for n in re.findall(r"[\w\-. ]+\.(?:txt|dmp)", message, re.I)
-                        if n.strip() in crash_files
-                    ]
-                    target = (named or crash_files)[:1]
+                    # Newest first for the no-name fallback: the user's latest
+                    # crash is the one they are asking about.
+                    crash_files.sort(
+                        key=lambda n: (WORKSPACE_DIR / n).stat().st_mtime,
+                        reverse=True,
+                    )
+                    named = re.findall(r"[\w\-]+\.(?:txt|dmp)", message, re.I)
+                    named += [n.strip() for n in re.findall(r"[\w\-. ]{4,80}\.(?:txt|dmp)", message, re.I)]
+                    named = [n for n in dict.fromkeys(named)]
+                    target = [
+                        n for n in named
+                        if n in crash_files or any(n in f or f in n for f in crash_files)
+                    ][:1] or crash_files[:1]
                     if target:
                         try:
                             pre = await asyncio.to_thread(
