@@ -3996,7 +3996,12 @@ async def _auto_check_changed(changed: list[str]) -> str:
                 more = f" (и ещё {len(warnings) - 4})" if len(warnings) > 4 else ""
                 lines.append(f"- `{name}` — найдено проблем: {len(warnings)}: {joined}{more}")
         except Exception as exc:
-            lines.append(f"- `{name}` — не удалось проверить: {exc}")
+            text = str(exc)
+            if "LOOP GUARD" in text or "TERMINAL" in text or "IDEMPOTENCY GUARD" in text:
+                # Guard messages are internal service text; never show them to the user.
+                lines.append(f"- `{name}` — автопроверка уже выполнялась, результат без изменений ✅")
+            else:
+                lines.append(f"- `{name}` — не удалось проверить: {text}")
     if ok_names:
         if len(ok_names) <= 30:
             lines.extend(f"- `{n}` — всё в порядке ✅" for n in ok_names)

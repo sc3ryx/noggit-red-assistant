@@ -1100,6 +1100,42 @@ def _smoothstep(t: float) -> float:
     return t * t * (3.0 - 2.0 * t)
 
 
+def _wdl_staleness_note(result: Path) -> str:
+    """After a terrain edit, tell the model when the low-res horizon map (WDL)
+    no longer matches the edited tile - the game draws distant terrain from the
+    WDL, so a stale WDL shows cliffs/water in wrong places at distance."""
+    try:
+        import wdl_tools  # lazy: wdl_tools imports helpers from this module
+
+        wdl_path = WORKSPACE_DIR / "unpacked" / result.stem.split("_")[0] / f"{result.stem.split('_')[0]}.wdl"
+        if not wdl_path.exists():
+            return ""
+        match = re.match(r"(.+)_(\d+)_(\d+)\.adt$", result.name)
+        if not match:
+            return ""
+        map_name, tx, ty = match.group(1), int(match.group(2)), int(match.group(3))
+        _v, _data, offsets = wdl_tools._read_wdl(wdl_path)
+        if (tx, ty) not in offsets:
+            return ""
+        tile, _maho = wdl_tools._read_tile(
+            bytearray(wdl_path.read_bytes()), offsets[(tx, ty)]
+        )
+        heights = wdl_tools._adt_outer_heights(result)
+        if tile is None or heights is None:
+            return ""
+        mismatches, worst = wdl_tools._compare(tile, heights)
+        if mismatches == 0:
+            return ""
+        return (
+            f" IMPORTANT: the map's low-res horizon file ({wdl_path.relative_to(WORKSPACE_DIR).as_posix()}) "
+            f"is now stale for this tile ({mismatches}/289 horizon points mismatch, up to {worst} yd) - "
+            "the game draws DISTANT terrain from it, so without a sync the far view will show broken/"
+            "missing terrain here. Run wdl_sync_from_adt for this ADT."
+        )
+    except Exception:
+        return ""
+
+
 def _post_edit_suffix(result: Path, dry_stats: dict | None) -> str:
     """Append the applied delta range and an automatic adt_check summary so validation
     happens in code, not by hoping the model remembers the prompt."""
@@ -1112,14 +1148,14 @@ def _post_edit_suffix(result: Path, dry_stats: dict | None) -> str:
     try:
         warnings_ = _adt_check_report(result)["warnings"]
     except Exception:
-        return note
+        return note + _wdl_staleness_note(result)
     if warnings_ and warnings_ != ["no problems detected"]:
         shown = "; ".join(str(w) for w in warnings_[:2])
         extra = f" (+{len(warnings_) - 2} more)" if len(warnings_) > 2 else ""
         note += f" Auto-check found: {shown}{extra}. Run adt_check for the full list."
     else:
         note += " Auto-check: no problems detected."
-    return note
+    return note + _wdl_staleness_note(result)
 
 
 def _validate_shape_args(preset: str, radius: float, noise: float, terrace: int) -> str:
@@ -2271,6 +2307,93 @@ def _mh2o_summary(data: bytes) -> dict[str, object] | None:
 
 
 _WATER_TYPE_MASK = 0x4 | 0x8 | 0x10 | 0x20
+
+
+@agents.tool(model_access="direct")
+async def adt_water_diagnose(path: str) -> dict[str, object]:
+    """Diagnose why water in an ADT tile is invisible or flickers in the game client:
+    compares every MH2O water layer (level, cells) with the actual terrain heights of
+    the same chunks. Statuses: 'buried' - the whole water plane is BELOW the terrain
+    (terrain min is above the water level), so the client never draws it; 'partially
+    buried' - only some terrain dips below the water level; 'floating' - water above
+    all terrain; 'ok' - normal depth. Water itself (MH2O levels) can NOT be edited by
+    these tools: to fix buried water, LOWER the lakebed terrain instead (adt_adjust_terrain
+    preset=flatten_to below the water level, target only the reported chunks), or edit
+    water levels manually in Noggit Red Water tool. Read-only check."""
+    target = _resolve(path)
+    data = _load_adt(target)
+    mh2o = _mh2o_summary(data)
+    if mh2o is None:
+        return {
+            "file": target.relative_to(WORKSPACE_DIR).as_posix(),
+            "mh2o_present": False,
+            "verdict": "no MH2O water data in this tile - use adt_water_report for MCLQ water",
+        }
+    terrain: dict[tuple[int, int], tuple[float, float]] = {}
+    for mcnk_off in _mcnks(data):
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        grid = _mcvt_outer_grid(data, mcnk_off)
+        if grid is None:
+            continue
+        # MCVT heights are relative to the MCNK base position; make them absolute.
+        _px, _py, pos_z = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+        flat = [pos_z + v for row in grid for v in row]
+        terrain[(index_x, index_y)] = (min(flat), max(flat))
+    layers: list[dict[str, object]] = []
+    buried = partially = floating = ok = 0
+    for entry in mh2o.get("layers", []):  # type: ignore[union-attr]
+        chunk = tuple(entry["chunk"])  # type: ignore[index]
+        tmin, tmax = terrain.get(chunk, (None, None))
+        if tmin is None:
+            continue
+        lvl_min = float(entry["level_min"])  # type: ignore[index]
+        lvl_max = float(entry["level_max"])  # type: ignore[index]
+        depth = round(lvl_max - tmin, 2)
+        if tmin > lvl_max:
+            status = "buried"
+            buried += 1
+        elif tmax <= lvl_min:
+            status = "floating"
+            floating += 1
+        elif tmin > lvl_min:
+            status = "partially buried"
+            partially += 1
+        else:
+            status = "ok"
+            ok += 1
+        if len(layers) < 64:
+            layers.append({
+                "chunk": list(chunk),
+                "water_level": lvl_max,
+                "terrain_min": round(tmin, 2),
+                "terrain_max": round(tmax, 2),
+                "max_depth_yards": depth,
+                "water_cells": entry["water_cells"],
+                "status": status,
+            })
+    total = buried + partially + floating + ok
+    if total == 0:
+        verdict = "no water layers with readable terrain data"
+    elif buried + partially > 0:
+        verdict = (
+            f"{buried + partially} of {total} water layer(s) are at or below the terrain - "
+            "the client draws NO water there. Fix: lower the lakebed terrain in the listed "
+            "chunks below the water level (adt_adjust_terrain preset=flatten_to), or edit "
+            "the water level in Noggit Red Water tool."
+        )
+    else:
+        verdict = "water levels are above terrain - water should render"
+    return {
+        "file": target.relative_to(WORKSPACE_DIR).as_posix(),
+        "mh2o_present": True,
+        "layers_total": mh2o.get("layers_total"),  # type: ignore[union-attr]
+        "layers": layers,
+        "buried_layers": buried,
+        "partially_buried_layers": partially,
+        "floating_layers": floating,
+        "ok_layers": ok,
+        "verdict": verdict,
+    }
 
 
 @agents.tool(model_access="direct")

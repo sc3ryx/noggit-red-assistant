@@ -18,6 +18,13 @@
 - After terrain edits near tile borders run seam checks (adt_check_seams/adt_fix_seams) - mismatched border vertices create visible cracks and can crash older clients.
 - After ANY terrain change: re-run server extractors; a stale WDL shows broken distant cliffs/water (fix with wdl_sync_from_adt).
 
+## Reshaping terrain to match a screenshot / reference ("сделай гору как ...")
+1. Identify the place: describe_screenshot for the photo, then locate the tile(s) (zone_for_tile / map_preview); a screenshot area often spans SEVERAL tiles - inspect all neighbours around the identified tile (3x3), not just one.
+2. Shape in passes, not one call: adt_adjust_terrain preset=peak (or hill/plateau) with radius covering the whole landform, height = target ABSOLUTE height of the peak; repeat with a smaller radius for the upper part so the mountain narrows with height (a spire: 2-4 passes, each higher and narrower). noise 0.2-0.4 keeps slopes natural.
+3. Verify after EACH pass: adt_terrain_qa on every touched tile (spikes, cliffs, holes, texture issues); adt_check_seams/adt_fix_seams on tile borders; then wdl_sync_from_adt for every edited tile (a stale WDL = broken/missing distant terrain in the client).
+4. Water near the reshaped area: run adt_water_diagnose. If water layers are 'buried' (water level below terrain - invisible in the game), lower the lakebed terrain (adt_adjust_terrain preset=flatten_to below the water level, only in the reported chunks) or honestly tell the user the water level must be changed in Noggit Red Water tool - these tools cannot edit MH2O levels.
+5. Finish with the edited files listed for the user (or the packed archive).
+
 ## 3.3.5 -> modern client conversion (MapUpconverter flow)
 1. Finish the map completely in Noggit Red (3.3.5) first.
 2. Run MapUpconverter with the correct source/destination settings (README documents every flag: liquid data, vMaps height, recursive WMOs, ground effects textures).
