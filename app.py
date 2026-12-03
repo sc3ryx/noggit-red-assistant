@@ -3871,6 +3871,12 @@ _CRASH_CLASS_TOKENS: dict[str, tuple[str, ...]] = {
     "stack_overflow": ("стек", "stack", "рекурс", "переполн"),
     "db_cache_duplicate": ("кэш", "cache", "дублик", "duplicate"),
     "graphics_driver": ("драйвер", "gpu", "видео", "directx"),
+    # Run Screenshot_11: for an ACCESS_VIOLATION log the model replied
+    # "DEP-ошибка из-за инжектов" - a wrong class claim must fail the check.
+    "access_violation": (
+        "access", "обращен", "доступ", "нарушен", "чтени", "записи",
+        "0xc0000005", "#132", "недопустимой памяти",
+    ),
 }
 
 
@@ -4401,18 +4407,25 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                 # message looks like a crash report and names/implies a crash
                 # file, analyze the newest matching file HERE and inject the
                 # verdict into the prompt - the model then relays real facts.
-                if _CRASH_TASK_RE.search(message):
-                    crash_files = [
-                        f["name"] for f in list_files()
-                        if f["name"].lower().endswith((".dmp", ".txt"))
-                        and re.search(r"(crash|error|дамп)", f["name"], re.I)
-                    ]
-                    # Newest first for the no-name fallback: the user's latest
-                    # crash is the one they are asking about.
-                    crash_files.sort(
-                        key=lambda n: (WORKSPACE_DIR / n).stat().st_mtime,
-                        reverse=True,
-                    )
+                crash_files = [
+                    f["name"] for f in list_files()
+                    if f["name"].lower().endswith((".dmp", ".txt"))
+                    and re.search(r"(crash|error|дамп)", f["name"], re.I)
+                ]
+                crash_files.sort(
+                    key=lambda n: (WORKSPACE_DIR / n).stat().st_mtime,
+                    reverse=True,
+                )
+                # Follow-up turns ("А здесь в чем проблема?" + files) carry no
+                # crash keyword but do attach crash files - the pre-analysis
+                # must run there too, or the model repeats its unverified
+                # first-turn story (run: Screenshot_11, wrong "DEP" twice).
+                crash_atts = [
+                    a for a in atts_in
+                    if str(a).lower().endswith((".dmp", ".txt"))
+                    and re.search(r"(crash|error|дамп)", str(a), re.I)
+                ]
+                if _CRASH_TASK_RE.search(message) or crash_atts:
                     named = re.findall(r"[\w\-]+\.(?:txt|dmp)", message, re.I)
                     named += [n.strip() for n in re.findall(r"[\w\-. ]{4,80}\.(?:txt|dmp)", message, re.I)]
                     named = [n for n in dict.fromkeys(named)]
@@ -4452,13 +4465,28 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             vision_prefix += (
                                 f"\n\n(VERIFIED CRASH ANALYSIS of {target[0]}, done by the server "
                                 "before this run - these are REAL facts from the file, do not invent "
-                                "other exceptions or modules, base your answer on them:\n"
+                                "other exceptions or modules, base your answer on them. If the user "
+                                "describes a recurring pattern (crash at high RAM usage, near a "
+                                "specific NPC/model, in one zone), correlate it with these facts as "
+                                "a hypothesis - do not dismiss it without analysis:\n"
                                 + "\n".join(fact_lines) + ")"
                             )
                             queue.put_nowait({
                                 "stage": f"Разбираю крашлог — готово, разбираю результат",
                                 "detail": target[0],
                             })
+                    else:
+                        # Crash question with NO crash file anywhere: the model
+                        # must not assert what "the logs clearly show" (run
+                        # Screenshot_11 turn 1: invented a DEP verdict out of
+                        # thin air) - tell it to ask for the files instead.
+                        vision_prefix += (
+                            "\n\n(NO CRASH LOG ANALYZED - there is no .dmp/.txt crash file in the "
+                            "workspace. Do NOT state what 'the logs clearly show' and do NOT name "
+                            "an exception type or cause: ask the user to attach the crash files "
+                            "(.dmp + .txt from the game's Errors folder) or to describe the "
+                            "recurring pattern - when it crashes and what the player was doing.)"
+                        )
                 if main._run_vision["screenshot"]:
                     queue.put_nowait({"stage": "Смотрю на скриншот"})
                     images = [

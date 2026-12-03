@@ -277,13 +277,20 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
     # apply when the crash class itself is map-compatible.
     fail_kind = ""
     fail_addr = ""
+    mem_ref = ""
     m_exec = re.search(
         r'The instruction at "([0-9A-Fa-fx]+)" referenced memory at "([0-9A-Fa-fx]+)"'
         r'[\s\S]{0,200}?could not be "([^"]+)"',
         text,
     )
     if m_exec:
-        fail_addr, fail_kind = m_exec.group(1), m_exec.group(3).lower()
+        fail_addr = m_exec.group(1)
+        fail_kind = m_exec.group(3).lower()
+        try:
+            mem_ref = m_exec.group(2)
+            mem_ref_val = int(mem_ref, 16)
+        except ValueError:
+            mem_ref = ""
     addons = [a.strip() for a in re.findall(r"<Set\.Addons\.All\.Loaded>\s*(\S.*)", text)][:25]
     # NotableModules are non-game dlls Blizzard saw in the process (overlays,
     # capture tools): nvspcap64.dll / NvCamera64.dll = NVIDIA ShadowPlay - a
@@ -339,10 +346,19 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
         ]
     elif "ACCESS_VIOLATION" in exception_all.upper() or re.search(r"0xC0000005", text):
         crash_class = "access_violation"
-        verdict = "Обращение к недопустимой памяти. Смотри первый модуль в стеке: если Wow.exe сам по себе - повреждённые данные/клиент; если dll - её."
+        if mem_ref and mem_ref_val < 0x10000:
+            verdict = (
+                f"Обращение по почти нулевому адресу ({mem_ref}) — разыменование нулевого "
+                "указателя. Это не «железо» и не кэш: клиент получил пустую ссылку на данные — "
+                "обычно отсутствующий или несовместимый контент (кастомная модель/текстура/объект) "
+                "либо битый файл данных. Первый модуль в стеке Wow.exe — значит данные клиент/сервер-контента."
+            )
+        else:
+            verdict = "Обращение к недопустимой памяти. Смотри первый модуль в стеке: если Wow.exe сам по себе - повреждённые данные/клиент; если dll - её."
         steps = [
-            "Переустанови/проверь клиент (битые данные дают такие краши).",
-            "Если краши повторяются на одном действии - это действие и есть триггер; сравни несколько логов из Errors.",
+            "Сопоставь краш с тем, что делал игрок: если падение повторяется при приближении к конкретному NPC/объекту/зоне - виноват этот контент на сервере (битая или несовместимая кастомная модель), а не ПК.",
+            "Если краши повторяются на одном действии - сравни несколько логов из Errors: одинаковый хвост адресов = одна и та же причина.",
+            "Заполненная ОЗУ/кэш может усугублять краши, но почти нулевой адрес чтения - это плохая ссылка на данные, а не нехватка памяти; нехватка даёт другие ошибки (OOM/вылеты аллокаций).",
         ]
     if crash_class in {"dep_execute", "db_cache_duplicate", "stack_overflow"}:
         # Client-side classes: map-file hints are noise here.
@@ -356,8 +372,9 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
         hint = (
             "Notable modules in the process: "
             + ", ".join(notable)
-            + " - сторонние dll в игре (оверлеи, захват, RivaTuner и т.п.). "
-            "Отключи их (особенно NVIDIA ShadowPlay/In-Game Overlay, NvCamera) и проверь, повторится ли краш."
+            + " - сторонние dll в игре (оверлеи, захват и т.п.). Это ВЕРСИЯ для проверки, "
+            "не установленная причина: сначала сопоставь краш с действиями игрока и контентом, "
+            "и только потом проверяй, повторяется ли краш с отключёнными оверлеями."
         )
         if hint not in hints:
             hints.append(hint)
