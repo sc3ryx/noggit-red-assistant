@@ -34,6 +34,7 @@ from starlette.routing import Route
 import chat_store
 import knowledge_refresh
 import adt_synth
+import crash_tools as crash_tools_mod
 import knowledge_tools
 import vision_tools
 import main
@@ -4302,6 +4303,57 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                 # server-side, and put the description plus the KB-verified tile
                 # (when the knowledge base has one) straight into the prompt.
                 vision_prefix = ""
+                # Pre-crash: a weak model may answer a crash question WITHOUT
+                # calling analyze_crash_log at all, inventing exception types and
+                # modules (run crash15: "WDB2.dll" out of thin air). When the
+                # message looks like a crash report and names/implies a crash
+                # file, analyze the newest matching file HERE and inject the
+                # verdict into the prompt - the model then relays real facts.
+                if _CRASH_TASK_RE.search(message):
+                    crash_files = [
+                        f["name"] for f in list_files()
+                        if f["name"].lower().endswith((".dmp", ".txt"))
+                        and re.search(r"(crash|error|дамп)", f["name"], re.I)
+                    ]
+                    named = [
+                        n for n in re.findall(r"[\w\-. ]+\.(?:txt|dmp)", message, re.I)
+                        if n.strip() in crash_files
+                    ]
+                    target = (named or crash_files)[:1]
+                    if target:
+                        try:
+                            pre = await asyncio.to_thread(
+                                lambda: asyncio.run(
+                                    crash_tools_mod.analyze_crash_log(str(target[0]))
+                                )
+                            )
+                        except Exception as exc:
+                            _diag("CRASH_PRE_ERROR", f"{target[0]}: {exc}")
+                            pre = {}
+                        if pre:
+                            fact_lines = [
+                                f"exception: {pre.get('exception', '')}",
+                                f"crash_class: {pre.get('crash_class', '')}",
+                                f"verdict: {pre.get('verdict', '')}",
+                            ]
+                            if pre.get("notable_modules"):
+                                fact_lines.append(
+                                    "notable_modules: " + ", ".join(pre["notable_modules"])
+                                )
+                            fact_lines += [
+                                "steps: " + " | ".join(pre.get("steps", [])[:4]),
+                                "addons_loaded: " + ", ".join(pre.get("addons_loaded", [])[:10]),
+                            ]
+                            vision_prefix += (
+                                f"\n\n(VERIFIED CRASH ANALYSIS of {target[0]}, done by the server "
+                                "before this run - these are REAL facts from the file, do not invent "
+                                "other exceptions or modules, base your answer on them:\n"
+                                + "\n".join(fact_lines) + ")"
+                            )
+                            queue.put_nowait({
+                                "stage": f"Разбираю крашлог — готово, разбираю результат",
+                                "detail": target[0],
+                            })
                 if main._run_vision["screenshot"]:
                     queue.put_nowait({"stage": "Смотрю на скриншот"})
                     images = [
