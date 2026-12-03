@@ -220,7 +220,16 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
             if len(modules) >= 6:
                 break
 
-    versions = [v.strip() for v in _VERSION_RE.findall(text)][:5]
+    versions = []
+    for v in (m.strip() for m in _VERSION_RE.findall(text)):
+        # Binary dumps (read as raw text) match "Version"/"Build" inside PDB
+        # blobs - keep only human-readable single-line version strings.
+        if not v.isprintable() or "\x00" in v or len(v) > 200:
+            continue
+        if v not in versions:
+            versions.append(v)
+        if len(versions) >= 5:
+            break
 
     assets: list[str] = []
     for m in _ASSET_RE.finditer(text):
