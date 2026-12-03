@@ -3940,6 +3940,10 @@ def _crash_fallback_reply(result_text: str | None) -> str:
     if data.get("crash_class"):
         verdict = data.get("verdict") or ""
         lines.append(f"**Вердикт:** {data['crash_class']} — {verdict}".rstrip() + ".")
+    compared = data.get("compared") or []
+    if compared:
+        lines.append(f"**Сравнил {len(compared)} логов:**")
+        lines.extend(f"- {c}" for c in compared)
     modules = data.get("modules") or []
     if modules:
         lines.append(f"**Затронутые модули:** {', '.join(str(m) for m in modules[:4])}.")
@@ -3958,9 +3962,17 @@ def _crash_fallback_reply(result_text: str | None) -> str:
         if hints:
             lines.append("**Что делать:**")
             lines.extend(f"- {h}" for h in hints[:3])
-    if data.get("crash_class") in ("dep_execute", "db_cache_duplicate", "stack_overflow", "graphics_driver"):
+    if data.get("map_edit_context"):
+        lines.append(
+            "Краши начались после правок карты — проверь отредактированные тайлы "
+            "(adt_check, adt_texture_report, adt_check_seams): пустые слои текстур, "
+            "дыры и битые чанки дают вылеты при входе в зону. Убери пустые/лишние "
+            "слои в Ноггите и проверь тайл adt_validate_after_edit."
+        )
+    elif data.get("crash_class") in ("dep_execute", "db_cache_duplicate", "stack_overflow", "graphics_driver"):
         lines.append("Файлы карт тут ни при чём — править их не нужно и ничего я в них не менял.")
-    lines.append("Пришли ещё крашлоги, если краш повторяется — сравню и скажу точнее.")
+    if not compared:
+        lines.append("Пришли ещё крашлоги, если краш повторяется — сравню и скажу точнее.")
     return "\n".join(lines)
 
 
@@ -4443,54 +4455,101 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                     named = re.findall(r"[\w\-]+\.(?:txt|dmp)", message, re.I)
                     named += [n.strip() for n in re.findall(r"[\w\-. ]{4,80}\.(?:txt|dmp)", message, re.I)]
                     named = [n for n in dict.fromkeys(named)]
-                    target = [
+                    matched = [
                         n for n in named
                         if n in crash_files or any(n in f or f in n for f in crash_files)
-                    ][:1] or crash_files[:1]
-                    if target:
+                    ]
+                    # Analyze EVERY attached/named crash log (up to 3): with
+                    # several files attached, a single-file verdict and "send
+                    # more logs" was a dismissal (run Screenshot_12: three
+                    # logs attached, one analyzed, two clusters missed).
+                    targets = (
+                        [f for f in crash_files if f in matched or any(m in f or f in m for m in matched)]
+                        or crash_files[:1]
+                    )[:3]
+                    pre_results: list[dict] = []
+                    for t in targets:
                         try:
                             pre = await asyncio.to_thread(
-                                lambda: asyncio.run(
-                                    crash_tools_mod.analyze_crash_log(str(target[0]))
+                                lambda tt=t: asyncio.run(
+                                    crash_tools_mod.analyze_crash_log(str(tt))
                                 )
                             )
                         except Exception as exc:
-                            _diag("CRASH_PRE_ERROR", f"{target[0]}: {exc}")
+                            _diag("CRASH_PRE_ERROR", f"{t}: {exc}")
                             pre = {}
                         if pre:
-                            # Feed the pre-analysis into the crash-consistency
-                            # check too: a model that skips analyze_crash_log
-                            # and invents a verdict must still be caught by
-                            # _crash_reply_conflicts / CRASH-FALLBACK.
-                            last_crash_result[0] = json.dumps(pre, ensure_ascii=False)
-                            fact_lines = [
-                                f"exception: {pre.get('exception', '')}",
-                                f"crash_class: {pre.get('crash_class', '')}",
-                                f"verdict: {pre.get('verdict', '')}",
+                            pre_results.append(pre)
+                    if pre_results:
+                        primary = pre_results[0]
+                        # Feed the pre-analysis into the crash-consistency
+                        # check too: a model that skips analyze_crash_log
+                        # and invents a verdict must still be caught by
+                        # _crash_reply_conflicts / CRASH-FALLBACK.
+                        compared = None
+                        if len(pre_results) > 1:
+                            compared = [
+                                f"{r.get('file', '?')}: {r.get('crash_class', '?')}"
+                                f"/{r.get('fail_kind', '?') or '?'}"
+                                f" @ ...{(r.get('fail_address') or '')[-4:] or '????'}"
+                                for r in pre_results
                             ]
-                            # notable_modules deliberately NOT listed here: a
-                            # weak model fixated on nvspcap/ShadowPlay as THE
-                            # cause even when the verdict said content data
-                            # (run Screenshot_11 / batt_crashfix1). The parsed
-                            # exception and verdict are the story.
-                            fact_lines += [
-                                "steps: " + " | ".join(pre.get("steps", [])[:4]),
-                                "addons_loaded: " + ", ".join(pre.get("addons_loaded", [])[:10]),
-                            ]
-                            vision_prefix += (
-                                f"\n\n(VERIFIED CRASH ANALYSIS of {target[0]}, done by the server "
-                                "before this run - these are REAL facts from the file, do not invent "
-                                "other exceptions or modules, base your answer on them. If the user "
-                                "describes a recurring pattern (crash at high RAM usage, near a "
-                                "specific NPC/model, in one zone), correlate it with these facts as "
-                                "a hypothesis - do not dismiss it without analysis:\n"
-                                + "\n".join(fact_lines) + ")"
+                            primary = {**primary, "compared": compared}
+                        last_crash_result[0] = json.dumps(primary, ensure_ascii=False)
+                        fact_lines = [
+                            f"exception: {primary.get('exception', '')}",
+                            f"crash_class: {primary.get('crash_class', '')}",
+                            f"verdict: {primary.get('verdict', '')}",
+                        ]
+                        if compared:
+                            kinds = {r.get("crash_class") for r in pre_results}
+                            fact_lines.append(
+                                f"compared {len(pre_results)} logs: " + " | ".join(compared)
+                                + (" - ONE recurring cause" if len(kinds) == 1
+                                   else " - MULTIPLE distinct crash types, name each")
                             )
-                            queue.put_nowait({
-                                "stage": f"Разбираю крашлог — готово, разбираю результат",
-                                "detail": target[0],
-                            })
-                    else:
+                        # notable_modules deliberately NOT listed here: a
+                        # weak model fixated on nvspcap/ShadowPlay as THE
+                        # cause even when the verdict said content data
+                        # (run Screenshot_11 / batt_crashfix1). The parsed
+                        # exception and verdict are the story.
+                        fact_lines += [
+                            "steps: " + " | ".join(primary.get("steps", [])[:4]),
+                        ]
+                        # User says the crashes started after map edits ->
+                        # the edited ADTs are a legitimate suspect: empty/
+                        # broken texture layers or holes crash the client on
+                        # entering the zone (user's own fix: remove empty
+                        # layers in Noggit). Never answer "don't touch maps"
+                        # when the user just edited them.
+                        if re.search(
+                            r"(правил|правил[аи]|редактировал|редактир|вносил|изменял)"
+                            r"[^.]{0,60}(карт|adt|тайл)|телепорт",
+                            message, re.I,
+                        ):
+                            primary = {**primary, "map_edit_context": True}
+                            fact_lines.append(
+                                "map_edit_context: the user edited a map right before these "
+                                "crashes - the edited ADTs are the PRIME suspect (empty texture "
+                                "layers, holes or broken chunks crash the client on entering the "
+                                "zone). Suggest checking them: adt_check, adt_texture_report, "
+                                "adt_check_seams on the edited tiles, and removing empty/unused "
+                                "texture layers in Noggit. Do NOT say 'карты ни при чём'."
+                            )
+                        vision_prefix += (
+                            f"\n\n(VERIFIED CRASH ANALYSIS done by the server before this run - "
+                            f"these are REAL facts from {len(pre_results)} log file(s), do not "
+                            "invent other exceptions or modules, base your answer on them. If the "
+                            "user describes a recurring pattern (crash at high RAM usage, near a "
+                            "specific NPC/model, in one zone), correlate it with these facts as "
+                            "a hypothesis - do not dismiss it without analysis:\n"
+                            + "\n".join(fact_lines) + ")"
+                        )
+                        queue.put_nowait({
+                            "stage": "Разбираю крашлог — готово, разбираю результат",
+                            "detail": ", ".join(r.get("file", "?") for r in pre_results),
+                        })
+                    elif _CRASH_TASK_RE.search(message):
                         # Crash question with NO crash file anywhere: the model
                         # must not assert what "the logs clearly show" (run
                         # Screenshot_11 turn 1: invented a DEP verdict out of
