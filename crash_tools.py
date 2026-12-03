@@ -344,7 +344,13 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
             "Если в папке Errors много одинаковых логов - это хроника сборки: сверь адреса (одинаковый хвост адреса = одна и та же причина).",
             "Антивирус: добавь Wow.exe в исключения ИЛИ наоборот проверь его им - DEP срабатывает в обе стороны.",
         ]
-    elif "ACCESS_VIOLATION" in exception_all.upper() or re.search(r"0xC0000005", text):
+    elif (
+        "ACCESS_VIOLATION" in exception_all.upper()
+        or re.search(r"0xC0000005", text)
+        # A text report can say just "Exception: ACCESS_VIOLATION" with no
+        # hex code anywhere (run: 10520.txt analyzed as .txt -> "unclear").
+        or re.search(r"Exception:\s*ACCESS_VIOLATION", text)
+    ):
         crash_class = "access_violation"
         if mem_ref and mem_ref_val < 0x10000:
             verdict = (

@@ -4287,7 +4287,21 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                     total = sum(len(p) for p in parts)
                                     _diag("TOOL_RESULT", f"{tool_name}: {total} символов{spent_txt}")
                                     if tool_name == "analyze_crash_log" and total:
-                                        last_crash_result[0] = "\n".join(parts).strip()
+                                        # The model's own tool call must not
+                                        # overwrite a better pre-analysis with
+                                        # a weaker one ("unclear" for a .txt
+                                        # without hex codes) - keep whichever
+                                        # has a concrete crash_class.
+                                        _tool_txt = "\n".join(parts).strip()
+                                        try:
+                                            _tool_parsed = json.loads(_tool_txt)
+                                            _tool_cls = str(
+                                                (_tool_parsed or {}).get("crash_class") or ""
+                                            )
+                                        except Exception:
+                                            _tool_cls = ""
+                                        if _tool_cls and _tool_cls != "unclear":
+                                            last_crash_result[0] = _tool_txt
                                     elif tool_name == "adt_water_report" and total:
                                         last_water_report[0] = "\n".join(parts).strip()
                                 except Exception:
@@ -4454,10 +4468,11 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 f"crash_class: {pre.get('crash_class', '')}",
                                 f"verdict: {pre.get('verdict', '')}",
                             ]
-                            if pre.get("notable_modules"):
-                                fact_lines.append(
-                                    "notable_modules: " + ", ".join(pre["notable_modules"])
-                                )
+                            # notable_modules deliberately NOT listed here: a
+                            # weak model fixated on nvspcap/ShadowPlay as THE
+                            # cause even when the verdict said content data
+                            # (run Screenshot_11 / batt_crashfix1). The parsed
+                            # exception and verdict are the story.
                             fact_lines += [
                                 "steps: " + " | ".join(pre.get("steps", [])[:4]),
                                 "addons_loaded: " + ", ".join(pre.get("addons_loaded", [])[:10]),
@@ -4836,6 +4851,16 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         # the water report instead of the model's fantasy.
                         _water_truth = _water_truth_reply(
                             last_water_fix_text[0], last_water_report[0], _main_text(reply_text)
+                        )
+                        _crash_conflicts_now = _crash_reply_conflicts(
+                            last_crash_result[0], _main_text(reply_text)
+                        )
+                        _diag(
+                            "CRASH-CHECK",
+                            f"last_crash={'set' if last_crash_result[0] else 'None'} "
+                            f"conflicts={_crash_conflicts_now} "
+                            f"self_talk={bool(_SELF_TALK_RE.search(reply_text))} "
+                            f"lecture={bool(_LECTURE_RE.search(reply_text))}",
                         )
                         if _water_truth:
                             reply_text = _water_truth
