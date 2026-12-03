@@ -752,7 +752,10 @@ def _mcvt_outer_grid(data: bytes, mcnk_off: int):
     if cvt_off is None or cvt_size < 145 * 4:
         return None
     heights = struct.unpack_from("<145f", data, cvt_off + 8)
-    return [heights[k * 9:(k + 1) * 9] for k in range(9)]
+    # MCVT layout (verified against stock Blizzard tiles and _MCVT_OFFSETS):
+    # 17 floats per row - 9 outer vertices, then 8 inner. The 9x9 OUTER grid
+    # lives at stride 17: vertex (k, j) = heights[k * 17 + j].
+    return [[heights[k * 17 + j] for j in range(9)] for k in range(9)]
 
 
 def _slope_bucket(angle: float) -> str:
@@ -1145,17 +1148,29 @@ def _post_edit_suffix(result: Path, dry_stats: dict | None) -> str:
             f" Applied height delta range [{dry_stats['delta_min']:.2f}.."
             f"{dry_stats['delta_max']:.2f}] yards."
         )
+        note += (
+            " Stale MCSH shadows after a terrain edit render as black patches - run "
+            "adt_fix_shadows if the user reports dark spots."
+        )
+        note += (
+            " Sculpting can leave chunks without texture coverage (black/green faces in "
+            "the client) - run adt_texture_qa on this tile and fix what it reports."
+        )
+        note += (
+            " If the landform continues into neighbouring tiles, repeat the same edit on "
+            "ALL of them - a one-tile mountain ends in a raw cliff cut at the border."
+        )
     try:
         warnings_ = _adt_check_report(result)["warnings"]
     except Exception:
-        return note + _wdl_staleness_note(result)
+        return note + _wdl_staleness_note(result) + _border_mismatch_note(result)
     if warnings_ and warnings_ != ["no problems detected"]:
         shown = "; ".join(str(w) for w in warnings_[:2])
         extra = f" (+{len(warnings_) - 2} more)" if len(warnings_) > 2 else ""
         note += f" Auto-check found: {shown}{extra}. Run adt_check for the full list."
     else:
         note += " Auto-check: no problems detected."
-    return note + _wdl_staleness_note(result)
+    return note + _wdl_staleness_note(result) + _border_mismatch_note(result)
 
 
 def _validate_shape_args(preset: str, radius: float, noise: float, terrace: int) -> str:
@@ -2307,6 +2322,178 @@ def _mh2o_summary(data: bytes) -> dict[str, object] | None:
 
 
 _WATER_TYPE_MASK = 0x4 | 0x8 | 0x10 | 0x20
+
+
+# ---------------------------------------------------------------------------
+# Texture coverage QA, shadow maps, tile-border checks
+# ---------------------------------------------------------------------------
+
+def _tex_mtex_names(data: bytes) -> list[str]:
+    for name, offset, size in _chunks(data):
+        if name == "MTEX" and size:
+            return [s.decode("utf-8", "replace") for s in data[offset + 8:offset + 8 + size].split(b"\x00") if s]
+    return []
+
+
+@agents.tool(model_access="direct")
+async def adt_texture_qa(path: str) -> dict[str, object]:
+    """Quality-check texture layers of an ADT tile WITHOUT editing it: chunks without
+    texture layers (render as black/green holes in the client), textureIds outside MTEX,
+    missing/broken MCAL alpha maps, degenerate alpha (a blend layer that is all-zero or
+    all-opaque), and suspicious MTEX entries. Run it after texture painting or after
+    big terrain edits, and before shipping files to the user; fix with adt_paint_texture."""
+    target = _resolve(path)
+    data = _load_adt(target)
+    mtex = _tex_mtex_names(data)
+    alpha_size = _alpha_bytes_per_layer(Path(str(target)))
+    issues: list[dict[str, object]] = []
+    degenerate: list[dict[str, object]] = []
+    issues_total = 0
+    for mcnk_off in _mcnks(data):
+        index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+        chunk_key = [index_x, index_y]
+        layers = _mcly_layers(data, mcnk_off)
+        if not layers and mtex:
+            issues_total += 1
+            issues.append({"chunk": chunk_key, "issue": "no texture layers - renders as a hole"})
+            continue
+        for i, layer in enumerate(layers):
+            tid = layer["texture_id"]
+            if tid >= len(mtex):
+                issues_total += 1
+                issues.append({"chunk": chunk_key, "issue": f"layer {i}: textureId {tid} outside MTEX ({len(mtex)})"})
+        mcly_ofs = struct.unpack_from("<I", data, mcnk_off + 8 + 0x24)[0]
+        mcal = _find_subchunk(data, mcnk_off, "MCAL")
+        needs_alpha = any(
+            i > 0 and (l["flags"] & _MCLY_USE_ALPHA) for i, l in enumerate(layers)
+        )
+        if needs_alpha and (mcly_ofs == 0 or mcal[0] is None or mcal[1] == 0):
+            issues_total += 1
+            issues.append({"chunk": chunk_key, "issue": "blend layers present but MCAL is missing"})
+            continue
+        alphas = _read_mcal_alphas(data, mcnk_off, alpha_size) if mcly_ofs else None
+        if alphas:
+            for ai, values in enumerate(alphas):
+                non_zero = sum(1 for v in values if v > 2)
+                share = non_zero / len(values)
+                if share < 0.005:
+                    degenerate.append({
+                        "chunk": chunk_key, "layer": ai + 1,
+                        "kind": "all-zero alpha (layer never visible)",
+                    })
+                elif share > 0.995:
+                    degenerate.append({
+                        "chunk": chunk_key, "layer": ai + 1,
+                        "kind": "all-opaque alpha (layer fully covers the base)",
+                    })
+    bad_names = [t for t in mtex if not t.lower().endswith(".blp")]
+    ok = issues_total == 0 and not bad_names
+    return {
+        "file": target.relative_to(WORKSPACE_DIR).as_posix(),
+        "verdict": "ok" if ok else "texture issues found - repaint with adt_paint_texture",
+        "mtex_count": len(mtex),
+        "issues_total": issues_total,
+        "issues": issues[:40],
+        "degenerate_alpha_count": len(degenerate),
+        "degenerate_alpha": degenerate[:20],
+        "suspicious_mtex_names": bad_names,
+    }
+
+
+@agents.tool(model_access="direct")
+async def adt_fix_shadows(path: str) -> str:
+    """Clear stale MCSH shadow maps of an ADT tile (3.3.5 unsplit or split root). After
+    big terrain edits the old shadows no longer match the new heights and render as
+    hard black patches in the client; zeroing them removes the patches (terrain becomes
+    evenly lit; Noggit can bake fresh shadows later). Edits in place (previous version
+    auto-backed up). Verify with adt_check."""
+    target = _resolve(path)
+    data = bytearray(_load_adt(target))
+    cleared = 0
+    for mcnk_off in _mcnks(data):
+        sh = _find_subchunk(data, mcnk_off, "MCSH")
+        if sh[0] is None or sh[1] <= 8:
+            continue
+        payload = sh[0] + 8
+        if any(data[payload:payload + sh[1] - 8]):
+            data[payload:payload + sh[1] - 8] = b"\x00" * (sh[1] - 8)
+            cleared += 1
+    if cleared == 0:
+        return "Shadow maps are already empty - nothing to clear."
+    _recalc_mcnr(data)
+    store_adt_bytes(target, data)
+    return (
+        f"Cleared stale shadow maps in {cleared} chunk(s) of "
+        f"'{target.relative_to(WORKSPACE_DIR).as_posix()}'. Black patches from outdated "
+        "shadows are gone; the previous version was auto-backed up."
+    )
+
+
+def _tile_border_max_gap(tile_a: bytes, side_a: str, tile_b: bytes, side_b: str) -> float:
+    """Max height gap between the facing outer-edge vertices of two ADT tiles."""
+
+    def edge(data: bytes, side: str) -> dict[int, list[float]]:
+        out: dict[int, list[float]] = {}
+        for mcnk_off in _mcnks(data):
+            ix, iy = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+            _px, _py, pz = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+            grid = _mcvt_outer_grid(data, mcnk_off)
+            if grid is None:
+                continue
+            if side == "e" and ix == 15:
+                key, vals = iy, [grid[r][8] for r in range(9)]
+            elif side == "w" and ix == 0:
+                key, vals = iy, [grid[r][0] for r in range(9)]
+            elif side == "s" and iy == 15:
+                key, vals = ix, [grid[8][c] for c in range(9)]
+            elif side == "n" and iy == 0:
+                key, vals = ix, [grid[0][c] for c in range(9)]
+            else:
+                continue
+            out[key] = [pz + v for v in vals]
+        return out
+
+    a, b = edge(tile_a, side_a), edge(tile_b, side_b)
+    worst = 0.0
+    for key, vals in a.items():
+        other = b.get(key)
+        if not other:
+            continue
+        for x, y in zip(vals, other):
+            worst = max(worst, abs(x - y))
+    return worst
+
+
+def _border_mismatch_note(result: Path) -> str:
+    """After a terrain edit, warn when the edited tile's outer borders no longer
+    match neighbouring tiles loaded in the workspace - the visible 'hanging skirt'
+    artifact at tile boundaries."""
+    try:
+        match = re.match(r"(.+)_(\d+)_(\d+)\.adt$", result.name)
+        if not match:
+            return ""
+        map_name, tx, ty = match.group(1), int(match.group(2)), int(match.group(3))
+        folder = result.parent
+        edited = _load_adt(result)
+        worst = 0.0
+        for dx, dy, side_a, side_b in (
+            (-1, 0, "w", "e"), (1, 0, "e", "w"), (0, -1, "n", "s"), (0, 1, "s", "n"),
+        ):
+            neighbor = folder / f"{map_name}_{tx + dx}_{ty + dy}.adt"
+            if not neighbor.is_file() or neighbor == result:
+                continue
+            gap = _tile_border_max_gap(edited, side_a, _load_adt(neighbor), side_b)
+            worst = max(worst, gap)
+        if worst <= 1.0:
+            return ""
+        return (
+            f" IMPORTANT: this tile's borders now mismatch neighbouring tiles by up to "
+            f"{worst:.1f} yd - in the client this shows as a 'hanging skirt' of ragged terrain "
+            "at the tile edge. Run adt_fix_seams with a pattern covering this tile AND its "
+            "neighbours (e.g. a wildcard) to re-align the shared border vertices."
+        )
+    except Exception:
+        return ""
 
 
 @agents.tool(model_access="direct")

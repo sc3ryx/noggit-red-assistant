@@ -2,10 +2,12 @@
 
 Seams: adjacent ADT tiles (and neighboring chunks inside one tile) store their shared
 border vertices twice. When the copies drift apart the client shows terrain cracks.
-Which edge column/row of a chunk touches its neighbor is derived from the chunk header
-positions (world x = pos_x - col*unit, world y = pos_y - row*unit), so no file-name or
-axis convention is assumed: the chunk with the larger pos_x always contributes its
-column 8 against the neighbor's column 0 (same for rows along Y).
+Which edge column/row of a chunk touches its neighbor is derived from the chunk
+index grid: column 8 of chunk (ix, iy) against column 0 of (ix+1, iy), row 8 of
+(ix, iy) against row 0 of (ix, iy+1), and the matching border columns/rows
+across tile boundaries. MCNK header positions are NOT used for pairing: WoW
+stores them transposed relative to the chunk index grid (pos_y changes with
+index_x), so position-based pairing compares non-adjacent edges.
 """
 
 import colorsys
@@ -103,20 +105,13 @@ def _edge_values(chunk, axis, high_side):
 
 def _seam_pairs(tiles):
     """Yield dicts: label, path_a, path_b, a_chunk, b_chunk, axis, deltas [(i, ha, hb)].
-    path_a is the high-coordinate side along the seam axis."""
+    path_a always contributes its high edge (column 8 / row 8). Pairs are formed by
+    chunk indices, never by header positions (those are transposed in MCNK headers)."""
     by_coord = {coords: (path, chunks) for (coords, path), chunks in tiles.items()}
 
-    def make(label, path_a, chunk_a, path_b, chunk_b):
-        dx, dy = chunk_a[0] - chunk_b[0], chunk_a[1] - chunk_b[1]
-        if abs(dy) < POS_TOL and abs(abs(dx) - CHUNK_SIZE) < POS_TOL:
-            axis = "x"
-        elif abs(dx) < POS_TOL and abs(abs(dy) - CHUNK_SIZE) < POS_TOL:
-            axis = "y"
-        else:
-            return None
-        high_a = (dx > 0) if axis == "x" else (dy > 0)
-        ea = _edge_values(chunk_a, axis, high_a)
-        eb = _edge_values(chunk_b, axis, not high_a)
+    def make(label, path_a, chunk_a, path_b, chunk_b, axis):
+        ea = _edge_values(chunk_a, axis, True)
+        eb = _edge_values(chunk_b, axis, False)
         return {
             "label": label,
             "path_a": path_a,
@@ -134,28 +129,26 @@ def _seam_pairs(tiles):
                 chunk = chunks.get((ix, iy))
                 if chunk is None:
                     continue
-                for nb in ((ix + 1, iy), (ix, iy + 1)):
-                    other = chunks.get(nb)
-                    if other is None:
-                        continue
-                    pair = make(path.name, path, chunk, path, other)
-                    if pair:
-                        yield pair
+                east = chunks.get((ix + 1, iy))
+                if east is not None:
+                    yield make(path.name, path, chunk, path, east, "x")
+                south = chunks.get((ix, iy + 1))
+                if south is not None:
+                    yield make(path.name, path, chunk, path, south, "y")
 
         for (ntx, nty) in ((tx + 1, ty), (tx, ty + 1)):
             neighbor = by_coord.get((ntx, nty))
             if not neighbor:
                 continue
             npath, nchunks = neighbor
+            axis = "x" if ntx != tx else "y"
             for i in range(16):
                 keys = ((15, i), (0, i)) if ntx != tx else ((i, 15), (i, 0))
                 chunk = chunks.get(keys[0])
                 other = nchunks.get(keys[1])
                 if chunk is None or other is None:
                     continue
-                pair = make(f"{path.name} <-> {npath.name}", path, chunk, npath, other)
-                if pair:
-                    yield pair
+                yield make(f"{path.name} <-> {npath.name}", path, chunk, npath, other, axis)
 
 
 def _next_edited_path(target: Path) -> Path:
@@ -534,8 +527,11 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
             layers = tex_layers.get((ix, iy)) or []
             for r in range(9):
                 for c in range(9):
-                    gx = gx0 + c
-                    gy = gy0 + r
+                    # MCVT rows run along world X, columns along world Y (verified
+                    # against header positions: row 8 touches the -X neighbor,
+                    # column 8 the -Y neighbor); canvas x is the world X axis.
+                    gx = gx0 + r
+                    gy = gy0 + c
                     if not (0 <= gx < grid_w and 0 <= gy < grid_h):
                         continue
                     cell = gy * grid_w + gx
@@ -544,7 +540,7 @@ async def map_preview(pattern: str = "*.adt", out: str | None = None) -> str:
                     for level, rect in water.get((ix, iy), ()):
                         if rect is not None:
                             xo, yo, w, hh = rect
-                            if not (xo <= c < xo + w and yo <= r < yo + hh):
+                            if not (xo <= r < xo + w and yo <= c < yo + hh):
                                 continue
                         if h < level:
                             prev = water_level.get(cell)
