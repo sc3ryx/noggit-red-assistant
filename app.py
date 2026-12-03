@@ -4339,6 +4339,11 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                             _diag("CRASH_PRE_ERROR", f"{target[0]}: {exc}")
                             pre = {}
                         if pre:
+                            # Feed the pre-analysis into the crash-consistency
+                            # check too: a model that skips analyze_crash_log
+                            # and invents a verdict must still be caught by
+                            # _crash_reply_conflicts / CRASH-FALLBACK.
+                            last_crash_result[0] = json.dumps(pre, ensure_ascii=False)
                             fact_lines = [
                                 f"exception: {pre.get('exception', '')}",
                                 f"crash_class: {pre.get('crash_class', '')}",
