@@ -249,6 +249,13 @@ class ArchiveListTest(WorkspaceTestCase):
 class AbsoluteHeightModesTest(WorkspaceTestCase):
     """raise_to / lower_to / dome_to: amount is an absolute target Z, not a delta."""
 
+    def setUp(self):
+        super().setUp()
+        import main as main_module
+
+        main_module.reset_tool_loop_guard()
+        self.addCleanup(main_module.reset_tool_loop_guard)
+
     def _heights(self, name="plain.adt"):
         data = adt_tools._load_adt(self.ws / name)
         return [adt_tools._mcvt_heights(data, off) for off in adt_tools._mcnks(data)]
