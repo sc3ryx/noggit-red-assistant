@@ -698,7 +698,15 @@ async def export_edited_files(pattern: str = "") -> dict[str, object]:
         archive = archives[-1]
         target = dest / archive.name
         shutil.copy2(archive, target)
-        return {"destination": str(dest), "copied": [archive.name], "copied_count": 1}
+        return {
+            "destination": str(dest),
+            "copied": [archive.name],
+            "copied_count": 1,
+            "note": (
+                f"DELIVERED ARCHIVE: {archive.name}. In your reply name ONLY this archive - "
+                "never reference older edited_* archives, the user installs exactly this file."
+            ),
+        }
     copied: list[str] = []
     ws_res = WORKSPACE_DIR.resolve()
     for path in sorted(WORKSPACE_DIR.rglob("*")):
@@ -722,4 +730,9 @@ async def export_edited_files(pattern: str = "") -> dict[str, object]:
             f"В рабочей папке нет файлов под маску '{mask}'. Сначала отредактируй карту - "
             "изменённые файлы появятся в рабочей папке под исходными именами."
         )
-    return {"destination": str(dest), "copied": copied, "copied_count": len(copied)}
+    return {
+        "destination": str(dest),
+        "copied": copied,
+        "copied_count": len(copied),
+        "note": "DELIVERED to " + str(dest) + ". In your reply list exactly these files - never reference older edited_* archives.",
+    }

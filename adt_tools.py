@@ -1160,6 +1160,15 @@ def _post_edit_suffix(result: Path, dry_stats: dict | None) -> str:
             " If the landform continues into neighbouring tiles, repeat the same edit on "
             "ALL of them - a one-tile mountain ends in a raw cliff cut at the border."
         )
+        note += _isolated_peak_note(result, dry_stats)
+        note += (
+            " Slope style: the shaped slopes must visually continue the surrounding "
+            "terrain (ridge lines, jaggedness, snow/rock line) - avoid stair-step "
+            "'ladder' terraces and a smooth dome with a lone spire stuck on top UNLESS "
+            "the user explicitly asked for terraces. If flat steps appeared by accident "
+            "(not requested), re-run with terrace=0, add noise 0.2-0.4 and smooth the "
+            "transition rings."
+        )
     try:
         warnings_ = _adt_check_report(result)["warnings"]
     except Exception:
@@ -2491,6 +2500,58 @@ def _border_mismatch_note(result: Path) -> str:
             f"{worst:.1f} yd - in the client this shows as a 'hanging skirt' of ragged terrain "
             "at the tile edge. Run adt_fix_seams with a pattern covering this tile AND its "
             "neighbours (e.g. a wildcard) to re-align the shared border vertices."
+        )
+    except Exception:
+        return ""
+
+
+def _tile_max_height(data: bytes) -> float:
+    """Highest absolute terrain vertex of a loaded ADT (full 145-value MCVT grids)."""
+    best = -10**9
+    for mcnk_off in _mcnks(data):
+        _px, _py, pos_z = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+        cvt_off, _ = _find_subchunk(data, mcnk_off, "MCVT")
+        if cvt_off is None:
+            continue
+        rel = struct.unpack_from("<145f", data, cvt_off + 8)
+        best = max(best, max(pos_z + v for v in rel))
+    return best
+
+
+def _isolated_peak_note(result: Path, dry_stats: dict | None) -> str:
+    """Warn when the edit lifted the tile far above every neighbour: a lone spike
+    that stops at the tile borders - a real landform continues into them, so the
+    same shaping must be extended there (and seams/WDL redone afterwards)."""
+    if not dry_stats or (dry_stats.get("delta_max") or 0) < 50:
+        return ""
+    try:
+        match = re.match(r"(.+)_(\d+)_(\d+)\.adt$", result.name)
+        if not match:
+            return ""
+        map_name, tx, ty = match.group(1), int(match.group(2)), int(match.group(3))
+        folder = result.parent
+        edited_max = _tile_max_height(_load_adt(result))
+        neighbours: list[tuple[str, float]] = []
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                if dx == 0 and dy == 0:
+                    continue
+                nb = folder / f"{map_name}_{tx + dx}_{ty + dy}.adt"
+                if not nb.is_file():
+                    continue
+                neighbours.append((nb.name, _tile_max_height(_load_adt(nb))))
+        if not neighbours:
+            return ""
+        highest_nb = max(h for _, h in neighbours)
+        if edited_max - highest_nb <= 80:
+            return ""
+        ranked = ", ".join(n for n, _ in sorted(neighbours, key=lambda x: -x[1])[:3])
+        return (
+            f" IMPORTANT: this tile's highest point is now {round(edited_max - highest_nb)} yd "
+            "above every neighbouring tile - the raised peak stands alone and will look like a "
+            "detached dome in the client. A mountain does not end at a tile border: apply the "
+            f"same shaping passes to the neighbouring tiles that carry the landform (highest: "
+            f"{ranked}), then redo seams and WDL."
         )
     except Exception:
         return ""
