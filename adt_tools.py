@@ -505,6 +505,35 @@ def _adt_check_report(target: Path) -> dict[str, object]:
             "both MH2O and MCLQ water present; MCLQ flag mismatch can crash the client"
         )
 
+    if tile_match is not None and height_abs_max is not None:
+        # Lone-peak check: a raised tile that towers over ALL its neighbours is a
+        # dome that stops at the tile borders - the landform continues into them.
+        try:
+            _map_name = target.stem.rsplit("_", 2)[0]
+            _folder = target.parent
+            _nb: list[tuple[str, float]] = []
+            for _dx in (-1, 0, 1):
+                for _dy in (-1, 0, 1):
+                    if _dx == 0 and _dy == 0:
+                        continue
+                    _nb_path = _folder / f"{_map_name}_{tile_match[0] + _dx}_{tile_match[1] + _dy}.adt"
+                    if not _nb_path.is_file():
+                        continue
+                    _nb.append((_nb_path.name, _tile_max_height(_load_adt(_nb_path))))
+            if _nb:
+                _nb_max = max(h for _, h in _nb)
+                if height_abs_max - _nb_max > 80:
+                    _ranked = ", ".join(n for n, _ in sorted(_nb, key=lambda x: -x[1])[:3])
+                    warnings.append(
+                        f"this tile's highest point ({round(height_abs_max)}) is "
+                        f"{round(height_abs_max - _nb_max)} yd above every neighbouring tile - "
+                        "the peak stands alone like a detached dome; a real mountain continues "
+                        f"into the neighbouring tiles (highest: {_ranked}) - extend the same "
+                        "shaping there, then redo seams and WDL"
+                    )
+        except Exception:
+            pass
+
     top_chunks, walk_complete = _walk_chunks(data)
     if not walk_complete:
         warnings.append(
@@ -2522,8 +2551,8 @@ def _isolated_peak_note(result: Path, dry_stats: dict | None) -> str:
     """Warn when the edit lifted the tile far above every neighbour: a lone spike
     that stops at the tile borders - a real landform continues into them, so the
     same shaping must be extended there (and seams/WDL redone afterwards)."""
-    if not dry_stats or (dry_stats.get("delta_max") or 0) < 50:
-        return ""
+    # Isolation is a property of the CURRENT terrain, not of the last edit's
+    # delta: a small touch-up on an already-lone peak must warn all the same.
     try:
         match = re.match(r"(.+)_(\d+)_(\d+)\.adt$", result.name)
         if not match:
@@ -2741,12 +2770,18 @@ async def adt_fix_water_flags(path: str, out: str | None = None) -> str:
 
 
 _MCVT_OFFSETS: list[tuple[float, float]] = []
+# MCVT index i -> (d_pos_x, d_pos_y) of the vertex in world yards. VERIFIED
+# against stock tiles and header positions: MCVT rows (i // 17) run along the
+# world X axis (row 8 touches the -X neighbour chunk), columns (i % 17 <= 8)
+# run along world Y (column 8 touches the -Y neighbour). Swapping the axes
+# here mirrors the sampled world position inside every chunk and desyncs any
+# world-space transform at tile borders (seams).
 for _k in range(9):
     for _col in range(9):
-        _MCVT_OFFSETS.append((-_col * _MCVT_UNIT, -_k * _MCVT_UNIT))
+        _MCVT_OFFSETS.append((-_k * _MCVT_UNIT, -_col * _MCVT_UNIT))
     if _k < 8:
         for _col in range(8):
-            _MCVT_OFFSETS.append(((-_col - 0.5) * _MCVT_UNIT, (-_k - 0.5) * _MCVT_UNIT))
+            _MCVT_OFFSETS.append(((-_k - 0.5) * _MCVT_UNIT, (-_col - 0.5) * _MCVT_UNIT))
 
 _MCVT_NEIGHBOR_PAIRS: list[tuple[int, int]] = []
 for _i, (_x1, _y1) in enumerate(_MCVT_OFFSETS):
