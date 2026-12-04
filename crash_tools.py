@@ -302,6 +302,16 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
     m_pos = re.search(r"Local Player:.*?\((\d+),\s*(-?[\d.]+),\s*(-?[\d.]+),\s*(-?[\d.]+)\)", text)
     if m_pos:
         player_pos = f"map {m_pos.group(1)}, ({m_pos.group(2)}, {m_pos.group(3)}, {m_pos.group(4)})"
+    map_names = {
+        "0": "Eastern Kingdoms", "1": "Kalimdor", "30": "Alterac Valley (pvpzone01)",
+        "530": "Outland", "571": "Northrend", "870": "Pandaria", "1116": "Broken Isles",
+        "1642": "Zandalar", "1643": "Kul Tiras", "2222": "The War Within zones",
+    }
+    if map_id in map_names:
+        player_pos = (
+            f"map {map_id} = {map_names[map_id]}"
+            + (f", ({m_pos.group(2)}, {m_pos.group(3)}, {m_pos.group(4)})" if m_pos else "")
+        )
     # NotableModules are non-game dlls Blizzard saw in the process (overlays,
     # capture tools): nvspcap64.dll / NvCamera64.dll = NVIDIA ShadowPlay - a
     # known crash contributor that never shows up in the stack itself.
