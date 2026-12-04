@@ -356,3 +356,30 @@ class WaterTruthReplyTest(unittest.TestCase):
 
         reply = "Исправил флаги воды в 3 чанках, отчёт после правки чистый."
         self.assertIsNone(_water_truth_reply(None, self.REPORT, reply))
+
+
+class TeleportNoteTest(unittest.IsolatedAsyncioTestCase):
+    """_teleport_note: a map-edit answer without a coordinate block gets a
+    deterministic teleport block computed by the teleport_coords tool; an
+    answer that already carries X/Y coordinates is left alone."""
+
+    async def test_appends_verified_block(self):
+        from app import _teleport_note
+
+        out = await _teleport_note(["testmap_32_32.adt"], "Поднял холм до 220 ярдов, швы проверил.")
+        self.assertIn("Координаты телепорта", out)
+        self.assertIn("testmap", out)
+        self.assertIn("32_32", out)
+
+    async def test_existing_coords_skipped(self):
+        from app import _teleport_note
+
+        reply = "Готово.\nX: -266.7, Y: -266.7, Z: 220.0"
+        out = await _teleport_note(["testmap_32_32.adt"], reply)
+        self.assertEqual(out, "")
+
+    async def test_non_adt_changes_skipped(self):
+        from app import _teleport_note
+
+        out = await _teleport_note(["preview.png", "notes.txt"], "Сделал превью.")
+        self.assertEqual(out, "")

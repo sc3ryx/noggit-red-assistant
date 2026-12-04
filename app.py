@@ -4014,6 +4014,44 @@ async def _auto_check_changed(changed: list[str]) -> str:
     return "\n\n🔍 **Автопроверка изменённых карт:**\n" + "\n".join(lines)
 
 
+_TELEPORT_COORDS_RE = re.compile(r"\b[XY]\s*[:=]\s*-?\d", re.I)
+
+
+async def _teleport_note(changed: list[str], reply_text: str) -> str:
+    """Deterministic teleport block: EVERY map-edit answer must end with
+    teleport coordinates verified by the teleport_coords tool. When the model
+    wrote none, compute them here from the first changed ADT and append - the
+    numbers come from the real terrain (MCVT), never from the model's brush
+    target (run batt_tp1: the model answered Z=220 from its edit parameter)."""
+    if _TELEPORT_COORDS_RE.search(reply_text or ""):
+        return ""
+    from map_tools import teleport_coords as _teleport_coords
+
+    adts = [n for n in changed if n.lower().endswith(".adt")]
+    if not adts:
+        return ""
+    try:
+        report = await _teleport_coords.invoke(path=adts[0])
+    except Exception:
+        # Guards ("already called") and resolution errors: the block is a
+        # bonus on top of the answer, never a new error in it.
+        return ""
+    try:
+        custom = "кастомн" in str(report.get("note", ""))
+        lines = [
+            "\n\n🗺️ **Координаты телепорта** (проверено инструментом, Z — высота рельефа под точкой):",
+            f"- Карта: `{report['map']}`, тайл `{report['tile']}`",
+            f"- X: {report['x']:.1f}, Y: {report['y']:.1f}, Z: {report['z']:.1f}",
+        ]
+        if custom:
+            lines.append(
+                "- Карта кастомная: в клиенте её ещё нет — ID появится после установки в Map.db2, телепорт по X/Y/Z делается уже после установки."
+            )
+        return "\n".join(lines)
+    except Exception:
+        return ""
+
+
 def _harness_reject_details(exc: BaseException) -> tuple[str, str]:
     rej = getattr(exc, "rejection", None)
     code = getattr(rej, "code", None)
@@ -5011,6 +5049,7 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                         # from map_preview is not the edit the model claims.
                         map_changed = _map_changed(changed)
                         reply_text = reply_text + await _auto_check_changed(map_changed)
+                        reply_text = reply_text + await _teleport_note(map_changed, reply_text)
                         # The "attempts failed" warning is noise on a
                         # deterministic crash reply: the fallback already told
                         # the user the verified facts.
