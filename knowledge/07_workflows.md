@@ -24,7 +24,7 @@ MANDATORY multi-tile rule: a natural landform almost never fits one ADT. Before 
 
 1. Identify the place: describe_screenshot for the photo, then locate the tile(s) (zone_for_tile / map_preview); a screenshot area often spans SEVERAL tiles - inspect all neighbours around the identified tile (3x3), not just one. Confirm the tile set by terrain signature: the reference's ridges/waterline must be traceable across every tile you plan to edit.
    PATTERN RULE: in any pattern argument never write multi-digit ranges as '[20-22]' - fnmatch char classes match exactly ONE character, so that pattern matches NOTHING and the tool returns an error. Select a group of tiles with '?' per digit ('northrend_2?_2?.adt') or list tiles one by one; the miss error lists existing tiles - take names from it, never guess new numbers.
-2. Shape in passes, not one call, on every tile of the set: adt_adjust_terrain preset=peak (or hill/plateau) with radius covering the whole landform, height = target ABSOLUTE height of the peak; repeat with a smaller radius for the upper part so the mountain narrows with height (a spire: 2-4 passes, each higher and narrower - like Icecrown's ice spires). noise 0.2-0.4 keeps slopes natural. The landform must read as ONE shape across tile borders: heights at a border must continue into the neighbour tile, not drop.
+2. Shape in passes, not one call, on every tile of the set: for a peak/hill use adt_adjust_terrain mode=dome_to with center/radius covering the whole landform and amount = target ABSOLUTE height of the peak (dome_to fades from the target at the center back to the current terrain at the radius); repeat with a smaller radius for the upper part so the mountain narrows with height (a spire: 2-4 passes, each higher and narrower - like Icecrown's ice spires). Small uniform raises use mode=shift with amount = DELTA (how much to add), not the target height. noise 0.2-0.4 keeps slopes natural. The landform must read as ONE shape across tile borders: heights at a border must continue into the neighbour tile, not drop.
    STYLE RULES (a "ladder" mountain or a lone spire on a smooth dome = failed result, unless the user explicitly asked for terraces):
    - terraces are a deliberate feature ONLY on explicit user request (terrace=N); by default terrace=0 - if flat steps appeared by accident, re-run with terrace=0 and noise, then smooth the transition rings;
    - slopes must continue the surrounding terrain: match the ridge lines, jaggedness and the rock/snow line of the NEIGHBOURING tiles (map_preview around the edited area before and after);
@@ -36,7 +36,14 @@ MANDATORY multi-tile rule: a natural landform almost never fits one ADT. Before 
 6. Finish with the edited files listed for the user (or the packed archive): EVERY changed .adt of the tile set plus synced WDL/WDT. Listing one file when several tiles were edited is a failed delivery.
 7. ALWAYS end the final message with a teleport block produced by the teleport_coords tool (run it on one of the edited tiles, at the landmark/centre of the edit): map, exact X/Y/Z and a ready-to-paste teleport command for the user. NEVER invent coordinates from memory or formulas - the tool reads the real terrain Z. For a custom map (not present in the game client yet) say explicitly that the map ID is assigned when the map is installed into Map.db2, and give the in-world X/Y/Z plus the tile name so the user can place the teleport after installation.
 
-## 3.3.5 -> modern client conversion (MapUpconverter flow)
+## Water exists in the file but is invisible in the 9.2.7 client
+Verified diagnostic order (tiles near northrend 28_21: MH2O present, no MCLQ - the data is there):
+1. adt_water_report on the tile with water -> read mh2o section: layers, liquid type, level min/max, buried/visible.
+2. If flag/data mismatch is reported -> adt_fix_water_flags, then adt_check, then re-test in the client.
+3. If MH2O levels are buried under edited terrain -> lower the lakebed terrain (flatten_to below the water level) in the reported chunks, or honestly say the level needs the Noggit Red Water tool.
+4. If the report is clean (flags OK, level above terrain) -> the failure is on the conversion side: MapUpconverter liquid settings or liquidType not present in the 9.2.7 LiquidType.db2. This is NOT fixable in the 3.3.5 files - re-run the conversion with liquid transfer enabled (see README flags) and check adt_water_report of the converted output. Never claim "fixed" without a client-side re-test.
+
+
 1. Finish the map completely in Noggit Red (3.3.5) first.
 2. Run MapUpconverter with the correct source/destination settings (README documents every flag: liquid data, vMaps height, recursive WMOs, ground effects textures).
 3. Fix converter warnings: missing textures (need TextureBundler/modern texture items), missing models (convert M2s with modern tools or replace them), water issues (MH2O conversions).

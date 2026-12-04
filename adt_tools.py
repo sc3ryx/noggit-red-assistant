@@ -2827,6 +2827,8 @@ async def adt_adjust_terrain(
 ) -> str:
     """Edit terrain heights of a WotLK 3.3.5 ADT; edits the file in place (same name; the previous version is auto-backed up and restorable via restore_backup) unless 'out' is given.
     mode: "shift" (amount<0 lowers), "dome" (raise toward center fading to 0 at radius), "bowl" (lower), "flatten_to" (set absolute Z=amount).
+    ABSOLUTE modes take a TARGET height, not a delta: "raise_to" (raise every vertex below Z=amount up to it, keep higher ones), "lower_to" (lower every vertex above Z=amount down to it), "dome_to" (absolute dome: target Z=amount at the center, fading back to the current terrain at radius).
+    Use absolute modes when the user names a target height ("поднять гору до 400") - NEVER pass that target as the delta of shift/dome.
     Scope: center_x/center_y + radius (world coords; from tile name <map>_<row>_<col>:
     X = (32 - col - 0.5) * 533.33, Y = (32 - row - 0.5) * 533.33, e.g. 32_17 -> (7733, -267)), or chunk_ix/chunk_iy (0-15), or neither = whole tile.
     dry_run: true = predict the change (chunks, vertices, height delta range) and change NOTHING; use it for big edits before applying.
@@ -2835,29 +2837,32 @@ async def adt_adjust_terrain(
     target = _resolve(path)
     data = bytearray(_load_adt(target))
     mode = mode.strip().lower()
-    if mode not in ("shift", "dome", "bowl", "flatten_to"):
-        raise agents.ToolError(f"unknown mode '{mode}'; use shift, dome, bowl or flatten_to")
+    if mode not in (
+        "shift", "dome", "bowl", "flatten_to", "raise_to", "lower_to", "dome_to",
+    ):
+        raise agents.ToolError(
+            f"unknown mode '{mode}'; use shift, dome, bowl, flatten_to, raise_to, lower_to or dome_to"
+        )
     _require_finite(amount=amount, center_x=center_x, center_y=center_y, radius=radius)
-    if mode in ("dome", "bowl") and (
+    if mode in ("dome", "bowl", "dome_to") and (
         center_x is None or center_y is None or radius is None or radius <= 0
     ):
-        raise agents.ToolError("modes 'dome'/'bowl' need center_x, center_y and a radius > 0")
+        raise agents.ToolError("modes 'dome'/'bowl'/'dome_to' need center_x, center_y and a radius > 0")
     _validate_chunk_scope(chunk_ix, chunk_iy)
-    # Guard against runaway destructive edits: a single call shifting a whole tile
-    # by hundreds of yards (e.g. "shift -1200" seen in a runaway session) destroys
-    # the terrain. Anything this large must go through dry_run first.
-    if not dry_run and abs(amount) > 250:
-        raise agents.ToolError(
-            f"ОТКАЗ: |amount|={abs(amount)} yd — слишком большая разовая правка без предпросмотра. "
-            "Сначала вызови этот же вызов с dry_run=true, посмотри delta range и число затронутых "
-            "вершин, и только потом применяй (для больших форм используй adt_batch_shape)."
-        )
 
     def transform(value: float, pos_x: float, pos_y: float, pos_z: float) -> float:
         if mode == "shift":
             return value + amount
         if mode == "flatten_to":
             return amount - pos_z
+        if mode == "raise_to":
+            # only lift vertices below the target; higher terrain stays untouched
+            return amount - pos_z if value + pos_z < amount else value
+        if mode == "lower_to":
+            return amount - pos_z if value + pos_z > amount else value
+        if mode == "dome_to":
+            cur_abs = value + pos_z
+            return cur_abs + (amount - cur_abs) * max(0.0, 1.0 - ((pos_x - center_x) ** 2 + (pos_y - center_y) ** 2) ** 0.5 / radius) - pos_z
         if mode in ("dome", "bowl"):
             if center_x is None or center_y is None or radius is None or radius <= 0:
                 raise agents.ToolError("modes 'dome'/'bowl' need center_x, center_y and radius")
@@ -2867,6 +2872,29 @@ async def adt_adjust_terrain(
         raise agents.ToolError(
             f"unknown mode '{mode}'; use shift, dome, bowl or flatten_to"
         )
+
+    # Guard against runaway destructive edits: a single call moving vertices by
+    # hundreds of yards (e.g. "shift -1200" seen in a runaway session) destroys
+    # the terrain. The limit applies to the RESULTING height delta, so absolute
+    # modes (flatten_to/raise_to/lower_to/dome_to) are judged by what they would
+    # actually change, not by the raw target height.
+    if not dry_run:
+        probe: dict = {"delta_min": None, "delta_max": None}
+        for mcnk_off in _mcnks(data):
+            if chunk_ix is not None and chunk_iy is not None:
+                cix, ciy = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+                if cix != chunk_ix or ciy != chunk_iy:
+                    continue
+            _edit_mcnk_heights(data, mcnk_off, transform, mutate=False, dry_stats=probe)
+        _dmin, _dmax = probe.get("delta_min"), probe.get("delta_max")
+        if _dmin is not None or _dmax is not None:
+            max_delta = max(abs(d) for d in (_dmin, _dmax) if d is not None)
+            if max_delta > 250:
+                raise agents.ToolError(
+                    f"ОТКАЗ: разовая дельта высоты {max_delta:.0f} yd — слишком большая правка без предпросмотра. "
+                    "Сначала вызови этот же вызов с dry_run=true, посмотри delta range и число затронутых "
+                    "вершин, и только потом применяй (для больших форм используй adt_batch_shape)."
+                )
 
     changed_chunks = 0
     changed_vertices = 0
