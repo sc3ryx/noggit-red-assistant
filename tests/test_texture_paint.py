@@ -142,7 +142,7 @@ class AutopaintTests(WorkspaceTestCase):
 
     def test_autopaint_by_height(self):
         self._gradient_file()
-        rules = '[{"texture": "snow.blp", "min_height": 100}, {"texture": "rock.blp", "max_height": 100}]'
+        rules = '[{"texture": "snow.blp", "min_height": 200}, {"texture": "rock.blp", "max_height": 200}]'
         result = run(adt_tools.adt_texture_autopaint("plain.adt", rules))
         self.assertIn("96 chunk(s)", result)
         data = (self.ws / "plain.adt").read_bytes()
@@ -159,7 +159,7 @@ class AutopaintTests(WorkspaceTestCase):
 
     def test_autopaint_unmatched_cells_stay_base(self):
         self._gradient_file()
-        rules = '[{"texture": "snow.blp", "min_height": 145}]'
+        rules = '[{"texture": "snow.blp", "min_height": 200}]'
         run(adt_tools.adt_texture_autopaint("plain.adt", rules))
         data = (self.ws / "plain.adt").read_bytes()
         low = mcnk_offsets_by_index(data)[(0, 0)]

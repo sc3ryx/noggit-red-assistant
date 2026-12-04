@@ -505,34 +505,11 @@ def _adt_check_report(target: Path) -> dict[str, object]:
             "both MH2O and MCLQ water present; MCLQ flag mismatch can crash the client"
         )
 
-    if tile_match is not None and height_abs_max is not None:
-        # Lone-peak check: a raised tile that towers over ALL its neighbours is a
-        # dome that stops at the tile borders - the landform continues into them.
-        try:
-            _map_name = target.stem.rsplit("_", 2)[0]
-            _folder = target.parent
-            _nb: list[tuple[str, float]] = []
-            for _dx in (-1, 0, 1):
-                for _dy in (-1, 0, 1):
-                    if _dx == 0 and _dy == 0:
-                        continue
-                    _nb_path = _folder / f"{_map_name}_{tile_match[0] + _dx}_{tile_match[1] + _dy}.adt"
-                    if not _nb_path.is_file():
-                        continue
-                    _nb.append((_nb_path.name, _tile_max_height(_load_adt(_nb_path))))
-            if _nb:
-                _nb_max = max(h for _, h in _nb)
-                if height_abs_max - _nb_max > 80:
-                    _ranked = ", ".join(n for n, _ in sorted(_nb, key=lambda x: -x[1])[:3])
-                    warnings.append(
-                        f"this tile's highest point ({round(height_abs_max)}) is "
-                        f"{round(height_abs_max - _nb_max)} yd above every neighbouring tile - "
-                        "the peak stands alone like a detached dome; a real mountain continues "
-                        f"into the neighbouring tiles (highest: {_ranked}) - extend the same "
-                        "shaping there, then redo seams and WDL"
-                    )
-        except Exception:
-            pass
+    # NOTE: no "lone peak vs neighbours" heuristic here. A tall spire above a lower
+    # neighbour is normal relief (Icecrown spires rise 300-400 yd over the next tile);
+    # the real defect it was meant to catch - a raw cut at the tile border - is exactly
+    # what the seam check below reports. Firing on height difference alone pushed the
+    # agent to flatten legitimate mountains.
 
     top_chunks, walk_complete = _walk_chunks(data)
     if not walk_complete:
@@ -872,8 +849,9 @@ async def adt_terrain_report(
         chunks_in_scope += 1
         grid = _mcvt_outer_grid(data, mcnk_off)
         if grid is not None:
+            pos_z = struct.unpack_from("<f", data, mcnk_off + 8 + 0x68 + 8)[0]
             for row in grid:
-                heights_all.extend(row)
+                heights_all.extend(pos_z + h for h in row)
             for k in range(9):
                 for j in range(9):
                     for other in ((k, j + 1), (k + 1, j)):
@@ -1189,7 +1167,6 @@ def _post_edit_suffix(result: Path, dry_stats: dict | None) -> str:
             " If the landform continues into neighbouring tiles, repeat the same edit on "
             "ALL of them - a one-tile mountain ends in a raw cliff cut at the border."
         )
-        note += _isolated_peak_note(result, dry_stats)
         note += (
             " Slope style: the shaped slopes must visually continue the surrounding "
             "terrain (ridge lines, jaggedness, snow/rock line) - avoid stair-step "
@@ -1904,15 +1881,16 @@ def _mtex_names(data: bytes) -> list[str]:
 
 
 def _chunk_cell_stats(data: bytes, mcnk_off: int) -> list[tuple[float, float]] | None:
-    """Per 8x8 cell: (avg height, max slope in degrees) from the 9x9 MCVT grid."""
+    """Per 8x8 cell: (avg ABSOLUTE height, max slope in degrees) from the 9x9 MCVT grid."""
     grid = _mcvt_outer_grid(data, mcnk_off)
     if grid is None:
         return None
+    pos_z = struct.unpack_from("<f", data, mcnk_off + 8 + 0x68 + 8)[0]
     stats = []
     for k in range(8):
         for j in range(8):
             corners = (grid[k][j], grid[k][j + 1], grid[k + 1][j], grid[k + 1][j + 1])
-            avg = sum(corners) / 4.0
+            avg = pos_z + sum(corners) / 4.0
             slope = 0.0
             for a, b in ((corners[0], corners[1]), (corners[0], corners[2]),
                          (corners[1], corners[3]), (corners[2], corners[3]),
@@ -2547,45 +2525,6 @@ def _tile_max_height(data: bytes) -> float:
     return best
 
 
-def _isolated_peak_note(result: Path, dry_stats: dict | None) -> str:
-    """Warn when the edit lifted the tile far above every neighbour: a lone spike
-    that stops at the tile borders - a real landform continues into them, so the
-    same shaping must be extended there (and seams/WDL redone afterwards)."""
-    # Isolation is a property of the CURRENT terrain, not of the last edit's
-    # delta: a small touch-up on an already-lone peak must warn all the same.
-    try:
-        match = re.match(r"(.+)_(\d+)_(\d+)\.adt$", result.name)
-        if not match:
-            return ""
-        map_name, tx, ty = match.group(1), int(match.group(2)), int(match.group(3))
-        folder = result.parent
-        edited_max = _tile_max_height(_load_adt(result))
-        neighbours: list[tuple[str, float]] = []
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                if dx == 0 and dy == 0:
-                    continue
-                nb = folder / f"{map_name}_{tx + dx}_{ty + dy}.adt"
-                if not nb.is_file():
-                    continue
-                neighbours.append((nb.name, _tile_max_height(_load_adt(nb))))
-        if not neighbours:
-            return ""
-        highest_nb = max(h for _, h in neighbours)
-        if edited_max - highest_nb <= 80:
-            return ""
-        ranked = ", ".join(n for n, _ in sorted(neighbours, key=lambda x: -x[1])[:3])
-        return (
-            f" IMPORTANT: this tile's highest point is now {round(edited_max - highest_nb)} yd "
-            "above every neighbouring tile - the raised peak stands alone and will look like a "
-            "detached dome in the client. A mountain does not end at a tile border: apply the "
-            f"same shaping passes to the neighbouring tiles that carry the landform (highest: "
-            f"{ranked}), then redo seams and WDL."
-        )
-    except Exception:
-        return ""
-
-
 def _water_status_note(result: Path) -> str:
     """After a terrain edit, report the tile's actual MH2O water state so the model
     reports measured facts instead of inventing 'water is fixed'."""
@@ -2904,6 +2843,15 @@ async def adt_adjust_terrain(
     ):
         raise agents.ToolError("modes 'dome'/'bowl' need center_x, center_y and a radius > 0")
     _validate_chunk_scope(chunk_ix, chunk_iy)
+    # Guard against runaway destructive edits: a single call shifting a whole tile
+    # by hundreds of yards (e.g. "shift -1200" seen in a runaway session) destroys
+    # the terrain. Anything this large must go through dry_run first.
+    if not dry_run and abs(amount) > 250:
+        raise agents.ToolError(
+            f"ОТКАЗ: |amount|={abs(amount)} yd — слишком большая разовая правка без предпросмотра. "
+            "Сначала вызови этот же вызов с dry_run=true, посмотри delta range и число затронутых "
+            "вершин, и только потом применяй (для больших форм используй adt_batch_shape)."
+        )
 
     def transform(value: float, pos_x: float, pos_y: float, pos_z: float) -> float:
         if mode == "shift":
