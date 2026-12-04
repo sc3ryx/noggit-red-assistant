@@ -3350,7 +3350,10 @@ _XML_FUNCTION_RE = re.compile(r"<function=([A-Za-z0-9_.\-]+)>(.*?)(?:</function>
 _XML_PARAMETER_RE = re.compile(r"<parameter=([A-Za-z0-9_\-]+)>(.*?)(?:</parameter>|$)", re.S)
 _ACTION_REQUEST_RE = re.compile(
     r"\b(исправ|почин|редактир|сдела|добав|убер|удали|подним|пониз|распак|проверь"
-    r"|установи|конвертир|измени|синхрон|собер)",
+    r"|установи|конвертир|измени|синхрон|собер"
+    # English action verbs: users write tasks in English too.
+    r"|\braise\b|\blower\b|\bfix\b|\bedit\b|\badd\b|\bremove\b|\bdelete\b|\bchange\b"
+    r"|\bmake\b|\bcreate\b|\bpaint\b|\binstall\b|\bconvert\b|\bsync\b|\bflatten\b)",
     re.I,
 )
 # Explicit "do not touch files" wording cancels the action request: a report
@@ -4847,6 +4850,27 @@ async def chat(request: Request) -> StreamingResponse | JSONResponse:
                                 reply_text = follow.text or ""
                                 continue
                             break
+                        if not reply_text.strip() and not timed_out:
+                            # Local models occasionally end a run with an EMPTY final
+                            # message (all text went into thinking). One retry with an
+                            # explicit "answer now" nudge instead of showing "(пустой ответ)".
+                            _diag("EMPTY-REPLY", "модель вернула пустой финальный ответ — повтор с подсказкой")
+                            queue.put_nowait({"stage": "Ответ потерялся — прошу повторить итог", "detail": ""})
+                            retry_task = asyncio.create_task(session.run(
+                                "(System note: your previous reply arrived EMPTY. Do not call any "
+                                "tools - write the final answer NOW, in Russian, in first person, "
+                                "addressing the user as ты: what you just did, the results/numbers "
+                                "you got, and what to check next.)",
+                                on_event=on_event,
+                            ))
+                            try:
+                                retry = await asyncio.wait_for(asyncio.shield(retry_task), timeout=_followup_budget())
+                            except asyncio.TimeoutError:
+                                retry_task.cancel()
+                                retry = None
+                                _diag("EMPTY-REPLY-TIMEOUT", f"повтор не уложился в {_followup_budget()} с — остановлен")
+                            if retry is not None and retry.__class__.__name__ == "Completed" and (retry.text or "").strip():
+                                reply_text = retry.text
                         _reply_plain = _strip_leaked_markup(reply_text)
                         _ws_after = _snapshot()
                         _ws_touched = [

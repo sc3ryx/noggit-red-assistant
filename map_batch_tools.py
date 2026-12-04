@@ -42,9 +42,23 @@ def _workspace_adts(pattern: str) -> list[Path]:
     ]
     found.sort()
     if not found:
+        all_adt = sorted(
+            p for p in WORKSPACE_DIR.rglob("*")
+            if p.is_file() and p.suffix.lower() == ".adt"
+        )
+        if all_adt:
+            examples = ", ".join(p.relative_to(WORKSPACE_DIR).as_posix() for p in all_adt[:8])
+            more = "" if len(all_adt) <= 8 else f" (and {len(all_adt) - 8} more)"
+            raise agents.ToolError(
+                f"No .adt files in the workspace match '{pattern}', but the workspace HAS adt files: "
+                f"{examples}{more}. Match the exact file names from that list (one pattern or a "
+                "comma-separated list), or run locate_map_files('<map>') if the map is not unpacked yet."
+            )
         raise agents.ToolError(
             f"No .adt files in the workspace matching '{pattern}'. "
-            "Attach the map archive first."
+            "If the map exists on disk: locate_map_files('<map>') then copy_map_files('<map>') "
+            "brings the tiles into the workspace (unpacked/<map>). Otherwise ask the user to "
+            "attach the map archive."
         )
     return found
 
@@ -96,19 +110,26 @@ async def adt_batch_terrain(
     dry_run: bool = False,
     confirm: bool = False,
 ) -> dict[str, object]:
-    """Apply one terrain edit to MANY ADT tiles at once. pattern: filename wildcard ("*.adt", "my_map_*.adt").
+    """Apply one terrain edit to MANY ADT tiles at once. pattern: filename wildcard ("*.adt", "my_map_*.adt",
+    or a comma-separated list of tiles like "northrend_28_21.adt,northrend_28_22.adt").
     mode: "shift" (amount<0 lowers), "dome", "bowl" (need center_x/center_y/radius; world coords work across tile borders),
-    "flatten_to" (Z=amount). Edits files in place (same names; previous versions auto-backed up).
+    "flatten_to" (Z=amount),
+    "raise_to" (lift every vertex below Z=amount up to it, keep higher terrain - use for "поднять гору до N"),
+    "lower_to" (lower every vertex above Z=amount down to it),
+    "dome_to" (absolute dome: target Z=amount at center_x/center_y, fading to the current terrain at radius).
+    Edits files in place (same names; previous versions auto-backed up).
     dry_run: true = report what would change per tile and change NOTHING - use it for wide patterns before applying.
     confirm: patterns matching more than 32 tiles are refused without confirm=true - run dry_run first, show the
     user the forecast, then repeat the exact same call with confirm=true to apply.
     """
     global BATCH_CANCEL
     _require_finite(amount=amount, center_x=center_x, center_y=center_y, radius=radius)
-    if mode not in ("shift", "dome", "bowl", "flatten_to"):
-        raise agents.ToolError(f"unknown mode '{mode}'; use shift, dome, bowl or flatten_to")
-    if mode in ("dome", "bowl") and (center_x is None or center_y is None or radius is None):
-        raise agents.ToolError("modes 'dome'/'bowl' need center_x, center_y and radius")
+    if mode not in ("shift", "dome", "bowl", "flatten_to", "raise_to", "lower_to", "dome_to"):
+        raise agents.ToolError(
+            f"unknown mode '{mode}'; use shift, dome, bowl, flatten_to, raise_to, lower_to or dome_to"
+        )
+    if mode in ("dome", "bowl", "dome_to") and (center_x is None or center_y is None or radius is None):
+        raise agents.ToolError("modes 'dome'/'bowl'/'dome_to' need center_x, center_y and radius")
     if mode in ("dome", "bowl") and radius <= 0:
         raise agents.ToolError("radius must be greater than zero")
 
@@ -117,6 +138,14 @@ async def adt_batch_terrain(
             return value + amount
         if mode == "flatten_to":
             return amount - pos_z
+        if mode == "raise_to":
+            return amount - pos_z if value + pos_z < amount else value
+        if mode == "lower_to":
+            return amount - pos_z if value + pos_z > amount else value
+        if mode == "dome_to":
+            cur_abs = value + pos_z
+            fade = max(0.0, 1.0 - ((pos_x - center_x) ** 2 + (pos_y - center_y) ** 2) ** 0.5 / radius)
+            return cur_abs + (amount - cur_abs) * fade - pos_z
         dist = ((pos_x - center_x) ** 2 + (pos_y - center_y) ** 2) ** 0.5
         factor = max(0.0, 1.0 - dist / radius)
         return value + amount * factor if mode == "dome" else value - amount * factor
@@ -132,6 +161,28 @@ async def adt_batch_terrain(
     cancelled = False
     if len(tiles) > 4:
         report_stage(f"Пакетная правка: {len(tiles)} тайлов")
+    if not dry_run:
+        # Same runaway-edit guard as adt_adjust_terrain: absolute modes are
+        # judged by the resulting height delta, not by the raw target, so a
+        # flatten_to/raise_to over a tall mountain can't silently drop or lift
+        # vertices by hundreds of yards in one shot.
+        probe: dict = {"delta_min": None, "delta_max": None}
+        for target in tiles:
+            try:
+                data = _load_adt(target)
+            except Exception:
+                continue  # unreadable tiles surface as per-file errors in the main loop
+            for mcnk_off in _mcnks(data):
+                _edit_mcnk_heights(data, mcnk_off, transform, mutate=False, dry_stats=probe)
+        _dmin, _dmax = probe.get("delta_min"), probe.get("delta_max")
+        if _dmin is not None or _dmax is not None:
+            max_delta = max(abs(d) for d in (_dmin, _dmax) if d is not None)
+            if max_delta > 250:
+                raise agents.ToolError(
+                    f"ОТКАЗ: максимальная дельта высоты в наборе {max_delta:.0f} yd — слишком большая "
+                    "массовая правка без предпросмотра. Сначала вызови этот же вызов с dry_run=true, "
+                    "покажи пользователю прогноз (delta range по тайлам) и подтверди у него."
+                )
     for tile_ix, target in enumerate(tiles):
         if BATCH_CANCEL:
             cancelled = True

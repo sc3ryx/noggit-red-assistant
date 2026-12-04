@@ -20,6 +20,9 @@ dependencies = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
 [tool.ruff]
 line-length = 120
 

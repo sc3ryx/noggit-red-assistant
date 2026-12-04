@@ -450,9 +450,24 @@ async def install_map_to_client(
             target, sidecar = candidate, marker
             break
     if target is None or sidecar is None:
+        # patch-4..9 are all taken by foreign patches: fall back to a free LETTER
+        # slot. The 3.3.5a client loads letter patches after the numbered ones
+        # (patch-A..patch-Z), so the highest free letter overrides every existing
+        # custom patch - exactly what delivering an edited map needs. Existing
+        # letters in this client (S, U, Y, ...) confirm letter patches load fine.
+        for letter in "ZYXWVUTSRQPONMLKJIHGFEDCBA":
+            candidate = data_dir / f"patch-{letter}.MPQ"
+            taken = any(
+                p.name.lower() == f"patch-{letter}.mpq" for p in data_dir.iterdir() if p.is_file()
+            )
+            if not taken:
+                target, sidecar = candidate, data_dir / f"noggit-assistant-patch-{letter}.json"
+                break
+    if target is None or sidecar is None:
         raise agents.ToolError(
-            "В Data/ заняты все номера patch-4..patch-9, и ни один из них не создан ассистентом. "
-            "Освободи номер или удали старый патч ассистента (рядом с ним лежит noggit-assistant-patch-N.json)."
+            "В Data/ заняты все номера patch-4..patch-9 и все буквенные слоты patch-A..patch-Z, "
+            "и ни один из них не создан ассистентом. Освободи слот или удали старый патч "
+            "ассистента (рядом с ним лежит noggit-assistant-patch-N.json)."
         )
     overwritten = target.exists()
     write_mpq(target, files)

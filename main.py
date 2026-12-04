@@ -971,8 +971,8 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - whole map: audit -> adt_audit_map (WDT-based) or adt_audit_batch (adt_check over many tiles, ONE call); seams -> adt_check_seams; fix -> adt_fix_seams
 - terrain/slopes/textures/objects around a spot -> adt_terrain_report (READ-ONLY; run BEFORE artistic edits and to compare the spot with the zone)
 - broken geometry after terrain edits (spikes, needle-pics, cliffs) -> adt_terrain_qa, then fix with adt_adjust_terrain and re-run until clean
-- water -> adt_water_report, then adt_fix_water_flags. Flag/data fixes are the ONLY water write available. Water geometry (MH2O levels, lakes, waterfalls) is NOT implemented - never promise it; say honestly it needs the Noggit Red Water tool and name the exact tiles.
-- If adt_fix_water_flags errors mentioning MH2O: that request is DONE - write the final answer immediately (which tiles have water, levels from adt_water_report mh2o section, and that levels/shape are changed in Noggit Red). Do NOT probe other tiles and do NOT call water tools again.
+- water -> adt_water_report, then adt_fix_water_flags. INVISIBLE water despite data present: compare the MH2O level with the terrain minimum (adt_info) - water BELOW terrain is hidden by the client; raise it with adt_add_water(mode="set", level=<terrain_min + 2..5>, chunk scope or whole tile). Adding/removing flat MH2O water and its level IS possible (adt_add_water); only water SHAPE (non-flat surfaces, waterfalls) needs the Noggit Red Water tool.
+- If adt_fix_water_flags errors mentioning MH2O: flags are fine - diagnose the level instead (adt_water_report mh2o levels vs adt_info terrain min), fix with adt_add_water(mode="set", level=...), then write the final answer. Do NOT probe other tiles endlessly.
 - install into client -> install_map_to_client {"client_path": "<folder>"} (3.3.5; for 9.2.7 it returns MapUpconverter steps - relay them briefly). Path is remembered - ask once.
 - user's saved folders (3.3.5 maps source, Noggit Red program, MapUpconverter, delivery folder) -> show_paths; user names a folder -> set_paths (permanent). client_wotlk is a READ-ONLY source of 3.3.5 maps; noggit_red is the program folder. Find a map's files (root/_tex/_obj/wdt/wdl) across those folders -> locate_map_files. Copy map files into the workspace for editing -> copy_map_files (default target unpacked/<map>; tiles then sit at unpacked/<map>/<map>_<x>_<y>.adt - one level, never deeper; explicit destination for the delivery folder). After edits deliver results -> export_edited_files (copies the latest edited_<time>.rar archive with all changed files into the delivery folder). NEVER write into the Noggit Red folder, the maps source or any game client yourself; install_map_to_client only on an explicit user request.
 - broken distant horizon after terrain edits -> wdl_sync_from_adt
@@ -1193,7 +1193,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - after terrain edits -> adt_terrain_qa; fix reported spikes, re-run until clean
 - show what a terrain edit changed -> adt_diff_preview(path) (red = raised, blue = lowered, compares with the pre-edit backup); edits touching >4 tiles -> dry_run=true first, show the plan, WAIT, then dry_run=false
 - artistic "realistic / fit the style" edits -> analyze with adt_terrain_report, show a short plan, WAIT for confirmation, then edit iteratively (rough shape first, details next, adt_terrain_qa each step). Texture repainting: adt_paint_texture / adt_texture_autopaint with the tile's own MTEX palette (new texture files cannot be added).
-- water -> adt_water_report, then adt_fix_water_flags. Flag/data fixes are the ONLY water write; water geometry is NOT implemented - never promise it, name the tiles that need the Noggit Red Water tool. An MH2O error from fix_water_flags = request done, write the final answer immediately.
+- water -> adt_water_report, then adt_fix_water_flags. Water invisible though present: MH2O level below terrain min -> adt_add_water(mode="set", level=terrain_min+2..5). Flag fixes only via fix_water_flags; non-flat water shapes need the Noggit Red Water tool. An MH2O error from fix_water_flags = diagnose the level, don't loop.
 - install into client -> install_map_to_client {"client_path": "<folder>"} (3.3.5; 9.2.7 -> relay MapUpconverter steps briefly).
 - folders -> show_paths / set_paths; find map files across them -> locate_map_files; copy into the delivery folder -> copy_map_files; deliver edited files -> export_edited_files (copies the latest edited_<time>.rar archive with all changed files into upconverter_output).
 
@@ -1223,7 +1223,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 
 ## WHAT YOU CANNOT DO (be honest, offer the Noggit Red steps instead)
 - Adding NEW texture files to a tile (MTEX grows only from its own palette); painting existing layers IS possible (adt_paint_texture, adt_texture_autopaint).
-- Water geometry of converted maps (MH2O shapes/heights) - only water FLAGS are editable via adt_fix_water_flags.
+- Water: adding/removing flat MH2O water and setting its level IS possible (adt_add_water); only non-flat shapes/heights of converted water need the Noggit Red Water tool.
 - Editing _tex/_obj/_lod part files - never.
 - Launching the game or Noggit Red - you cannot test visually; verify programmatically and attach a map_preview.
 
@@ -1461,11 +1461,17 @@ def _guard_tool(tool: Any) -> None:
             # Thrashing = many DISTINCT tools already blocked for repeats, not
             # the total number of calls: counting every successful unique call
             # made the 8th normal tool call of a run trigger TERMINAL.
-            if len(_loop_blocked) >= 8:
+            if len(_loop_blocked) >= 8 or (
+                # Thrashing on ONE tool: >=4 distinct argument variants of the
+                # same tool are all blocked - a local model renaming tiles or
+                # reformatting one pattern would otherwise loop for many minutes.
+                sum(1 for k in _loop_blocked if k.startswith(tool_name + ":")) >= 4
+            ):
                 raise agents.ToolError(
-                    "TERMINAL: the agent is thrashing (>=8 blocked repeats this run). STOP calling "
-                    "tools entirely. Write the final answer to the user now: state what you found, "
-                    "what is missing, and ask the ONE question you need."
+                    "TERMINAL: the agent is thrashing (>=8 blocked repeats this run, or >=4 "
+                    "blocked variants of the same tool). STOP calling tools entirely. Write the "
+                    "final answer to the user now: state what you found, what is missing, and "
+                    "ask the ONE question you need."
                 )
             hint = (
                 " This is a read-only info tool: its result does not change between calls unless files "

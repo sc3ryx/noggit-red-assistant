@@ -138,10 +138,16 @@ def list_files(include_unpacked: bool = False) -> list[dict[str, object]]:
 
 def match_pattern(path: Path, pattern: str) -> bool:
     """Match a workspace file against a wildcard pattern by its relative path or by name,
-    so patterns like 'unpacked/mymap/*.adt' and plain '*.adt' both work."""
+    so patterns like 'unpacked/mymap/*.adt' and plain '*.adt' both work.
+    A comma- or semicolon-separated list acts as alternatives (any of them matches),
+    so 'northrend_28_21.adt,northrend_28_22.adt' selects exactly those two tiles."""
     pattern = (pattern or "*.adt").lower().strip()
     rel = path.relative_to(WORKSPACE_DIR).as_posix().lower()
-    return fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(path.name.lower(), pattern)
+    return any(
+        fnmatch.fnmatch(rel, one) or fnmatch.fnmatch(path.name.lower(), one)
+        for one in (part.strip() for part in re.split(r"[,;]", pattern))
+        if one
+    )
 
 
 def resolve_file_fuzzy(path: str):

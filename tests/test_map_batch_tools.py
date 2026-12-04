@@ -137,3 +137,62 @@ class BatchObjectTests(WorkspaceTestCase):
         self.assertEqual(result["files_saved"], 0)
         self.assertEqual(result["files_skipped"], 1)
         self.assertIn("unique_id=424242", result["results"][0]["skipped"])
+
+
+class BatchAbsoluteModesTest(WorkspaceTestCase):
+    """raise_to/lower_to in the batch tool + comma-separated tile patterns."""
+
+    def setUp(self):
+        super().setUp()
+        import main as main_module
+
+        main_module.reset_tool_loop_guard()
+        self.addCleanup(main_module.reset_tool_loop_guard)
+
+    def make_named_tiles(self, names, height=10.0):
+        for name in names:
+            self.write(
+                f"map/{name}",
+                build_adt(height=height, chunk_pos=lambda ix, iy: (ix * CHUNK_SIZE, iy * CHUNK_SIZE, 0.0)),
+            )
+
+    def heights(self, name):
+        data = (self.ws / f"map/{name}").read_bytes()
+        return [v for off in mcnk_offsets_by_index(data).values() for v in mcvt_values(data, off)]
+
+    def test_comma_separated_pattern_selects_named_tiles(self):
+        self.make_named_tiles(["northrend_28_21.adt", "northrend_28_22.adt", "northrend_29_21.adt"])
+        self.write("map/northrend_28_20.adt", b"garbage")  # must stay untouched
+        result = run(map_batch_tools.adt_batch_terrain(
+            "northrend_28_21.adt,northrend_28_22.adt,northrend_29_21.adt", "shift", 5.0,
+        ))
+        self.assertEqual(result["files_found"], 3)
+        self.assertEqual(result["files_saved"], 3)
+        for name in ("northrend_28_21.adt", "northrend_28_22.adt", "northrend_29_21.adt"):
+            for value in self.heights(name):
+                self.assertAlmostEqual(value, 15.0, places=3)
+
+    def test_batch_raise_to_keeps_higher_terrain(self):
+        self.make_named_tiles(["a.adt"], height=10.0)
+        run(map_batch_tools.adt_batch_terrain("a.adt", "raise_to", 25.0))
+        for value in self.heights("a.adt"):
+            self.assertAlmostEqual(value, 25.0, places=3)
+
+        self.make_named_tiles(["b.adt"], height=40.0)
+        run(map_batch_tools.adt_batch_terrain("b.adt", "raise_to", 25.0))
+        for value in self.heights("b.adt"):
+            self.assertAlmostEqual(value, 40.0, places=3)
+
+    def test_batch_lower_to_caps_tall_terrain(self):
+        self.make_named_tiles(["c.adt"], height=40.0)
+        run(map_batch_tools.adt_batch_terrain("c.adt", "lower_to", 25.0))
+        for value in self.heights("c.adt"):
+            self.assertAlmostEqual(value, 25.0, places=3)
+
+    def test_huge_absolute_delta_without_dry_run_is_refused(self):
+        self.make_named_tiles(["d.adt"], height=10.0)
+        with self.assertRaises(map_batch_tools.agents.ToolError) as ctx:
+            run(map_batch_tools.adt_batch_terrain("d.adt", "flatten_to", 400.0))
+        self.assertIn("dry_run", str(ctx.exception))
+        for value in self.heights("d.adt"):
+            self.assertAlmostEqual(value, 10.0, places=3)
