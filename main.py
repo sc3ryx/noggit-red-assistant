@@ -1256,6 +1256,10 @@ _MUTATING_TOOLS = {
 _LOOP_GUARD_LIMIT = 3
 _LOOP_LIMIT_OVERRIDE = {"describe_screenshot": 3}
 _LOOP_NAME_LIMIT = 6
+# Repair tools that legitimately take a multi-tile pattern: adt_fix_seams must
+# cover a tile AND its neighbours to match shared border vertices (its own
+# hint says so). Safe since the seam checker pairs adjacent edges correctly.
+_WILDCARD_PATTERN_OK = {"adt_fix_seams"}
 _INFO_TOOLS = {
     "show_paths", "list_workspace_files", "search_workspace_files",
     "adt_detect_format", "search_chat_history", "list_archive_contents",
@@ -1595,6 +1599,7 @@ def _guard_tool(tool: Any) -> None:
                 _run_vision["screenshot"]
                 and tool_name in _MUTATING_TOOLS
                 and not _is_dry_run(hkwargs.get("args"))
+                and tool_name not in _WILDCARD_PATTERN_OK
                 and _has_wildcard(hkwargs.get("args"))
             ):
                 _gate_block(key)
@@ -1674,6 +1679,7 @@ def _guard_tool(tool: Any) -> None:
                 _run_vision["screenshot"]
                 and tool_name in _MUTATING_TOOLS
                 and not _is_dry_run(hkwargs.get("args"))
+                and tool_name not in _WILDCARD_PATTERN_OK
                 and _has_wildcard(hkwargs.get("args"))
             ):
                 _gate_block(key)

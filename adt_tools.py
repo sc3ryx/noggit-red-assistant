@@ -1163,14 +1163,14 @@ def _post_edit_suffix(result: Path, dry_stats: dict | None) -> str:
     try:
         warnings_ = _adt_check_report(result)["warnings"]
     except Exception:
-        return note + _wdl_staleness_note(result) + _border_mismatch_note(result)
+        return note + _wdl_staleness_note(result) + _border_mismatch_note(result) + _water_status_note(result)
     if warnings_ and warnings_ != ["no problems detected"]:
         shown = "; ".join(str(w) for w in warnings_[:2])
         extra = f" (+{len(warnings_) - 2} more)" if len(warnings_) > 2 else ""
         note += f" Auto-check found: {shown}{extra}. Run adt_check for the full list."
     else:
         note += " Auto-check: no problems detected."
-    return note + _wdl_staleness_note(result) + _border_mismatch_note(result)
+    return note + _wdl_staleness_note(result) + _border_mismatch_note(result) + _water_status_note(result)
 
 
 def _validate_shape_args(preset: str, radius: float, noise: float, terrace: int) -> str:
@@ -2491,6 +2491,50 @@ def _border_mismatch_note(result: Path) -> str:
             f"{worst:.1f} yd - in the client this shows as a 'hanging skirt' of ragged terrain "
             "at the tile edge. Run adt_fix_seams with a pattern covering this tile AND its "
             "neighbours (e.g. a wildcard) to re-align the shared border vertices."
+        )
+    except Exception:
+        return ""
+
+
+def _water_status_note(result: Path) -> str:
+    """After a terrain edit, report the tile's actual MH2O water state so the model
+    reports measured facts instead of inventing 'water is fixed'."""
+    try:
+        data = _load_adt(result)
+        mh2o = _mh2o_summary(data)
+        if mh2o is None:
+            return ""
+        layers = mh2o.get("layers") or []
+        if not layers:
+            return ""
+        terrain: dict[tuple[int, int], float] = {}
+        for mcnk_off in _mcnks(data):
+            index_x, index_y = struct.unpack_from("<II", data, mcnk_off + 8 + 4)
+            grid = _mcvt_outer_grid(data, mcnk_off)
+            if grid is None:
+                continue
+            _px, _py, pos_z = struct.unpack_from("<fff", data, mcnk_off + 8 + 0x68)
+            terrain[(index_x, index_y)] = min(pos_z + v for row in grid for v in row)
+        visible = buried = 0
+        for layer in layers:
+            chunk = layer.get("chunk")
+            level = layer.get("level_max") or 0.0
+            tmin = terrain.get((chunk[0], chunk[1]))
+            if tmin is None:
+                continue
+            if level > tmin:
+                visible += 1
+            else:
+                buried += 1
+        if visible:
+            return (
+                f" Water: {visible} of {len(layers)} MH2O layer(s) sit above the terrain "
+                f"(will render), {buried} buried - details: adt_water_diagnose."
+            )
+        return (
+            f" Water: all {len(layers)} MH2O layer(s) are BELOW the terrain - the client "
+            "draws none of them (ocean layers buried under a mountain are stock-normal). "
+            "Never claim water is fixed without running adt_water_diagnose."
         )
     except Exception:
         return ""
