@@ -237,20 +237,25 @@ class TerrainEditTests(WorkspaceTestCase):
                 self.assertAlmostEqual(value, amount * factor, places=2, msg=(ix, iy, i))
 
     def test_dome_is_continuous_across_chunk_border(self):
+        # Real-ADT chunk layout (verified on stock northrend tiles): pos_x decreases
+        # with index_y, pos_y with index_x. The X-neighbour of chunk (ix, iy) is
+        # (ix, iy+1); their shared edge is row 8 vs row 0 at the same MCVT column.
         def positions(ix, iy):
-            return (ix * CHUNK_SIZE, iy * CHUNK_SIZE, 0.0)
+            return ((15 - iy) * CHUNK_SIZE, (15 - ix) * CHUNK_SIZE, 0.0)
 
         self.write("plain.adt", build_adt(height=0.0, chunk_pos=positions))
         run(adt_tools.adt_adjust_terrain(
             "plain.adt", "dome", 25.0,
-            center_x=7 * CHUNK_SIZE, center_y=8 * CHUNK_SIZE, radius=TILE_SIZE,
+            center_x=7 * CHUNK_SIZE, center_y=7.5 * CHUNK_SIZE, radius=TILE_SIZE,
         ))
         edited = (self.ws / "plain.adt").read_bytes()
         offsets = mcnk_offsets_by_index(edited)
-        left = mcvt_values(edited, offsets[(7, 8)])
-        right = mcvt_values(edited, offsets[(8, 8)])
-        for k in range(9):
-            self.assertAlmostEqual(left[k * 17 + 0], right[k * 17 + 8], places=2, msg=k)
+        left = mcvt_values(edited, offsets[(7, 7)])
+        right = mcvt_values(edited, offsets[(7, 8)])
+        # MCVT flat index i = row*17 + col; rows run along world X (off_x=-row),
+        # so the shared X-edge is row 8 of the +X chunk vs row 0 of the -X chunk.
+        for c in range(9):
+            self.assertAlmostEqual(left[8 * 17 + c], right[0 * 17 + c], places=2, msg=c)
 
     def test_bowl_lowers_center_and_keeps_far_chunks(self):
         def positions(ix, iy):

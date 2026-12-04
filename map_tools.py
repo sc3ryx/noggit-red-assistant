@@ -151,6 +151,41 @@ def _seam_pairs(tiles):
                 yield make(f"{path.name} <-> {npath.name}", path, chunk, npath, other, axis)
 
 
+def _pattern_miss_hint(pattern: str) -> str:
+    """Explain why a pattern matched no ADTs. Agents keep writing fnmatch char-class
+    ranges like '[20-22]' for tile numbers - that class matches exactly ONE character,
+    never '_20', so the tool returns nothing and the agent starts guessing wrong tiles.
+    Name the mistake and show the tiles of the named map that DO exist."""
+    base = pattern.replace("\\", "/").rsplit("/", 1)[-1]
+    hint = ""
+    for a, b in re.findall(r"\[(\d+)-(\d+)\]", base):
+        if len(a) > 1 or len(b) > 1:
+            map_prefix = re.match(r"^[A-Za-z][A-Za-z0-9]*", base)
+            prefix = map_prefix.group(0) if map_prefix else "<карта>"
+            hint = (
+                f" ВАЖНО: '[{a}-{b}]' — это СИМВОЛЬНЫЙ класс fnmatch, он матчит ровно ОДИН символ "
+                f"и НЕ поймает '_{a}'/'_{b}'. Не выдумывай диапазоны из двухзначных номеров — "
+                f"либо бери '?' на месте одной цифры (например '{prefix}_2?_2?.adt'), "
+                "либо перечисляй тайлы по одному, либо возьми точные имена из списка ниже."
+            )
+            break
+    map_prefix = re.match(r"^([A-Za-z][A-Za-z0-9]*)", base)
+    if map_prefix:
+        prefix = map_prefix.group(1)
+        nums = {int(n) for n in re.findall(r"\d+", base)}
+        existing = []
+        for p in (WORKSPACE_DIR / "unpacked" / prefix).glob(f"{prefix}_*.adt"):
+            coords = _tile_coords(p)
+            score = (coords[0] in nums) + (coords[1] in nums) if coords else 0
+            existing.append((-score, p.name))
+        existing.sort()
+        if existing:
+            shown = ", ".join(name for _, name in existing[:6])
+            more = f" … (всего {len(existing)})" if len(existing) > 6 else ""
+            hint += f" Существующие тайлы: {shown}{more}."
+    return hint
+
+
 def _next_edited_path(target: Path) -> Path:
     backup_file(target)
     return target
@@ -163,7 +198,7 @@ async def adt_check_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> dic
     """
     tiles = _load_tiles(pattern)
     if not tiles:
-        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}' — превью нечего рисовать. Если карта ещё не скопирована, сначала вызови locate_map_files('<карта>'), затем copy_map_files('<карта>', kinds='root'), и повтори map_preview уже по скопированным файлам (например pattern 'unpacked/<карта>/<карта>_*.adt').")
+        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}' — превью нечего рисовать. Если карта ещё не скопирована, сначала вызови locate_map_files('<карта>'), затем copy_map_files('<карта>', kinds='root'), и повтори map_preview уже по скопированным файлам (например pattern 'unpacked/<карта>/<карта>_*.adt')." + _pattern_miss_hint(pattern))
 
     seams = []
     total_bad = 0
@@ -243,7 +278,7 @@ async def adt_fix_seams(pattern: str = "*.adt", tolerance: float = 0.5) -> str:
     """
     tiles = _load_tiles(pattern)
     if not tiles:
-        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}' — превью нечего рисовать. Если карта ещё не скопирована, сначала вызови locate_map_files('<карта>'), затем copy_map_files('<карта>', kinds='root'), и повтори map_preview уже по скопированным файлам (например pattern 'unpacked/<карта>/<карта>_*.adt').")
+        raise agents.ToolError(f"В рабочей папке нет .adt-файлов по шаблону '{pattern}' — превью нечего рисовать. Если карта ещё не скопирована, сначала вызови locate_map_files('<карта>'), затем copy_map_files('<карта>', kinds='root'), и повтори map_preview уже по скопированным файлам (например pattern 'unpacked/<карта>/<карта>_*.adt')." + _pattern_miss_hint(pattern))
 
     proposals: dict[tuple, dict[int, list[float]]] = {}
     seen_pairs = set()
