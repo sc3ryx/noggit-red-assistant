@@ -292,6 +292,16 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
         except ValueError:
             mem_ref = ""
     addons = [a.strip() for a in re.findall(r"<Set\.Addons\.All\.Loaded>\s*(\S.*)", text)][:25]
+    # Where the player was: map id and coordinates name the content that was loaded
+    # at the crash moment (custom map edits, teleports, custom models nearby).
+    map_id = ""
+    player_pos = ""
+    m_map = re.search(r"<MapId>\s*(\d+)", text)
+    if m_map:
+        map_id = m_map.group(1)
+    m_pos = re.search(r"Local Player:.*?\((\d+),\s*(-?[\d.]+),\s*(-?[\d.]+),\s*(-?[\d.]+)\)", text)
+    if m_pos:
+        player_pos = f"map {m_pos.group(1)}, ({m_pos.group(2)}, {m_pos.group(3)}, {m_pos.group(4)})"
     # NotableModules are non-game dlls Blizzard saw in the process (overlays,
     # capture tools): nvspcap64.dll / NvCamera64.dll = NVIDIA ShadowPlay - a
     # known crash contributor that never shows up in the stack itself.
@@ -334,15 +344,16 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
         crash_class = "dep_execute"
         fail_addr = fail_addr or str(dmp_info.get("exception_address") or "")
         verdict = (
-            f"DEP-краш: инструкция исполнила страницу ДАННЫХ (адрес {fail_addr}). WoW не исполняет данные - "
-            "код был подменён или повреждён (инжект, модифицированный exe/dll, несовместимый загрузчик аддонов). "
-            "Файлы карты (.adt) тут ни при чём - чинить карту бессмысленно."
+            f"DEP-краш: инструкция исполнила страницу ДАННЫХ (адрес {fail_addr}) — прыжок по "
+            "мусорному/повреждённому указателю. Так бывает и от подменённого кода (инжект, "
+            "модифицированный exe/dll), И от повреждённого контента, который клиент загрузил "
+            "перед крашем (битые ADT/WMO/M2, пустые текстурные слои в ручных правках карты): "
+            "испорченные структуры данных ведут к дикому переходу. Определи по контексту."
         )
         steps = [
-            "Проверь клиент на модификации: чистая переустановка или проверка файлов; инжект-загрузчики (программы, которые 'встраивают' код в Wow.exe) убери.",
-            "Отключи аддоны по очереди (список в поле addons) - некоторые загрузчики аддонов патчат память.",
-            "Если в папке Errors много одинаковых логов - это хроника сборки: сверь адреса (одинаковый хвост адреса = одна и та же причина).",
-            "Антивирус: добавь Wow.exe в исключения ИЛИ наоборот проверь его им - DEP срабатывает в обе стороны.",
+            f"Сопоставь краш с действиями игрока{f' ({player_pos})' if player_pos else ''}: что грузилось в эту минуту — телепорт на правленную карту, кастомная модель, новая зона? Если краш повторяется на одном действии — виноват этот контент.",
+            "Если краш случился после правок ADT: прогони adt_texture_qa + adt_check + adt_validate_after_edit на правленых тайлах; пустые слои/дыры чинятся в Ноггите или adt_texture_autopaint.",
+            "Если краш не привязан к контенту: проверь клиент на модификации (чистая переустановка) и отключи аддоны/оверлеи по очереди.",
         ]
     elif (
         "ACCESS_VIOLATION" in exception_all.upper()
@@ -398,6 +409,8 @@ async def analyze_crash_log(path: str) -> dict[str, object]:
         "notable_modules": notable,
         "versions": versions,
         "map_files_mentioned": assets,
+        "map_id": map_id,
+        "player_position": player_pos,
         "stack_top": stack_top,
         "hints": hints or ["По этому логу точных подсказок нет — разбери контекст вручную."],
     }
