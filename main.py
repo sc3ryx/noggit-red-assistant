@@ -103,7 +103,7 @@ from knowledge_tools import diagnose, get_document, search_knowledge
 import knowledge_tools
 from client_tools import install_map_to_client
 from map_batch_tools import adt_audit_map, adt_batch_objects, adt_batch_shape, adt_batch_terrain
-from map_tools import adt_check_seams, adt_fix_seams, adt_validate_after_edit, adt_diff_preview, map_preview
+from map_tools import adt_check_seams, adt_fix_seams, adt_validate_after_edit, adt_diff_preview, map_preview, teleport_coords
 from paths_tools import copy_map_files, export_edited_files, locate_map_files, set_paths, show_paths
 from style_tools import zone_style_profile
 from vision_tools import describe_screenshot
@@ -977,6 +977,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - broken distant horizon after terrain edits -> wdl_sync_from_adt
 - "worked before, broken now" -> diagnose_regression(path) (compares the file with its auto-backups, read-only, names the culprit edit and the restore_backup command)
 - in-game coordinates to tiles -> tile_from_world_coords, tiles_in_bbox
+- teleport coordinates for the user (final message of ANY map edit, and any "где телепортироваться" question) -> teleport_coords {path, x, y}: verified X/Y/Z read from the real terrain; works for CUSTOM maps too (say the map ID is assigned on installation into Map.db2)
 - preview -> map_preview: when the user asks to see the map, AND for place localization (compare the screenshot with the terrain, confirm the spot). NEVER call map_preview automatically after edits; adt_diff_preview(path) after a terrain edit is fine.
 - Noggit UI, hotkeys, modding how-to -> search_knowledge FIRST (it has guides, error catalog, 9.2.7/conversion, ADT format), quote hotkeys with get_hotkey; a truncated section -> get_document reads the whole document.
 - earlier chats or "как в прошлый раз" -> search_chat_history; web only if the knowledge base has no answer: web_search / search_youtube / fetch_web_page - cite the source.
@@ -1020,6 +1021,7 @@ _ALL_TOOLS = [
         get_hotkey,
         tile_from_world_coords,
         tiles_in_bbox,
+        teleport_coords,
         list_workspace_files,
         search_workspace_files,
         read_workspace_file,
@@ -1080,6 +1082,7 @@ _ALL_TOOLS = [
 
 _GROQ_TOOLS = [
     tile_from_world_coords,
+    teleport_coords,
     list_workspace_files,
     search_workspace_files,
     read_workspace_file,
@@ -1209,6 +1212,7 @@ If the user repeats a request that already failed in this chat: FIRST say in one
 - show what a terrain edit changed -> adt_diff_preview(path); edits touching >4 tiles -> dry_run=true first, show the plan, WAIT, then dry_run=false
 - "worked before, broken now" -> diagnose_regression(path) (compares with auto-backups, read-only) -> restore_backup(name) to roll back
 - coordinates -> tile_from_world_coords
+- teleport coordinates for the user (final message of ANY map edit, and any "где телепортироваться" question) -> teleport_coords {path, x, y}: verified X/Y/Z from the real terrain; works for CUSTOM maps too (map ID is assigned on installation into Map.db2)
 - preview -> map_preview when the user asks to see the map, and for place localization (compare with the screenshot, confirm the spot). NEVER call map_preview automatically after edits; adt_diff_preview(path) after a terrain edit is fine.
 - 9.2.7/conversion/uncertain -> search_knowledge FIRST (get_document reads a doc in full); say what is uncertain instead of guessing.
 - call ONLY tools from your tool list with exact schema argument names; never invent tools or arguments.

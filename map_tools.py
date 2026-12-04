@@ -740,3 +740,104 @@ async def adt_diff_preview(path: str, backup: str = "") -> str:
         f"синим опущено до {down:.1f} ярдов (сравнение с бэкапом '{backup_path.name}'). "
         "Приложи этот файл к ответу пользователю."
     )
+
+
+@agents.tool(model_access="direct")
+async def teleport_coords(
+    path: str,
+    x: float | None = None,
+    y: float | None = None,
+) -> dict[str, object]:
+    """Verified teleport point for a tile of ANY map, custom maps included (never
+    invent teleport numbers - always end a map-task reply with the numbers from
+    this tool). path: an ADT file in the workspace, e.g.
+    'unpacked/mymap/mymap_32_32.adt' or 'testmap_32_32.adt'. x/y: optional world
+    coords of the exact point (default: tile center). Returns map name, tile
+    row/col, exact X, Y and Z (terrain height at the point, bilinear over MCVT)
+    plus a GM-teleport hint; for a custom map the numbers work once the user has
+    installed the map and teleports by its map id/name."""
+    import math as _math
+
+    from coords import TILE_SIZE, tile_bounds
+
+    target = _resolve(path)
+    if target.suffix.lower() != ".adt":
+        raise agents.ToolError(f"'{path}' - это не .adt файл")
+    m = re.match(r"(.+)_(\d+)_(\d+)\.adt$", target.name, re.IGNORECASE)
+    if not m:
+        raise agents.ToolError(
+            f"не смог разобрать имя тайла '{target.name}' (ожидалось <карта>_<row>_<col>.adt)"
+        )
+    map_name, row, col = m.group(1), int(m.group(2)), int(m.group(3))
+    min_x, max_x, min_y, max_y = tile_bounds(row, col)
+    if x is None:
+        x = (min_x + max_x) / 2.0
+    if y is None:
+        y = (min_y + max_y) / 2.0
+    if not (min_x - 1.0 <= x <= max_x + 1.0 and min_y - 1.0 <= y <= max_y + 1.0):
+        raise agents.ToolError(
+            f"точка ({x:.1f}, {y:.1f}) вне тайла {map_name}_{row}_{col} "
+            f"(X {min_x:.0f}..{max_x:.0f}, Y {min_y:.0f}..{max_y:.0f}); подбери тайл через "
+            "coords-правило: col = floor(32 - X/533.33), row = floor(32 - Y/533.33)"
+        )
+    tiles = _load_tiles(target.name)
+    data = None
+    for key, chunks in tiles.items():
+        (tx_, ty_), tile_path = key
+        if (tx_, ty_) == (row, col) and tile_path == target:
+            data = chunks
+            break
+    if data is None:
+        # exact path may differ in case; fall back to any tile with these coords
+        for key, chunks in tiles.items():
+            (tx_, ty_), _p = key
+            if (tx_, ty_) == (row, col):
+                data = chunks
+                break
+    if not data:
+        raise agents.ToolError(f"не смог прочитать чанки тайла '{target.name}'")
+
+    unit = TILE_SIZE / 16.0 / 8.0  # MCVT vertex step, 4.1666 yd
+    best = None
+    for (_ix, _iy), (pos_x, pos_y, grid) in data.items():
+        # Within a chunk, MCVT rows run along world X (X = pos_x - k*unit) and
+        # columns along world Y (Y = pos_y - j*unit) - the verified convention.
+        fk = (pos_x - x) / unit
+        fj = (pos_y - y) / unit
+        if -1e-6 <= fk <= 8 + 1e-6 and -1e-6 <= fj <= 8 + 1e-6:
+            best = (max(0.0, min(8.0, fk)), max(0.0, min(8.0, fj)), grid)
+            break
+    if best is None:
+        raise agents.ToolError(
+            f"точка ({x:.1f}, {y:.1f}) не попала ни в один чанк тайла (позиции чанков "
+            "в файле нестандартные) - проверь файл через adt_info"
+        )
+    fk, fj, grid = best
+    k0, j0 = min(7, int(fk)), min(7, int(fj))
+    tk, tj = fk - k0, fj - j0
+    z = (
+        grid[k0][j0] * (1 - tk) * (1 - tj)
+        + grid[k0 + 1][j0] * tk * (1 - tj)
+        + grid[k0][j0 + 1] * (1 - tk) * tj
+        + grid[k0 + 1][j0 + 1] * tk * tj
+    )
+    return {
+        "map": map_name,
+        "tile": f"{row}_{col}",
+        "row": row,
+        "col": col,
+        "x": round(x, 2),
+        "y": round(y, 2),
+        "z": round(z, 2),
+        "tile_bounds": {
+            "min_x": round(min_x, 1), "max_x": round(max_x, 1),
+            "min_y": round(min_y, 1), "max_y": round(max_y, 1),
+        },
+        "note": (
+            f"Телепорт: карта '{map_name}' (тайл {row}_{col}), точка X={x:.1f}, Y={y:.1f}, "
+            f"Z={z:.1f} (высота рельефа под точкой). Для кастомной карты числа действуют "
+            "после установки карты в клиент: телепортруйся GM-командой с ID/именем карты "
+            "из Map.db2 (его назначает установка), затем координаты X Y Z. В ответе "
+            "пользователю приводи именно эти числа и не пересчитывай их."
+        ),
+    }

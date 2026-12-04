@@ -4,6 +4,7 @@ import struct
 from unittest import mock
 
 import adt_tools
+import map_tools
 import workspace_tools
 from adt_tools import TILE_SIZE, _MCVT_OFFSETS
 
@@ -450,6 +451,51 @@ class Mh2oReportTests(WorkspaceTestCase):
 
 
 class TerrainAnalysisTests(WorkspaceTestCase):
+    def test_teleport_coords_custom_map(self):
+        # Custom map tile 32_32, real-ADT layout (like build_testmap): chunk (0,0)
+        # at the tile max corner (0,0), pos decreasing with chunk index. The tool
+        # must return verified world coords without any existing-map KB.
+        def positions(ix, iy):
+            return (-iy * 33.33333, -ix * 33.33333, 100.0)
+
+        self.write("mymap_32_32.adt", build_adt(height=50.0, chunk_pos=positions))
+        report = run(map_tools.teleport_coords("mymap_32_32.adt"))
+        self.assertEqual(report["map"], "mymap")
+        self.assertEqual(report["tile"], "32_32")
+        self.assertAlmostEqual(report["x"], -266.67, places=1)
+        self.assertAlmostEqual(report["y"], -266.67, places=1)
+        self.assertAlmostEqual(report["z"], 150.0, places=1)
+        self.assertIn("кастомн", report["note"])
+
+    def test_teleport_coords_at_point(self):
+        # Heights vary across MCVT columns j of chunk (0,0): grid[k][j] = 10*j
+        # (rel), pos_z 100 -> absolute 100 + 10j. Columns run along world Y.
+        def heights(ix, iy):
+            if (ix, iy) == (0, 0):
+                # MCVT interleave: 9 outer (10*j), then 8 inner (10*(j+0.5)) per row.
+                return [
+                    v
+                    for k in range(9)
+                    for v in (
+                        [float(10 * j) for j in range(9)]
+                        + ([10.0 * (j + 0.5) for j in range(8)] if k < 8 else [])
+                    )
+                ]
+            return [100.0] * 145
+
+        # Real-ADT layout (like build_testmap): chunk (0,0) at the tile max
+        # corner (0,0), pos decreasing with chunk index.
+        def positions(ix, iy):
+            return (-iy * 33.33333, -ix * 33.33333, 100.0)
+
+        self.write("mymap_32_32.adt", build_adt(height=50.0, chunk_pos=positions, chunk_heights=heights))
+        # Point strictly inside chunk (0,0) (pos 0,0; X in [-33.33, 0]):
+        # X = -8.33 (row k=2), Y = -16.67 (col j=4) -> z = 100 + 10*4 = 140.
+        report = run(map_tools.teleport_coords("mymap_32_32.adt", x=-8.33, y=-16.67))
+        self.assertAlmostEqual(report["x"], -8.33, places=1)
+        self.assertAlmostEqual(report["y"], -16.67, places=1)
+        self.assertAlmostEqual(report["z"], 140.0, places=1)
+
     def test_terrain_report_heights_and_slopes(self):
         def heights(ix, iy):
             if (ix, iy) == (0, 0):

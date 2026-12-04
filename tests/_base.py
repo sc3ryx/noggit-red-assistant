@@ -10,6 +10,7 @@ import chat_store
 import client_tools
 import diagram_tools
 import map_batch_tools
+import map_tools
 import paths_tools
 import style_tools
 import wdl_tools
@@ -30,7 +31,7 @@ class WorkspaceTestCase(unittest.TestCase):
         self._ws_patches = [
             mock.patch.object(mod, "WORKSPACE_DIR", self.ws)
             for mod in (app, adt_tools, chat_store, client_tools, diagram_tools,
-                        map_batch_tools, paths_tools, style_tools, wdl_tools,
+                        map_batch_tools, map_tools, paths_tools, style_tools, wdl_tools,
                         workspace_tools)
             if hasattr(mod, "WORKSPACE_DIR")
         ]
